@@ -15,6 +15,8 @@ export interface SessionOptions {
   model?: string;
   permissionMode: PermissionMode;
   allowedTools: string[];
+  /** tools the agent never sees: Claude Code's coding and admin tools that have no place in a research run */
+  disallowedTools?: string[];
   appendSystemPrompt?: string;
   effort?: EffortLevel;
   /** in-process servers for this session, by name */

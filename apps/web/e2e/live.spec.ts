@@ -32,10 +32,10 @@ test("a live session asks a question, takes the answer, then a follow-up", async
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.locator(".msg-answer")).toHaveCount(2, { timeout: 15_000 });
 
-  // ending it puts the composer back to starting a fresh session
-  await page.getByRole("button", { name: "New session" }).click();
+  // a new chat ends it and clears the thread for a fresh session
+  await page.getByRole("button", { name: "New chat" }).click();
   await expect(page.getByRole("button", { name: "Ask" })).toBeVisible();
-  await expect(page.locator(".msg-answer")).toHaveCount(2);
+  await expect(page.locator(".msg-answer")).toHaveCount(0);
 });
 
 test("stop interrupts a pending question", async ({ page }) => {
@@ -46,5 +46,5 @@ test("stop interrupts a pending question", async ({ page }) => {
   await page.getByRole("button", { name: "Stop the agent" }).click();
   await expect(page.locator(".control.question .control-outcome")).toHaveText("Withdrawn");
   await expect(page.locator(".chatmeta")).toContainText("ready");
-  await page.getByRole("button", { name: "New session" }).click();
+  await page.getByRole("button", { name: "New chat" }).click();
 });

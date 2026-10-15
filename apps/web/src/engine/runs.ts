@@ -2,10 +2,12 @@
 
 import { type AgentEvent, type ArgusSessionState, parseJsonl, syntheticSession, upgradeEvent } from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
+import { api } from "./api.ts";
 import { appendLive, goLive, goReplay, load } from "./player.ts";
 import { addRun, type BridgeInfo, get, set } from "./store.ts";
 
 const local = new Map<string, () => AgentEvent[]>([
+  ["new", () => []],
   ["sample", () => parseJsonl(sampleJsonl)],
   // a generated 10-turn session (~1.3k events) for checking the canvas at scale
   ["synthetic", () => syntheticSession({ turns: 10, callsPerTurn: 45 })],
@@ -39,6 +41,20 @@ export async function selectRun(value: string): Promise<void> {
   }
 }
 
+/** Clears the canvas and chat for a new conversation, ending the open session if it is idle. */
+export async function newChat(): Promise<void> {
+  const s = get().session;
+  if (s && s.status !== "closed") {
+    try {
+      await api.close(s.id);
+    } catch (err) {
+      return set({ notice: `Could not end the session: ${(err as Error).message}` });
+    }
+  }
+  addRun({ value: "new", label: "New chat" });
+  await selectRun("new");
+}
+
 export async function openFile(f: File): Promise<void> {
   const list = parseJsonl(await f.text());
   if (!list.length) return set({ notice: `${f.name} has no events in it.` });
@@ -61,6 +77,9 @@ async function connectBridge(): Promise<void> {
     return; // static hosting: replay only
   }
   set({ bridge: info });
+  // with a bridge you can ask your own questions, so open on a blank chat unless you already picked a run
+  addRun({ value: "new", label: "New chat" }, get().runId === "sample" && !get().session);
+  if (get().runId === "new") load([]);
   void refreshRecordings();
 
   // Session lifecycle: follow whichever open session becomes active.

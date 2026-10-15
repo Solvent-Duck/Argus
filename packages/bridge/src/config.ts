@@ -59,7 +59,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     runtime: fake ? "fake" : "sdk",
     scenario: resolve(opt("--scenario", env.ARGUS_SCENARIO || join(REPO_ROOT, "fixtures/sessions"))),
     fakeSpeed: Number(opt("--speed", env.ARGUS_FAKE_SPEED || "2")),
-    model: opt("--model", env.ARGUS_MODEL || "") || undefined,
+    // research runs default to Opus rather than whatever the Claude Code CLI defaults to
+    model: opt("--model", env.ARGUS_MODEL || "opus") || undefined,
     permissionMode: mode,
     allowCode: flag("--allow-code"),
     allowWrite: flag("--allow-write"),

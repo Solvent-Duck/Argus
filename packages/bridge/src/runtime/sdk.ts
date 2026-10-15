@@ -14,6 +14,7 @@ export const sdkRuntime: Runtime = {
         model: o.model,
         permissionMode: o.permissionMode,
         allowedTools: o.allowedTools,
+        ...(o.disallowedTools ? { disallowedTools: o.disallowedTools } : {}),
         ...(o.effort ? { effort: o.effort } : {}),
         mcpServers: o.mcpServers,
         systemPrompt: o.appendSystemPrompt
@@ -21,6 +22,8 @@ export const sdkRuntime: Runtime = {
           : { type: "preset", preset: "claude_code" },
         // Integrations come from the user's own Claude Code setup: MCP servers, connectors, skills, plugins.
         settingSources: ["user", "project", "local"],
+        // ...but not the CLI's output style: a terse style makes research answers thin
+        settings: { outputStyle: "default" },
         canUseTool,
         onElicitation,
         // `env` replaces the child's environment, so keep the parent's.

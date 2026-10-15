@@ -8,6 +8,7 @@ import {
   type ArgusSessionState,
   DEFAULT_PROFILE,
   MARKER_INSTRUCTIONS,
+  RESEARCH_INSTRUCTIONS,
   VISUAL_INSTRUCTIONS,
   VISUAL_KINDS,
   visualToolName,
@@ -28,6 +29,30 @@ export interface SessionSettings {
 }
 
 export const READ_ONLY_TOOLS = ["WebSearch", "WebFetch", "Read", "Grep", "Glob", "TodoWrite"];
+
+/** Claude Code tools for coding, scheduling and its own apps: noise in a research run, and they crowd out search. */
+export const OFF_TASK_TOOLS = [
+  "Artifact",
+  "ArtifactComments",
+  "ArtifactData",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "DesignSync",
+  "EnterWorktree",
+  "ExitWorktree",
+  "ListAgents",
+  "LSP",
+  "Monitor",
+  "NotebookEdit",
+  "PushNotification",
+  "RemoteTrigger",
+  "ReportFindings",
+  "ScheduleWakeup",
+  "SendMessage",
+  "ShareOnboardingGuide",
+  "Workflow",
+];
 
 /** Which agents a new session starts with, and which one gets the first message. */
 export interface StartOptions {
@@ -101,7 +126,8 @@ export class SessionManager {
         model: this.cfg.model,
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,
-        appendSystemPrompt: `${MARKER_INSTRUCTIONS}\n\n${VISUAL_INSTRUCTIONS}`,
+        disallowedTools: OFF_TASK_TOOLS,
+        appendSystemPrompt: [RESEARCH_INSTRUCTIONS, MARKER_INSTRUCTIONS, VISUAL_INSTRUCTIONS].join("\n\n"),
         mcpServers: { [ARGUS_SERVER]: createArgusServer() },
         claudePath: this.cfg.claudePath,
       },

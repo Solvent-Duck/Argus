@@ -7,6 +7,7 @@ import { Glyph } from "../canvas/glyphs.tsx";
 import { CALL_GLYPH } from "../canvas/NodeView.tsx";
 import { api } from "../engine/api.ts";
 import { selectAgent, workspace } from "../engine/player.ts";
+import { newChat } from "../engine/runs.ts";
 import { set, setHighlight, useApp } from "../engine/store.ts";
 import { AgentBar, Avatar } from "./AgentBar.tsx";
 import { agentName, agentStatus, useRoster } from "./agents.ts";
@@ -182,6 +183,7 @@ export function ChatPanel() {
   const playing = useApp((s) => s.playing);
   const mode = useApp((s) => s.mode);
   const bridge = useApp((s) => s.bridge);
+  const runId = useApp((s) => s.runId);
   const session = useApp((s) => s.session);
   const highlight = useApp((s) => s.highlight);
   const notice = useApp((s) => s.notice);
@@ -214,15 +216,6 @@ export function ChatPanel() {
     else log.scrollTop = log.scrollHeight;
   }, [rows]);
 
-  const endSession = async () => {
-    if (!session) return;
-    try {
-      await api.close(session.id);
-    } catch (err) {
-      set({ notice: `Could not end the session: ${(err as Error).message}` });
-    }
-  };
-
   const controlOf = (agent: string, id: string): Control | undefined => workspace.peek(agent).state.controls.get(id);
 
   return (
@@ -237,9 +230,9 @@ export function ChatPanel() {
               : bridge.runtime === "fake"
                 ? "fake runtime"
                 : "local bridge"}
-          {live && !busy && (
-            <button type="button" className="linkbtn" onClick={() => void endSession()}>
-              New session
+          {bridge && !(live && busy) && runId !== "new" && (
+            <button type="button" className="linkbtn" onClick={() => void newChat()}>
+              New chat
             </button>
           )}
         </span>
