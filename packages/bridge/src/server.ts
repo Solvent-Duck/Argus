@@ -14,6 +14,9 @@
 //   POST /api/attachments                    raw file body, x-filename header    stage an upload
 //   GET  /api/attachments/:id                                    a staged upload (images and PDFs inline)
 //   GET  /api/recordings, /api/recordings/:name[?embed=1]        recorded sessions; embed inlines attachments under 1 MB
+//   GET/POST /api/sessions/:id/agents        the roster; add {libraryId} or {profile}
+//   PUT/DELETE /api/sessions/:id/agents/:a   edit or remove an agent; POST …/:a/save saves it to the library
+//   GET/POST /api/agents, PUT/DELETE /api/agents/:id             the agent library
 //   GET  /*                                                      the built web app
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -21,10 +24,11 @@ import { createReadStream, existsSync, readdirSync, readFileSync, statSync } fro
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent } from "@argus/core";
+import type { AgentEvent, AgentProfile } from "@argus/core";
 import { AttachmentStore } from "./attachments.ts";
 import type { Config } from "./config.ts";
 import { ControlResponseSchema } from "./control/schema.ts";
+import { AGENT_ID, fieldsOf, ProfileFields } from "./runtime/library.ts";
 import type { SessionManager, SessionSettings } from "./runtime/manager.ts";
 
 const MIME: Record<string, string> = {
@@ -89,6 +93,9 @@ export function embedAttachments(jsonl: string, store: AttachmentStore): string 
     })
     .join("\n");
 }
+
+const stripUndefined = <T extends object>(o: T): Partial<T> =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 export interface Bridge {
   server: Server;
@@ -179,6 +186,29 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     return out;
   }
 
+  /** An agent id from a request, or undefined when absent. */
+  function agentParam(v: unknown): string | undefined {
+    if (v === undefined || v === null || v === "") return undefined;
+    if (typeof v !== "string" || !AGENT_ID.test(v)) throw new HttpError(400, "Unknown agent.");
+    return v;
+  }
+  function rosterFrom(v: unknown) {
+    if (!Array.isArray(v) || !v.length || v.length > 8) throw new HttpError(400, "A session needs 1 to 8 agents.");
+    return v.map((p) => {
+      const o = (p ?? {}) as Record<string, unknown>;
+      const fields = ProfileFields.safeParse(fieldsOf(o));
+      if (!fields.success) throw new HttpError(400, "One of the agent definitions is not valid.");
+      return {
+        ...fields.data,
+        ...(typeof o.libraryId === "string" && AGENT_ID.test(o.libraryId) ? { libraryId: o.libraryId } : {}),
+      };
+    });
+  }
+  function agentIds(v: unknown): string[] {
+    if (!Array.isArray(v) || v.length > 8) throw new HttpError(400, "Pick at most 8 agents.");
+    return v.map((x) => agentParam(x) ?? "");
+  }
+
   function session(id: string) {
     const s = sessions.get(id);
     if (!s) throw new HttpError(404, "No such session.");
@@ -205,9 +235,11 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     const m =
-      /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|settings|models|controls\/(c\d+)|queue\/(q\d+)\/cancel))?$/.exec(
+      /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|settings|models|agents|controls\/([a-z0-9-]+\.c\d+)|queue\/([a-z0-9-]+\.q\d+)\/cancel))?$/.exec(
         path,
       );
+    const am = /^\/api\/sessions\/([\w.-]+)\/agents\/([a-z0-9-]+)(\/save)?$/.exec(path);
+    const lib = /^\/api\/agents(?:\/([a-z0-9-]+))?$/.exec(path);
     try {
       if (!isTrustedRequest(req)) throw new HttpError(403, "Forbidden.");
 
@@ -236,16 +268,25 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
       if (req.method === "POST" && path === "/api/sessions") {
         checkWrite(req);
         const body = await readJson(req);
+        const agents = body.agents === undefined ? undefined : agentIds(body.agents);
+        const roster = body.roster === undefined ? undefined : rosterFrom(body.roster);
         const s = sessions.create(
           promptFrom(body, "prompt"),
           settingsFrom(body),
           attachments.resolve(body.attachments),
+          {
+            ...(agents ? { agents } : {}),
+            ...(roster ? { roster } : {}),
+            ...(agentParam(body.agent) ? { to: agentParam(body.agent) } : {}),
+          },
         );
         return json(res, 200, { id: s.id });
       }
       if (m) {
         const [, id = "", action, controlId, queueId] = m;
-        if (req.method === "GET" && action === "models") return json(res, 200, await session(id).supportedModels());
+        if (req.method === "GET" && action === "models")
+          return json(res, 200, await session(id).supportedModels(agentParam(url.searchParams.get("agent"))));
+        if (req.method === "GET" && action === "agents") return json(res, 200, session(id).agents());
         if (req.method === "GET" && action === "events") {
           const s = session(id);
           const after = Number(req.headers["last-event-id"] ?? url.searchParams.get("after") ?? 0) || 0;
@@ -260,10 +301,19 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           const body = await readJson(req);
           if (action === "messages") {
             const priority = body.priority === "now" ? "now" : "next";
-            return json(res, 200, s.send(promptFrom(body, "text"), priority, attachments.resolve(body.attachments)));
+            return json(
+              res,
+              200,
+              s.send(
+                promptFrom(body, "text"),
+                priority,
+                attachments.resolve(body.attachments),
+                agentParam(body.agent) ?? s.lead,
+              ),
+            );
           }
           if (action === "interrupt") {
-            await s.interrupt();
+            await s.interrupt(agentParam(body.agent));
             return json(res, 200, { ok: true });
           }
           if (action === "close") {
@@ -272,9 +322,21 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           }
           if (action === "settings") {
             const v = settingsFrom(body);
-            if (v.permissionMode) await s.setPermissionMode(v.permissionMode);
-            if (v.model) await s.setModel(v.model);
+            const agent = agentParam(body.agent) ?? s.lead;
+            if (v.permissionMode) await s.setPermissionMode(v.permissionMode, agent);
+            if (v.model) await s.setModel(v.model, agent);
             return json(res, 200, { ok: true });
+          }
+          if (action === "agents") {
+            // add from the library, or a new agent defined inline
+            if (typeof body.libraryId === "string") {
+              const a = sessions.library.get(body.libraryId);
+              if (!a) throw new HttpError(404, "No such agent in the library.");
+              return json(res, 200, s.addAgent({ ...a, libraryId: a.id }));
+            }
+            const fields = ProfileFields.safeParse(body.profile);
+            if (!fields.success) throw new HttpError(400, "That agent definition is not valid.");
+            return json(res, 200, s.addAgent(fields.data));
           }
           if (queueId) {
             if (!s.cancelQueued(queueId)) throw new HttpError(409, "That message was already sent.");
@@ -287,6 +349,51 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
               throw new HttpError(409, "That request was already answered or withdrawn.");
             return json(res, 200, { ok: true });
           }
+        }
+      }
+      if (am) {
+        const [, id = "", agentId = "", save] = am;
+        const s = session(id);
+        checkWrite(req);
+        if (req.method === "DELETE") {
+          s.removeAgent(agentId);
+          return json(res, 200, { ok: true });
+        }
+        if (req.method === "PUT") {
+          const patch = ProfileFields.partial().safeParse(await readJson(req));
+          if (!patch.success) throw new HttpError(400, "Those agent settings are not valid.");
+          return json(res, 200, await s.updateAgent(agentId, stripUndefined(patch.data)));
+        }
+        if (req.method === "POST" && save) {
+          // save this session's version of the agent to the library, creating or updating its entry
+          const a = s.agent(agentId);
+          if (!a) throw new HttpError(404, "No such agent in this session.");
+          const fields = ProfileFields.parse(fieldsOf(a as AgentProfile & Record<string, unknown>));
+          const libraryId = a.libraryId;
+          const saved = (libraryId && sessions.library.update(libraryId, fields)) || sessions.library.create(fields);
+          await s.updateAgent(agentId, { libraryId: saved.id });
+          return json(res, 200, saved);
+        }
+      }
+      if (lib) {
+        const libId = lib[1];
+        if (req.method === "GET" && !libId) return json(res, 200, sessions.library.list());
+        checkWrite(req);
+        if (req.method === "POST" && !libId) {
+          const fields = ProfileFields.safeParse(await readJson(req));
+          if (!fields.success) throw new HttpError(400, "That agent definition is not valid.");
+          return json(res, 200, sessions.library.create(fields.data));
+        }
+        if (req.method === "PUT" && libId) {
+          const patch = ProfileFields.partial().safeParse(await readJson(req));
+          if (!patch.success) throw new HttpError(400, "Those agent settings are not valid.");
+          const a = sessions.library.update(libId, stripUndefined(patch.data));
+          if (!a) throw new HttpError(404, "No such agent in the library.");
+          return json(res, 200, a);
+        }
+        if (req.method === "DELETE" && libId) {
+          if (!sessions.library.remove(libId)) throw new HttpError(404, "No such agent in the library.");
+          return json(res, 200, { ok: true });
         }
       }
       if (req.method === "POST" && path === "/api/attachments") {

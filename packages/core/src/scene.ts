@@ -181,6 +181,7 @@ export function callHeight(w: Pick<Work, "kind" | "extra">): number {
   if (x?.type === "plan") return 150;
   if (x?.type === "command") return 72;
   if (w.kind === "agent") return 66;
+  if (x?.type === "consult") return x.reply ? 104 : 78;
   if (w.kind === "meta") return 34;
   return 54;
 }

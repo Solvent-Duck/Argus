@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { isTyping } from "./canvas/camera.ts";
 import { Viewport } from "./canvas/Viewport.tsx";
+import { loadDraft } from "./chat/agents.ts";
 import { ChatPanel } from "./chat/ChatPanel.tsx";
-import { seek, timeline, togglePlay } from "./engine/player.ts";
+import { seek, togglePlay, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { set, useApp } from "./engine/store.ts";
 import { Strip } from "./timeline/Strip.tsx";
@@ -12,7 +13,10 @@ export function App() {
   const theme = useApp((s) => s.theme);
   const [dragging, setDragging] = useState(false);
 
-  useEffect(() => initRuns(), []);
+  useEffect(() => {
+    set({ draft: loadDraft() });
+    initRuns();
+  }, []);
 
   // a blocked agent should be noticeable from another tab
   const status = useApp((s) => s.session?.status);
@@ -31,8 +35,8 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "k" || e.key === "K") togglePlay();
-      else if (e.key === "j" || e.key === "J") seek(timeline.vt - 5000);
-      else if (e.key === "l" || e.key === "L") seek(timeline.vt + 5000);
+      else if (e.key === "j" || e.key === "J") seek(workspace.vt - 5000);
+      else if (e.key === "l" || e.key === "L") seek(workspace.vt + 5000);
       else return;
       e.preventDefault();
     };

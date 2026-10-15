@@ -5,8 +5,10 @@ import type { AttachmentRef, EffortName, PermissionModeName } from "@argus/core"
 import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { api, type ModelChoice, type SessionSettings } from "../engine/api.ts";
-import { timeline } from "../engine/player.ts";
+import { agentView, selectAgent } from "../engine/player.ts";
 import { get, set, useApp } from "../engine/store.ts";
+import { Avatar } from "./AgentBar.tsx";
+import { agentStatus, MODES, saveDraft, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
 
 interface Pending {
@@ -16,12 +18,6 @@ interface Pending {
 }
 let pendingKey = 0;
 
-export const MODES: { value: PermissionModeName; label: string; hint: string }[] = [
-  { value: "default", label: "Ask before acting", hint: "Claude asks before anything beyond searching and reading" },
-  { value: "acceptEdits", label: "Accept edits", hint: "File edits go ahead; other actions still ask" },
-  { value: "plan", label: "Plan first", hint: "Claude researches and proposes a plan for you to approve" },
-  { value: "auto", label: "Auto", hint: "Claude decides what needs asking" },
-];
 const STATIC_MODELS: ModelChoice[] = [
   { value: "default", displayName: "Default model" },
   { value: "opus", displayName: "Opus" },
@@ -38,22 +34,6 @@ const EFFORTS: { value: EffortName | ""; label: string }[] = [
   { value: "max", label: "Max effort" },
 ];
 
-const DRAFT_KEY = "argus.sessionSettings";
-function loadDraft(): SessionSettings {
-  try {
-    return JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}") as SessionSettings;
-  } catch {
-    return {};
-  }
-}
-function saveDraft(d: SessionSettings): void {
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
-  } catch {
-    /* settings still apply for this page */
-  }
-}
-
 export function Composer() {
   useApp((s) => s.rev);
   const mode = useApp((s) => s.mode);
@@ -61,7 +41,10 @@ export function Composer() {
   const session = useApp((s) => s.session);
   const [q, setQ] = useState("");
   const [sending, setSending] = useState(false);
-  const [draft, setDraft] = useState<SessionSettings>(loadDraft);
+  const agent = useApp((s) => s.agent);
+  const team = useApp((s) => s.draft);
+  const [mention, setMention] = useState<string | null>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const [models, setModels] = useState<ModelChoice[]>(STATIC_MODELS);
   const [files, setFiles] = useState<Pending[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -99,38 +82,64 @@ export function Composer() {
 
   // Attached to an open session: messages continue it. Otherwise the composer starts a new one.
   const live = mode === "live" && !!session && session.status !== "closed";
-  const busy =
-    live && (session.status === "running" || session.status === "requires_action" || session.status === "starting");
+  // the addressed agent's own status decides queue-or-send; others may be idle while it works
+  const addressed = live ? agentStatus(agent).status : null;
+  const busy = live && (addressed === "running" || addressed === "requires_action" || addressed === "starting");
   const canType = !!bridge && !sending;
-  const caps = timeline.state.capabilities;
+  const caps = agentView().state.capabilities;
+  const { agents: roster } = useRoster();
+  const me = roster.find((a) => a.id === agent);
+  const draftMe = team.find((a) => a.id === agent) ?? team[0];
 
   const liveId = live ? session.id : null;
   useEffect(() => {
     if (!liveId) return setModels(STATIC_MODELS);
     let alive = true;
-    void api.models(liveId).then((list) => alive && list.length && setModels(list));
+    void api.models(liveId, agent).then((list) => alive && list.length && setModels(list));
     return () => {
       alive = false;
     };
-  }, [liveId]);
+  }, [liveId, agent]);
 
-  // live sessions show what the session reports; otherwise the draft for the next session
-  const shownMode = (live ? caps?.permissionMode : draft.permissionMode) || "default";
-  const shownModel = (live ? caps?.model : draft.model) || "default";
-  const shownEffort = (live ? caps?.effort : draft.effort) || "";
+  // live sessions show what the agent reports; otherwise the selected draft agent's settings
+  const shownMode = (live ? caps?.permissionMode || me?.permissionMode : draftMe?.permissionMode) || "default";
+  const shownModel = (live ? caps?.model || me?.model : draftMe?.model) || "default";
+  const shownEffort = (live ? caps?.effort || me?.effort : draftMe?.effort) || "";
 
-  const changeSetting = async (patch: Pick<SessionSettings, "permissionMode" | "model">) => {
+  const changeSetting = async (patch: Pick<SessionSettings, "permissionMode" | "model" | "effort">) => {
     if (live && session) {
       try {
-        await api.settings(session.id, patch);
+        await api.settings(session.id, patch, agent);
       } catch (err) {
         set({ notice: `Could not change that setting: ${(err as Error).message}` });
       }
-    } else {
-      const next = { ...draft, ...patch };
-      setDraft(next);
-      saveDraft(next);
+    } else if (draftMe) {
+      const next = { ...draftMe, ...patch };
+      for (const k of ["permissionMode", "model", "effort"] as const)
+        if (next[k] === "default" || next[k] === "") delete next[k];
+      saveDraft(team.map((a) => (a.id === draftMe.id ? next : a)));
     }
+  };
+
+  // @ picks who you are talking to (agent-to-agent mentions come later)
+  const onText = (value: string) => {
+    setQ(value);
+    const caret = textRef.current?.selectionStart ?? value.length;
+    const m = /(^|\s)@([\w-]*)$/.exec(value.slice(0, caret));
+    setMention(m && roster.length > 1 ? (m[2] ?? "") : null);
+  };
+  const mentionable =
+    mention === null
+      ? []
+      : roster.filter((a) => a.name.toLowerCase().replace(/\s+/g, "").startsWith(mention.toLowerCase()));
+  const pickMention = (a: { id: string; name: string }) => {
+    const caret = textRef.current?.selectionStart ?? q.length;
+    const before = q.slice(0, caret).replace(/@[\w-]*$/, `@${a.name.replace(/\s+/g, "")} `);
+    setQ(before + q.slice(caret));
+    setMention(null);
+    if (live) selectAgent(a.id);
+    else set({ agent: a.id });
+    textRef.current?.focus();
   };
 
   const submit = async (now = false, e?: FormEvent) => {
@@ -140,8 +149,8 @@ export function Composer() {
     setSending(true);
     const ids = files.map((f) => f.ref.id);
     try {
-      if (live && session) await api.send(session.id, text, now ? "now" : "next", ids);
-      else await api.startSession(text, cleanDraft(draft), ids);
+      if (live && session) await api.send(session.id, text, now ? "now" : "next", ids, agent);
+      else await api.startSession(text, {}, ids, team, agent);
       setQ("");
       setFiles([]);
     } catch (err) {
@@ -153,12 +162,18 @@ export function Composer() {
   const stop = async () => {
     if (!session) return;
     try {
-      await api.interrupt(session.id);
+      await api.interrupt(session.id, agent);
     } catch (err) {
       set({ notice: `Could not stop the agent: ${(err as Error).message}` });
     }
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionable.length && (e.key === "Enter" || e.key === "Tab")) {
+      e.preventDefault();
+      pickMention(mentionable[0] as { id: string; name: string });
+      return;
+    }
+    if (e.key === "Escape" && mention !== null) return setMention(null);
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void submit(busy && (e.metaKey || e.ctrlKey));
@@ -183,20 +198,41 @@ export function Composer() {
         </div>
       )}
       <div className="composer-main">
+        {mentionable.length > 0 && (
+          <div className="mention-menu" role="listbox" aria-label="Agents">
+            {mentionable.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                role="option"
+                aria-selected={a.id === agent}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pickMention(a)}
+              >
+                <Avatar agent={a} size={18} />
+                <b>{a.name}</b>
+                {a.role && <span className="muted">{a.role}</span>}
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
+          ref={textRef}
           id="q"
           rows={1}
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => onText(e.target.value)}
           onKeyDown={onKey}
           placeholder={
             !bridge
               ? "Start the local bridge to ask your own question"
               : busy
-                ? "Queue a follow-up, or ⌘↵ to send it now"
-                : live
-                  ? "Reply to Claude"
-                  : "Ask Claude anything"
+                ? `Queue a follow-up for ${me?.name ?? "Claude"}, or ⌘↵ to send it now`
+                : roster.length > 1
+                  ? `Message ${me?.name ?? "Claude"}, or @ to pick another agent`
+                  : live
+                    ? `Reply to ${me?.name ?? "Claude"}`
+                    : `Ask ${me?.name ?? "Claude"} anything`
           }
           disabled={!canType}
           aria-label="Question"
@@ -286,11 +322,7 @@ export function Composer() {
             value={shownEffort}
             disabled={live}
             title={live ? "Effort is set when a session starts" : "How hard Claude thinks"}
-            onChange={(e) => {
-              const next = { ...draft, effort: (e.target.value || undefined) as EffortName | undefined };
-              setDraft(next);
-              saveDraft(next);
-            }}
+            onChange={(e) => void changeSetting({ effort: (e.target.value || undefined) as EffortName | undefined })}
           >
             {EFFORTS.map((x) => (
               <option key={x.value} value={x.value}>
@@ -302,12 +334,4 @@ export function Composer() {
       )}
     </form>
   );
-}
-
-function cleanDraft(d: SessionSettings): SessionSettings {
-  return {
-    ...(d.permissionMode && d.permissionMode !== "default" ? { permissionMode: d.permissionMode } : {}),
-    ...(d.model && d.model !== "default" ? { model: d.model } : {}),
-    ...(d.effort ? { effort: d.effort } : {}),
-  };
 }

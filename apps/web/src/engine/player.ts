@@ -1,17 +1,39 @@
-// Drives the Timeline: playback clock, seeking, live appends. Owns the only Timeline instance.
+// Drives the workspace: playback clock, seeking, live appends. Owns the only WorkspaceTimeline.
+// Every agent shares the clock; the canvas shows the selected agent (`store.agent`).
 
-import { type AgentEvent, type Scene, SceneBuilder, THOUGHT_BUBBLE_MS, Timeline } from "@argus/core";
+import {
+  type AgentEvent,
+  type Scene,
+  SceneBuilder,
+  THOUGHT_BUBBLE_MS,
+  type Timeline,
+  WorkspaceTimeline,
+} from "@argus/core";
 import { get, set } from "./store.ts";
 
-export const timeline = new Timeline();
-/** Reuses unchanged turn bands between builds, so their nodes keep identity and skip re-rendering. */
-const builder = new SceneBuilder();
+export const workspace = new WorkspaceTimeline();
+/** One builder per agent, so switching agents keeps each canvas's reused bands. */
+const builders = new Map<string, SceneBuilder>();
+const builderFor = (agent: string) => {
+  let b = builders.get(agent);
+  if (!b) {
+    b = new SceneBuilder();
+    builders.set(agent, b);
+  }
+  return b;
+};
+
+/** The timeline of the agent the canvas and chat composer are on. */
+export const agentView = (): Timeline => workspace.peek(get().agent);
 
 let raf = 0;
 let lastFrame = 0;
 
 function publish(animate: boolean): void {
-  set({ rev: timeline.rev, vt: timeline.vt, total: timeline.total, animate });
+  // keep the selection on an agent that exists
+  const roster = workspace.roster;
+  const agent = roster.some((a) => a.id === get().agent) ? get().agent : (roster[0]?.id ?? get().agent);
+  set({ rev: workspace.rev, vt: workspace.vt, total: workspace.total, animate, agent });
 }
 
 export function load(
@@ -19,24 +41,31 @@ export function load(
   { at = "end", autoplay = false }: { at?: "end" | "start"; autoplay?: boolean } = {},
 ): void {
   pause();
-  timeline.load(events);
-  builder.reset();
-  timeline.seek(at === "end" ? timeline.total : 0);
-  set({ follow: true, selected: null, highlight: null });
+  workspace.load(events);
+  builders.clear();
+  workspace.seek(at === "end" ? workspace.total : 0);
+  set({ follow: true, selected: null, highlight: null, agent: workspace.roster[0]?.id ?? get().agent });
   publish(false);
   if (autoplay) play();
 }
 
+/** Points the canvas at another agent in the workspace. */
+export function selectAgent(agent: string): void {
+  if (agent === get().agent) return;
+  set({ agent, follow: true, selected: null, highlight: null });
+  publish(false);
+}
+
 export function seek(t: number): void {
   if (get().mode === "live") return;
-  timeline.seek(t);
+  workspace.seek(t);
   publish(false);
 }
 
 export function play(): void {
-  if (get().mode === "live" || !timeline.events.length) return;
-  if (timeline.atEnd) {
-    timeline.seek(0);
+  if (get().mode === "live" || !workspace.events.length) return;
+  if (workspace.atEnd) {
+    workspace.seek(0);
     publish(false);
   }
   set({ playing: true, follow: true });
@@ -56,12 +85,12 @@ function frame(now: number): void {
   if (!get().playing) return;
   const dt = now - lastFrame;
   lastFrame = now;
-  const before = bubbleOpen(timeline.vt);
-  const changed = timeline.advance(dt * get().speed);
+  const before = bubbleOpen();
+  const changed = workspace.advance(dt * get().speed);
   // thought bubbles collapse on a timer, not on an event
-  if (changed || before !== bubbleOpen(timeline.vt)) publish(true);
-  else set({ vt: timeline.vt });
-  if (timeline.atEnd) {
+  if (changed || before !== bubbleOpen()) publish(true);
+  else set({ vt: workspace.vt });
+  if (workspace.atEnd) {
     set({ playing: false });
     publish(true);
     return;
@@ -69,9 +98,9 @@ function frame(now: number): void {
   raf = requestAnimationFrame(frame);
 }
 
-function bubbleOpen(vt: number): boolean {
-  const th = timeline.state.thoughts.at(-1);
-  return !!th && vt - th.t < THOUGHT_BUBBLE_MS;
+function bubbleOpen(): boolean {
+  const th = agentView().state.thoughts.at(-1);
+  return !!th && workspace.vt - th.t < THOUGHT_BUBBLE_MS;
 }
 
 // ---------- live ----------
@@ -82,8 +111,8 @@ let flushQueued = false;
 export function goLive(): void {
   pause();
   pending = [];
-  timeline.clear();
-  builder.reset();
+  workspace.clear();
+  builders.clear();
   set({ mode: "live", follow: true, selected: null, highlight: null, runId: "live" });
   publish(false);
 }
@@ -102,19 +131,23 @@ export function appendLive(ev: AgentEvent): void {
     const batch = pending;
     pending = [];
     let changed = false;
-    for (const e of batch) changed = timeline.append(e) || changed;
+    for (const e of batch) changed = workspace.append(e) || changed;
     if (changed) publish(batch.length <= 4);
   });
 }
 
 // ---------- scene cache ----------
 
-let cache: { rev: number; bubble: boolean; scene: Scene } | null = null;
+let cache: { rev: number; agent: string; bubble: boolean; scene: Scene } | null = null;
 
-/** The scene for the current state. Rebuilt only when the run changes or a thought bubble expires. */
+/** The selected agent's scene. Rebuilt only when the run changes, the agent changes, or a bubble expires. */
 export function currentScene(): Scene {
-  const bubble = bubbleOpen(timeline.vt);
-  if (!cache || cache.rev !== timeline.rev || cache.bubble !== bubble)
-    cache = { rev: timeline.rev, bubble, scene: builder.build(timeline.state, timeline.vt) };
+  const agent = get().agent;
+  const bubble = bubbleOpen();
+  const rev = workspace.rev;
+  if (!cache || cache.rev !== rev || cache.agent !== agent || cache.bubble !== bubble) {
+    const tl = agentView();
+    cache = { rev, agent, bubble, scene: builderFor(agent).build(tl.state, workspace.vt) };
+  }
   return cache.scene;
 }

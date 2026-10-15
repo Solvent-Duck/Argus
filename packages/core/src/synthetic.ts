@@ -1,6 +1,7 @@
 // Deterministic synthetic sessions, for performance checks and layout tests at sizes no fixture has.
 
 import type { AgentEvent } from "./events.ts";
+import { CONSULT_TOOL } from "./tools.ts";
 
 /** mulberry32: a tiny seeded PRNG, so the same options always produce the same run. */
 function rng(seed: number) {
@@ -72,7 +73,19 @@ export function syntheticSession({ turns = 8, callsPerTurn = 30, seed = 7 }: Syn
     out.push({ type: "argus", subtype: "turn", turn, text: `Synthetic question ${turn}`, _t: step() });
     let calls = 0;
     while (calls < callsPerTurn) {
-      const kind = pick(["search", "search", "fetch", "fetch", "bash", "edit", "mcp", "todo", "agent", "ask"] as const);
+      const kind = pick([
+        "search",
+        "search",
+        "fetch",
+        "fetch",
+        "bash",
+        "edit",
+        "mcp",
+        "todo",
+        "agent",
+        "ask",
+        "consult",
+      ] as const);
       calls++;
       if (kind === "search") {
         const tid = use("WebSearch", { query: `query ${turn}.${calls}` });
@@ -108,6 +121,9 @@ export function syntheticSession({ turns = 8, callsPerTurn = 30, seed = 7 }: Syn
         }));
         const tid = use("TodoWrite", { todos });
         result(tid, "ok", { oldTodos: [], newTodos: todos });
+      } else if (kind === "consult") {
+        const tid = use(CONSULT_TOOL, { agent: "analyst", question: `Can you check the numbers for step ${calls}?` });
+        result(tid, `The numbers for step ${calls} hold up.`);
       } else if (kind === "agent") {
         const tid = use("Agent", {
           description: `Research thread ${calls}`,

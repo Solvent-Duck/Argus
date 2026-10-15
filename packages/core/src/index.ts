@@ -10,3 +10,4 @@ export * from "./timeline.ts";
 export * from "./tools.ts";
 export * from "./visual.ts";
 export * from "./visual-layout.ts";
+export * from "./workspace.ts";

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
@@ -20,6 +21,8 @@ export interface Config {
   /** use this Claude Code binary instead of the one bundled with the SDK */
   claudePath: string | undefined;
   runsDir: string;
+  /** where the agent library lives (~/.argus by default) */
+  argusHome: string;
   webDist: string;
   firstPrompt: string;
 }
@@ -64,6 +67,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     stanceOn: !fake && !flag("--no-stance") && !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
     runsDir: resolve(opt("--runs-dir", env.ARGUS_RUNS_DIR || join(REPO_ROOT, "runs"))),
+    argusHome: resolve(env.ARGUS_HOME || join(homedir(), ".argus")),
     webDist: join(REPO_ROOT, "apps/web/dist"),
     firstPrompt,
   };

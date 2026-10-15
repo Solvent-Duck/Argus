@@ -1,6 +1,8 @@
 import type { CallKind, SceneNode } from "@argus/core";
 import { memo, useLayoutEffect, useRef } from "react";
+import { agentName } from "../chat/agents.ts";
 import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
+import { selectAgent } from "../engine/player.ts";
 import { VisualNode } from "../visuals/VisualNode.tsx";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
 
@@ -53,6 +55,7 @@ export const CALL_GLYPH: Record<CallKind, GlyphName> = {
   plan: "plan",
   todo: "todo",
   resource: "source",
+  consult: "consult",
   meta: "thought",
 };
 
@@ -138,13 +141,23 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
         <div className={`plantext${x.approved === false ? " rejected" : ""}`}>{plainPlan(x.plan)}</div>
       )}
       {x?.type === "command" && <code className="cmd">{x.command}</code>}
+      {x?.type === "consult" && (
+        <>
+          <div className="consult-q">{x.question}</div>
+          {x.reply && <div className="consult-a">{x.reply}</div>}
+          <button type="button" className="consult-open" onClick={() => selectAgent(x.to)}>
+            Open {agentName(x.to)}
+          </button>
+        </>
+      )}
       {x?.type === "diff" && n.status !== "pending" ? (
         <div className="out">
           <span className="add">+{x.added}</span> <span className="del">−{x.removed}</span>{" "}
           {x.created ? "new file" : ""}
         </div>
       ) : (
-        x?.type !== "questions" && (
+        x?.type !== "questions" &&
+        x?.type !== "consult" && (
           <div className="out" title={n.detail}>
             {status}
           </div>

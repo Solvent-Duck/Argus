@@ -119,11 +119,12 @@ export interface Thought {
   anchor: string;
   t: number;
 }
-export type ChatItem =
+export type ChatItem = { t: number } & (
   | { kind: "user"; text: string; turn: number; attachments?: AttachmentRef[] }
   | { kind: "queued"; id: string; text: string; attachments?: AttachmentRef[] }
   | { kind: "text" | "answer"; text: string }
-  | { kind: "control"; id: string };
+  | { kind: "control"; id: string }
+);
 export interface Control {
   id: string;
   kind: ControlKind;
@@ -290,7 +291,7 @@ export function apply(S: RunState, ev: AgentEvent): void {
       }
     }
     if (last && last.kind === "text") last.kind = "answer";
-    else if (result) S.chat.push({ kind: "answer", text: stripMarkers(result) });
+    else if (result) S.chat.push({ kind: "answer", text: stripMarkers(result), t });
     registerFigures(S, result, t);
     S.cursor = "chat";
     return;
@@ -335,6 +336,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       S.prompt = ev.text;
       if (ev.queued) S.chat = S.chat.filter((m) => !(m.kind === "queued" && m.id === ev.queued));
       S.chat.push({
+        t,
         kind: "user",
         text: ev.text,
         turn: S.turns,
@@ -351,6 +353,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       return;
     case "queued":
       S.chat.push({
+        t,
         kind: "queued",
         id: ev.id,
         text: ev.text,
@@ -393,7 +396,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         response: undefined,
         t,
       });
-      S.chat.push({ kind: "control", id: ev.id });
+      S.chat.push({ kind: "control", id: ev.id, t });
       linkControl(S, ev.tool_use_id, (w) => {
         if (ev.kind === "permission") w.permission = "pending";
         w.waiting = ev.id;
@@ -463,7 +466,7 @@ function onText(S: RunState, text: string, t: number): void {
   }
   registerFigures(S, text, t);
   const clean = stripMarkers(text);
-  if (clean) S.chat.push({ kind: "text", text: clean });
+  if (clean) S.chat.push({ kind: "text", text: clean, t });
 }
 
 function registerFigures(S: RunState, text: string, t: number): void {

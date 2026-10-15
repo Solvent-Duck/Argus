@@ -2,13 +2,24 @@
 // Each kind has its own card. While pending in a live session the card is interactive; afterwards it keeps
 // a one-line record of what was decided.
 
-import { basename, type Control, type ControlResponse, domainOf, type Question, splitMcpName } from "@argus/core";
+import {
+  basename,
+  type Control,
+  type ControlResponse,
+  DEFAULT_AGENT,
+  domainOf,
+  type Question,
+  splitMcpName,
+} from "@argus/core";
 import { useState } from "react";
 import { api } from "../engine/api.ts";
 import { set, useApp } from "../engine/store.ts";
+import { agentName } from "./agents.ts";
 import { Markdown } from "./markdown.tsx";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+/** The agent a control belongs to, by its id prefix (`analyst.c3`). */
+const who = (c: Control) => agentName(c.id.includes(".") ? (c.id.split(".")[0] ?? "") : DEFAULT_AGENT);
 const clipLines = (s: string, n: number) => {
   const lines = s.split("\n");
   return lines.length > n ? `${lines.slice(0, n).join("\n")}\n… ${lines.length - n} more lines` : s;
@@ -310,7 +321,10 @@ function QuestionCard({ c, live, busy, answer }: CardProps) {
 
   return (
     <>
-      <Head kind="Question" title={questions.length > 1 ? `${questions.length} questions` : "Claude has a question"} />
+      <Head
+        kind="Question"
+        title={questions.length > 1 ? `${questions.length} questions from ${who(c)}` : `${who(c)} has a question`}
+      />
       {questions.map((q, qi) => {
         const preview = q.options.find((o) => o.label === focus[q.question])?.preview;
         return (
@@ -398,7 +412,7 @@ function PlanCard({ c, live, busy, answer }: CardProps) {
   const plan = str(c.input.plan);
   return (
     <>
-      <Head kind="Plan" title="Claude's plan, for your approval" />
+      <Head kind="Plan" title={`${who(c)}'s plan, for your approval`} />
       <Markdown text={plan} className="control-md control-plan" />
       {live && !revising && (
         <div className="control-actions">

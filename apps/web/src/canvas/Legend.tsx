@@ -12,6 +12,7 @@ const ITEMS: [GlyphName, string][] = [
   ["integration", "MCP / connector"],
   ["skill", "Skill"],
   ["agent", "Sub-agent"],
+  ["consult", "Asked another agent"],
   ["question", "Question / approval"],
   ["todo", "Plan / todos"],
   ["artifact", "Key figure"],

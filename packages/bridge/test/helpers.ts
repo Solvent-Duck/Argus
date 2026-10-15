@@ -7,7 +7,7 @@ import { parseConfig } from "../src/config.ts";
 export const tmpRuns = () => mkdtempSync(join(tmpdir(), "argus-test-"));
 
 export const testConfig = (runsDir: string) => ({
-  ...parseConfig(["--fake", "--runs-dir", runsDir, "--no-stance"], {}),
+  ...parseConfig(["--fake", "--runs-dir", runsDir, "--no-stance"], { ARGUS_HOME: `${runsDir}/home` }),
   runsDir,
 });
 

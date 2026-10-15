@@ -5,7 +5,7 @@ import type { AgentEvent, ContentBlock, SceneNode } from "@argus/core";
 import { useMemo } from "react";
 import { Glyph, type GlyphName } from "../canvas/glyphs.tsx";
 import { CALL_GLYPH } from "../canvas/NodeView.tsx";
-import { currentScene, timeline } from "../engine/player.ts";
+import { agentView, currentScene } from "../engine/player.ts";
 import { set, useApp } from "../engine/store.ts";
 
 const MAX = 20_000;
@@ -28,7 +28,7 @@ function trailsFor(toolIds: string[]): CallTrail[] {
   const want = new Set(toolIds);
   const byId = new Map<string, CallTrail>();
   const controlTool = new Map<string, string>(); // control id -> tool_use id
-  for (const ev of timeline.events) {
+  for (const ev of agentView().events) {
     if (ev.type === "argus") {
       const { id = "", tool_use_id: tid } = ev as { id?: string; tool_use_id?: string };
       if (ev.subtype === "control_request" && tid && byId.has(tid)) controlTool.set(id, tid);
@@ -80,7 +80,7 @@ function glyphOf(n: SceneNode): GlyphName {
 }
 
 function Facts({ n }: { n: SceneNode }) {
-  const S = timeline.state;
+  const S = agentView().state;
   const rows: [string, React.ReactNode][] = [];
   if (n.turn) rows.push(["Turn", n.turn]);
   if (n.scope && n.scope !== "main") rows.push(["Inside", S.workById.get(`w:${n.scope}`)?.label ?? "a sub-agent"]);

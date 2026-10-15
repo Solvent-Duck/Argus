@@ -21,6 +21,10 @@ export type Stance = "support" | "dispute" | "mixed" | "silent";
 interface Stamped {
   _t?: number;
   seq?: number;
+  /** which agent in the workspace produced it; absent in single-agent recordings */
+  agent?: string;
+  /** the consult microthread it belongs to, for an agent working on another agent's request */
+  thread?: string;
 }
 
 // ---------- Argus events ----------
@@ -154,6 +158,55 @@ export interface ArgusStance extends Stamped {
   stances: Record<string, Stance>;
 }
 
+/** A dedicated agent in a workspace: who it is and how it runs. */
+export interface AgentProfile {
+  id: string;
+  name: string;
+  /** one line: what this agent is for */
+  role: string;
+  /** appended to the agent's system prompt */
+  instructions: string;
+  model?: string;
+  permissionMode?: PermissionModeName;
+  effort?: EffortName;
+  /** CSS color for its avatar and labels */
+  color: string;
+  /** the library agent it was copied from */
+  libraryId?: string;
+}
+/** The workspace's agents, emitted at start and whenever the roster changes. */
+export interface ArgusRoster extends Stamped {
+  type: "argus";
+  subtype: "roster";
+  agents: AgentProfile[];
+}
+/** One agent asking another (reserved: rendered now, triggered once agent-to-agent messaging lands). */
+export interface ArgusConsult extends Stamped {
+  type: "argus";
+  subtype: "consult";
+  id: string;
+  from: string;
+  to: string;
+  question: string;
+}
+export interface ArgusConsultReply extends Stamped {
+  type: "argus";
+  subtype: "consult_reply";
+  id: string;
+  from: string;
+  text: string;
+}
+
+/** The agent single-agent recordings belong to. */
+export const DEFAULT_AGENT = "lead";
+export const DEFAULT_PROFILE: AgentProfile = {
+  id: DEFAULT_AGENT,
+  name: "Claude",
+  role: "General assistant",
+  instructions: "",
+  color: "#2f56e0",
+};
+
 export type ArgusEvent =
   | ArgusHeader
   | ArgusTurn
@@ -164,7 +217,10 @@ export type ArgusEvent =
   | ArgusControlRequest
   | ArgusControlResponse
   | ArgusControlCancelled
-  | ArgusStance;
+  | ArgusStance
+  | ArgusRoster
+  | ArgusConsult
+  | ArgusConsultReply;
 
 // ---------- SDK messages (the subset the adapter reads; everything else passes through as OtherEvent) ----------
 

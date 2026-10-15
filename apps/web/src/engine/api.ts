@@ -1,6 +1,13 @@
 // Bridge API client. Every write carries the per-process token from /api/token.
 
-import type { AttachmentRef, ControlResponse, EffortName, PermissionModeName, Priority } from "@argus/core";
+import type {
+  AgentProfile,
+  AttachmentRef,
+  ControlResponse,
+  EffortName,
+  PermissionModeName,
+  Priority,
+} from "@argus/core";
 
 let token: Promise<string> | null = null;
 
@@ -15,9 +22,14 @@ const getToken = () => {
   return token;
 };
 
-async function post<T>(path: string, body: unknown = {}): Promise<T> {
+/** The editable part of an agent profile. */
+export type AgentFields = Omit<AgentProfile, "id" | "libraryId">;
+
+const post = <T>(path: string, body: unknown = {}) => send<T>("POST", path, body);
+
+async function send<T>(method: string, path: string, body: unknown = {}): Promise<T> {
   const r = await fetch(path, {
-    method: "POST",
+    method,
     headers: { "content-type": "application/json", "x-argus-token": await getToken() },
     body: JSON.stringify(body),
   });
@@ -37,14 +49,40 @@ export interface ModelChoice {
 }
 
 export const api = {
-  startSession: (prompt: string, settings: SessionSettings = {}, attachments: string[] = []) =>
-    post<{ id: string }>("/api/sessions", { prompt, ...settings, ...(attachments.length ? { attachments } : {}) }),
-  send: (id: string, text: string, priority: Priority = "next", attachments: string[] = []) =>
-    post<{ turn: number } | { queued: string }>(`/api/sessions/${id}/messages`, {
+  startSession: (
+    prompt: string,
+    settings: SessionSettings = {},
+    attachments: string[] = [],
+    roster?: AgentProfile[],
+    agent?: string,
+  ) =>
+    post<{ id: string }>("/api/sessions", {
+      prompt,
+      ...settings,
+      ...(attachments.length ? { attachments } : {}),
+      ...(roster?.length ? { roster } : {}),
+      ...(agent ? { agent } : {}),
+    }),
+  send: (id: string, text: string, priority: Priority = "next", attachments: string[] = [], agent?: string) =>
+    post<{ agent: string } & ({ turn: number } | { queued: string })>(`/api/sessions/${id}/messages`, {
       text,
       priority,
       ...(attachments.length ? { attachments } : {}),
+      ...(agent ? { agent } : {}),
     }),
+  // ---------- agents ----------
+  library: async (): Promise<AgentProfile[]> => {
+    const r = await fetch("/api/agents");
+    return r.ok ? r.json() : [];
+  },
+  libraryCreate: (profile: AgentFields) => post<AgentProfile>("/api/agents", profile),
+  libraryUpdate: (id: string, patch: Partial<AgentFields>) => send<AgentProfile>("PUT", `/api/agents/${id}`, patch),
+  addAgent: (id: string, from: { libraryId: string } | { profile: AgentFields }) =>
+    post<AgentProfile>(`/api/sessions/${id}/agents`, from),
+  updateAgent: (id: string, agent: string, patch: Partial<AgentFields>) =>
+    send<{ agent: AgentProfile; restartNeeded: boolean }>("PUT", `/api/sessions/${id}/agents/${agent}`, patch),
+  removeAgent: (id: string, agent: string) => send("DELETE", `/api/sessions/${id}/agents/${agent}`),
+  saveAgent: (id: string, agent: string) => post<AgentProfile>(`/api/sessions/${id}/agents/${agent}/save`),
   /** Stages a file on the bridge; the returned id goes with the next message. */
   upload: async (file: File): Promise<AttachmentRef> => {
     const r = await fetch("/api/attachments", {
@@ -56,12 +94,13 @@ export const api = {
     return r.json() as Promise<AttachmentRef>;
   },
   cancelQueued: (id: string, queueId: string) => post(`/api/sessions/${id}/queue/${queueId}/cancel`),
-  settings: (id: string, settings: Omit<SessionSettings, "effort">) => post(`/api/sessions/${id}/settings`, settings),
-  models: async (id: string): Promise<ModelChoice[]> => {
-    const r = await fetch(`/api/sessions/${id}/models`);
+  settings: (id: string, settings: Omit<SessionSettings, "effort">, agent?: string) =>
+    post(`/api/sessions/${id}/settings`, { ...settings, ...(agent ? { agent } : {}) }),
+  models: async (id: string, agent?: string): Promise<ModelChoice[]> => {
+    const r = await fetch(`/api/sessions/${id}/models${agent ? `?agent=${encodeURIComponent(agent)}` : ""}`);
     return r.ok ? r.json() : [];
   },
-  interrupt: (id: string) => post(`/api/sessions/${id}/interrupt`),
+  interrupt: (id: string, agent?: string) => post(`/api/sessions/${id}/interrupt`, agent ? { agent } : {}),
   close: (id: string) => post(`/api/sessions/${id}/close`),
   respond: (id: string, controlId: string, response: ControlResponse) =>
     post(`/api/sessions/${id}/controls/${controlId}`, { response }),

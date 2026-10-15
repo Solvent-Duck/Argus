@@ -1,7 +1,7 @@
 import { tickKind } from "@argus/core";
 import { type KeyboardEvent, type PointerEvent, useMemo, useRef } from "react";
 import { Glyph, KIND_COLOR } from "../canvas/glyphs.tsx";
-import { goReplay, pause, seek, timeline, togglePlay } from "../engine/player.ts";
+import { goReplay, pause, seek, togglePlay, workspace } from "../engine/player.ts";
 import { selectRun } from "../engine/runs.ts";
 import { set, useApp } from "../engine/store.ts";
 
@@ -20,7 +20,7 @@ export function Strip() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: rev signals new events
   const ticks = useMemo(
     () =>
-      timeline.events.flatMap((ev, i) => {
+      workspace.events.flatMap((ev, i) => {
         const k = tickKind(ev);
         return k ? [{ i, left: total ? ((ev._t ?? 0) / total) * 100 : 0, color: KIND_COLOR[k] }] : [];
       }),

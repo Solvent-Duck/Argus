@@ -17,6 +17,8 @@ The app opens on a recorded sample run. With the bridge running, type in the cha
 
 Attach files with the paperclip, by pasting, or by dropping them anywhere on the page (a dropped `.jsonl` replays instead). Images and PDFs go to Claude directly; text, CSV, code and Office files are saved in the session's work folder for Claude to read. Attachments appear in an Inputs lane at the start of their turn, linked to wherever Claude read them.
 
+**Agents.** A session can have several dedicated agents. The bar at the top of the chat shows them, with what each is doing; pick one to talk to it and see its work on the canvas, or type `@` in the message box. Open an agent's card (the chevron) to change its name, role, instructions, model and permissions, and save it to your library (`~/.argus/agents.json`, which starts with Claude, Researcher, Analyst and Reviewer). Everyone's messages share one thread; a sub-agent's run shows as a nested thread you can open.
+
 When Claude needs permission, asks you a question, or wants a plan approved, a card appears in the chat, the step it is blocked on pulses on the canvas, and the session waits for you. **Stop** interrupts the current turn; **New session** ends it.
 
 Other entry points:

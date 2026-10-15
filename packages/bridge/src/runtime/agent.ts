@@ -1,37 +1,26 @@
-// One live agent session: a long-lived runtime fed by streaming input, recorded to JSONL as it goes.
+// One agent in a workspace: a long-lived runtime fed by streaming input. It hands every event to the
+// workspace, which tags it with this agent, stamps it, records it and broadcasts it.
 
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 import type { PermissionMode, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import {
-  type AgentEvent,
-  type ControlResponse,
-  PROTOCOL_VERSION,
-  type Priority,
-  type SessionStatus,
-} from "@argus/core";
+import type { AgentEvent, ControlResponse, Priority, SessionStatus } from "@argus/core";
 import { buildContent, type StoredAttachment } from "../attachments.ts";
 import { makeCanUseTool, makeOnElicitation } from "../control/callbacks.ts";
 import { PendingControls } from "../control/pending.ts";
 import { InputQueue } from "./input-queue.ts";
 import type { Runtime, RuntimeHandle, SessionOptions } from "./types.ts";
 
-export type Listener = (ev: AgentEvent) => void;
-
-export class AgentSession {
+export class AgentRunner {
+  /** the agent's id in the workspace; prefixes its control and queue ids */
   readonly id: string;
-  readonly file: string;
-  readonly start = Date.now();
-  readonly events: AgentEvent[] = [];
   status: SessionStatus = "starting";
   /** the SDK's own session id, from system/init; what `resume` takes */
   sdkSessionId: string | null = null;
-  private seq = 0;
   private turns = 0;
+  private sink: (ev: AgentEvent) => void;
   private input = new InputQueue<SDKUserMessage>();
   private controls: PendingControls;
   private handle: RuntimeHandle;
-  private listeners = new Set<Listener>();
   private statusListeners = new Set<(s: SessionStatus) => void>();
   /** turns sent to the agent that have not finished yet (0 or 1: the bridge sends one turn at a time) */
   private busy = false;
@@ -40,21 +29,11 @@ export class AgentSession {
   private cwd: string;
   private queued = 0;
 
-  constructor(id: string, runsDir: string, runtime: Runtime, options: SessionOptions) {
+  constructor(id: string, runtime: Runtime, options: SessionOptions, sink: (ev: AgentEvent) => void) {
     this.id = id;
+    this.sink = sink;
     this.cwd = options.cwd;
-    mkdirSync(runsDir, { recursive: true });
     mkdirSync(options.cwd, { recursive: true });
-    this.file = join(runsDir, `${id}.jsonl`);
-    writeFileSync(this.file, "");
-    this.emit({
-      type: "argus",
-      subtype: "header",
-      version: PROTOCOL_VERSION,
-      session: id,
-      created: new Date().toISOString(),
-      runtime: runtime.name,
-    });
     this.emit({
       type: "argus",
       subtype: "settings",
@@ -65,6 +44,7 @@ export class AgentSession {
     this.controls = new PendingControls(
       (ev) => this.emit(ev),
       () => this.refreshStatus(),
+      `${id}.`,
     );
     this.handle = runtime.start({
       input: this.input,
@@ -73,11 +53,6 @@ export class AgentSession {
       onElicitation: makeOnElicitation(this.controls),
     });
     void this.pump();
-  }
-
-  onEvent(fn: Listener): () => void {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
   }
 
   onStatus(fn: (s: SessionStatus) => void): () => void {
@@ -100,7 +75,7 @@ export class AgentSession {
   ): { turn: number } | { queued: string } {
     if (this.closed) throw Object.assign(new Error("This session has ended. Start a new one."), { status: 409 });
     if (!this.busy) return { turn: this.dispatch(text, priority, attachments) };
-    const id = `q${++this.queued}`;
+    const id = `${this.id}.q${++this.queued}`;
     const item = { id, text, priority, attachments };
     const refs = attachments.map(({ file, ...ref }) => ref);
     this.emit({ type: "argus", subtype: "queued", id, text, ...(refs.length ? { attachments: refs } : {}) });
@@ -180,12 +155,9 @@ export class AgentSession {
     this.setStatus("closed");
   }
 
-  /** Stamps, records and broadcasts. Also used by side processes (stance scoring) to add their events. */
+  /** Hands an event to the workspace. Also used by side processes (stance scoring) to add this agent's events. */
   emit(ev: AgentEvent): void {
-    const stamped = { ...ev, _t: Date.now() - this.start, seq: ++this.seq } as AgentEvent;
-    this.events.push(stamped);
-    appendFileSync(this.file, `${JSON.stringify(stamped)}\n`);
-    for (const fn of this.listeners) fn(stamped);
+    this.sink(ev);
   }
 
   private async pump(): Promise<void> {

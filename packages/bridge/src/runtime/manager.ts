@@ -1,16 +1,24 @@
-// Owns live sessions. One session is "active" at a time: the one the UI follows.
+// Owns live sessions (workspaces of agents) and the agent library. One session is "active": the one the UI follows.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
-import type { ArgusSessionState } from "@argus/core";
-import { MARKER_INSTRUCTIONS, VISUAL_INSTRUCTIONS, VISUAL_KINDS, visualToolName } from "@argus/core";
+import {
+  type AgentProfile,
+  type ArgusSessionState,
+  DEFAULT_PROFILE,
+  MARKER_INSTRUCTIONS,
+  VISUAL_INSTRUCTIONS,
+  VISUAL_KINDS,
+  visualToolName,
+} from "@argus/core";
 import type { StoredAttachment } from "../attachments.ts";
 import type { Config } from "../config.ts";
 import { ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
 import { StanceScorer } from "../stance.ts";
-import { AgentSession } from "./session.ts";
-import type { Runtime, SessionOptions } from "./types.ts";
+import { AgentLibrary, slugId } from "./library.ts";
+import type { Runtime } from "./types.ts";
+import { Workspace } from "./workspace.ts";
 
 /** Per-session choices from the UI; anything unset falls back to the bridge's flags. */
 export interface SessionSettings {
@@ -21,23 +29,35 @@ export interface SessionSettings {
 
 export const READ_ONLY_TOOLS = ["WebSearch", "WebFetch", "Read", "Grep", "Glob", "TodoWrite"];
 
+/** Which agents a new session starts with, and which one gets the first message. */
+export interface StartOptions {
+  /** library agent ids; the first is the lead. Omitted: one general agent */
+  agents?: string[];
+  /** or full profiles, e.g. library agents edited before the session started; the first is the lead */
+  roster?: (Omit<AgentProfile, "id"> & { id?: string })[];
+  /** which agent gets the first message (by its id in the roster); the first agent by default */
+  to?: string;
+}
+
 export class SessionManager {
-  private sessions = new Map<string, AgentSession>();
+  private sessions = new Map<string, Workspace>();
   private lifecycle = new Set<(ev: ArgusSessionState) => void>();
-  active: AgentSession | null = null;
+  active: Workspace | null = null;
+  readonly library: AgentLibrary;
   private cfg: Config;
   private runtime: Runtime;
 
   constructor(cfg: Config, runtime: Runtime) {
     this.cfg = cfg;
     this.runtime = runtime;
+    this.library = new AgentLibrary(join(cfg.argusHome, "agents.json"));
   }
 
   get runtimeName(): string {
     return this.runtime.name;
   }
 
-  get(id: string): AgentSession | undefined {
+  get(id: string): Workspace | undefined {
     return this.sessions.get(id);
   }
 
@@ -46,44 +66,94 @@ export class SessionManager {
     return () => this.lifecycle.delete(fn);
   }
 
-  /** Starts a new session with its first turn. An idle active session is closed; a busy one blocks. */
-  create(prompt: string, settings: SessionSettings = {}, attachments: StoredAttachment[] = []): AgentSession {
+  /** Starts a session with its roster and first message. An idle active session is closed; a busy one blocks. */
+  create(
+    prompt: string,
+    settings: SessionSettings = {},
+    attachments: StoredAttachment[] = [],
+    start: StartOptions = {},
+  ): Workspace {
     const prev = this.active;
     if (prev && (prev.status === "running" || prev.status === "requires_action"))
       throw Object.assign(new Error("The current session is still working. Stop it first."), { status: 409 });
     prev?.close();
 
+    const roster = start.roster?.length ? this.inline(start.roster) : this.roster(start.agents);
+    // the composer's settings apply to the agent being addressed
+    const lead = (roster.find((a) => a.id === start.to) ?? roster[0]) as AgentProfile;
+    Object.assign(lead, {
+      ...(settings.model && settings.model !== "default" ? { model: settings.model } : {}),
+      ...(settings.permissionMode ? { permissionMode: settings.permissionMode } : {}),
+      ...(settings.effort ? { effort: settings.effort } : {}),
+    });
+
     const id = this.uniqueId();
     const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName)];
     if (this.cfg.allowCode) allowed.push("Bash(python3:*)");
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
-    const options: SessionOptions = {
-      cwd: join(this.cfg.runsDir, "work", id),
-      model: settings.model && settings.model !== "default" ? settings.model : this.cfg.model,
-      permissionMode: settings.permissionMode ?? this.cfg.permissionMode,
-      ...(settings.effort ? { effort: settings.effort } : {}),
-      allowedTools: allowed,
-      appendSystemPrompt: `${MARKER_INSTRUCTIONS}\n\n${VISUAL_INSTRUCTIONS}`,
-      mcpServers: { [ARGUS_SERVER]: createArgusServer() },
-      claudePath: this.cfg.claudePath,
-    };
-    const s = new AgentSession(id, this.cfg.runsDir, this.runtime, options);
-    this.sessions.set(id, s);
-    this.active = s;
-    if (this.cfg.stanceOn) {
-      const scorer = new StanceScorer({ model: this.cfg.stanceModel, emit: (ev) => !s.closed && s.emit(ev) });
-      s.onEvent((ev) => scorer.observe(ev));
-      s.onStatus((st) => st === "closed" && scorer.stop());
-    }
-    s.onStatus((state) => this.announce({ type: "argus", subtype: "session", id, state }));
-    this.announce({ type: "argus", subtype: "session", id, state: s.status });
-    s.send(prompt, "next", attachments);
-    console.log(`session ${id}: ${prompt}`);
-    return s;
+    const ws = new Workspace(
+      id,
+      this.cfg.runsDir,
+      this.runtime,
+      {
+        // agents share one work folder, so files one makes are there for the others
+        cwd: join(this.cfg.runsDir, "work", id),
+        model: this.cfg.model,
+        permissionMode: this.cfg.permissionMode,
+        allowedTools: allowed,
+        appendSystemPrompt: `${MARKER_INSTRUCTIONS}\n\n${VISUAL_INSTRUCTIONS}`,
+        mcpServers: { [ARGUS_SERVER]: createArgusServer() },
+        claudePath: this.cfg.claudePath,
+      },
+      roster,
+    );
+    this.sessions.set(id, ws);
+    this.active = ws;
+    if (this.cfg.stanceOn)
+      ws.onAgentStart((agent, runner) => {
+        const scorer = new StanceScorer({
+          model: this.cfg.stanceModel,
+          emit: (ev) => !runner.closed && runner.emit(ev),
+        });
+        ws.onEvent((ev) => ev.agent === agent && scorer.observe(ev));
+        runner.onStatus((st) => st === "closed" && scorer.stop());
+      });
+    ws.onStatus((state) => this.announce({ type: "argus", subtype: "session", id, state }));
+    this.announce({ type: "argus", subtype: "session", id, state: ws.status });
+    const to = start.to && ws.agent(start.to) ? start.to : ws.lead;
+    ws.send(prompt, "next", attachments, to);
+    console.log(`session ${id} (${roster.map((a) => a.name).join(", ")}): ${prompt}`);
+    return ws;
   }
 
   closeAll(): void {
     for (const s of this.sessions.values()) s.close();
+  }
+
+  /** Copies library agents into a new roster. With none named, one general agent with the default id. */
+  private roster(ids?: string[]): AgentProfile[] {
+    const picked = (ids ?? []).map((id) => {
+      const a = this.library.get(id);
+      if (!a) throw Object.assign(new Error(`No agent "${id}" in the library.`), { status: 400 });
+      return a;
+    });
+    if (!picked.length) return [{ ...DEFAULT_PROFILE }];
+    const taken: string[] = [];
+    return picked.map((a) => {
+      const id = slugId(a.id, taken);
+      taken.push(id);
+      return { ...a, id, libraryId: a.id };
+    });
+  }
+
+  private inline(profiles: NonNullable<StartOptions["roster"]>): AgentProfile[] {
+    if (profiles.length > 8) throw Object.assign(new Error("A session can have at most 8 agents."), { status: 400 });
+    const taken: string[] = [];
+    return profiles.map((p) => {
+      const id = slugId(p.id ?? p.libraryId ?? p.name, taken);
+      taken.push(id);
+      return { ...p, id };
+    });
   }
 
   private announce(ev: ArgusSessionState): void {

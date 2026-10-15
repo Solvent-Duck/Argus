@@ -1,7 +1,8 @@
 import type { Bounds } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { agentName } from "../chat/agents.ts";
 import { revealControl } from "../chat/reveal.ts";
-import { currentScene, play, timeline } from "../engine/player.ts";
+import { currentScene, play, selectAgent, workspace } from "../engine/player.ts";
 import { get, set, setHighlight, useApp } from "../engine/store.ts";
 import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
@@ -148,7 +149,18 @@ export function Viewport() {
   };
 
   const showCta = !playing && mode !== "live" && total > 0 && vt >= total;
-  const waiting = mode === "live" ? [...timeline.state.controls.values()].filter((c) => c.status === "pending") : [];
+  // every agent's open requests, not just the one on the canvas
+  const waiting =
+    mode === "live"
+      ? workspace
+          .agentIds()
+          .flatMap((agent) =>
+            [...workspace.peek(agent).state.controls.values()]
+              .filter((c) => c.status === "pending")
+              .map((c) => ({ agent, id: c.id })),
+          )
+      : [];
+  const waitingWho = [...new Set(waiting.map((w) => agentName(w.agent)))];
 
   return (
     <section
@@ -178,8 +190,20 @@ export function Viewport() {
       <Inspector />
       {waiting.length > 0 && (
         <div className="waiting-banner" role="status">
-          {waiting.length === 1 ? "Claude is waiting for you" : `Claude is waiting on ${waiting.length} answers`}
-          <button type="button" onClick={() => revealControl(waiting[0]?.id ?? "")}>
+          {waitingWho.length > 1
+            ? `${waitingWho.join(" and ")} are waiting for you`
+            : waiting.length === 1
+              ? `${waitingWho[0]} is waiting for you`
+              : `${waitingWho[0]} is waiting on ${waiting.length} answers`}
+          <button
+            type="button"
+            onClick={() => {
+              const first = waiting[0];
+              if (!first) return;
+              selectAgent(first.agent);
+              requestAnimationFrame(() => revealControl(first.id));
+            }}
+          >
             Review
           </button>
         </div>

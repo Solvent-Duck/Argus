@@ -1,7 +1,7 @@
 // App state. The run itself lives in the Timeline (see player.ts); React subscribes to `rev`
 // and re-derives the scene, so per-frame clock ticks only re-render the timeline strip.
 
-import type { SessionStatus } from "@argus/core";
+import { type AgentProfile, DEFAULT_AGENT, DEFAULT_PROFILE, type SessionStatus } from "@argus/core";
 import { create } from "zustand";
 
 export type Mode = "replay" | "live";
@@ -27,6 +27,8 @@ export interface LiveSession {
 export interface AppState {
   /** bumps when the run state changes */
   rev: number;
+  /** the agent the canvas shows and the composer addresses */
+  agent: string;
   /** whether the latest change should animate (play/live) or snap (seek/load) */
   animate: boolean;
   vt: number;
@@ -48,6 +50,10 @@ export interface AppState {
   notice: string | null;
   /** files dropped on the page (not a recording), for the composer to attach */
   incomingFiles: File[] | null;
+  /** the team the next session starts with */
+  draft: AgentProfile[];
+  /** the agent whose card is open in the chat panel */
+  expandedAgent: string | null;
 }
 
 const storedTheme = (): Theme => {
@@ -61,6 +67,7 @@ const storedTheme = (): Theme => {
 
 export const useApp = create<AppState>(() => ({
   rev: 0,
+  agent: DEFAULT_AGENT,
   animate: false,
   vt: 0,
   total: 0,
@@ -78,6 +85,8 @@ export const useApp = create<AppState>(() => ({
   theme: storedTheme(),
   notice: null,
   incomingFiles: null,
+  draft: [{ ...DEFAULT_PROFILE }],
+  expandedAgent: null,
 }));
 
 export const set = useApp.setState;
