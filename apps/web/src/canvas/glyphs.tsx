@@ -17,6 +17,16 @@ export const GLYPH = {
     '<svg class="glyph" viewBox="0 0 12 12" fill="currentColor"><rect x="1.5" y="1.5" width="9" height="9" rx="2"/></svg>',
   thought:
     '<svg class="glyph" viewBox="0 0 12 12" fill="currentColor"><circle cx="3" cy="6" r="1.2"/><circle cx="6" cy="6" r="1.2"/><circle cx="9" cy="6" r="1.2"/></svg>',
+  integration:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4.5 1.5v2.5M7.5 1.5v2.5M3 4h6v2a3 3 0 0 1-6 0zM6 9v2"/></svg>',
+  skill:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="currentColor"><path d="M6.8 1 2.5 6.8h3L4.9 11l4.6-6H6.4z"/></svg>',
+  agent:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="1.5" width="9" height="9" rx="2"/><rect x="4" y="4" width="4" height="4" rx="1"/></svg>',
+  question:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4.2 4.3a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4"/><circle cx="6" cy="9.6" r=".5" fill="currentColor"/></svg>',
+  plan: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4.5 3h6M4.5 6h6M4.5 9h4M1.8 3h.4M1.8 6h.4M1.8 9h.4"/></svg>',
+  todo: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="1.5" width="9" height="9" rx="2"/><path d="M3.8 6.1 5.3 7.6 8.3 4.5"/></svg>',
   play: '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8v8.4L10 6z"/></svg>',
   pause:
     '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2.5" y="2" width="2.6" height="8" rx=".6"/><rect x="6.9" y="2" width="2.6" height="8" rx=".6"/></svg>',
@@ -50,4 +60,10 @@ export const KIND_COLOR: Record<string, string> = {
   artifact: "--agent",
   thought: "--faint",
   control: "--no",
+  integration: "--integration",
+  skill: "--mixed",
+  agent: "--agent",
+  question: "--gate",
+  plan: "--gate",
+  todo: "--muted",
 };

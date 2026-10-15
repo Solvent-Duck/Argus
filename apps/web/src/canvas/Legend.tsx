@@ -8,6 +8,11 @@ const ITEMS: [GlyphName, string][] = [
   ["choice", "Claim weighed"],
   ["transform", "Computation"],
   ["effect", "Changed files"],
+  ["integration", "MCP / connector"],
+  ["skill", "Skill"],
+  ["agent", "Sub-agent"],
+  ["question", "Question / approval"],
+  ["todo", "Plan / todos"],
   ["artifact", "Key figure"],
   ["thought", "Thinking"],
 ];

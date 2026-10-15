@@ -166,8 +166,9 @@ export class CameraController {
     if ((e.target as HTMLElement).closest("button, a, select, input, textarea, .overlay, #legend")) return;
     if (e.button !== 0 && e.button !== 1) return;
     this.pointers.set(e.pointerId, this.local(e));
-    this.viewport.setPointerCapture(e.pointerId);
+    // capture only once a gesture starts, so a plain click still lands on the card under the pointer
     if (this.pointers.size === 2) {
+      for (const id of this.pointers.keys()) this.viewport.setPointerCapture(id);
       const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
       this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
       this.drag = null;
@@ -200,6 +201,7 @@ export class CameraController {
     if (!d || d.id !== e.pointerId) return;
     if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) < DRAG_THRESHOLD) return;
     if (!d.moved) this.viewport.classList.add("grabbing");
+    if (!this.viewport.hasPointerCapture(e.pointerId)) this.viewport.setPointerCapture(e.pointerId);
     d.moved = true;
     this.set(panBy(this.cam, p.x - d.x, p.y - d.y), true);
     d.x = p.x;

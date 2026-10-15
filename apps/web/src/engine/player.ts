@@ -1,9 +1,11 @@
 // Drives the Timeline: playback clock, seeking, live appends. Owns the only Timeline instance.
 
-import { type AgentEvent, buildScene, type Scene, THOUGHT_BUBBLE_MS, Timeline } from "@argus/core";
+import { type AgentEvent, type Scene, SceneBuilder, THOUGHT_BUBBLE_MS, Timeline } from "@argus/core";
 import { get, set } from "./store.ts";
 
 export const timeline = new Timeline();
+/** Reuses unchanged turn bands between builds, so their nodes keep identity and skip re-rendering. */
+const builder = new SceneBuilder();
 
 let raf = 0;
 let lastFrame = 0;
@@ -18,6 +20,7 @@ export function load(
 ): void {
   pause();
   timeline.load(events);
+  builder.reset();
   timeline.seek(at === "end" ? timeline.total : 0);
   set({ follow: true, selected: null, highlight: null });
   publish(false);
@@ -80,6 +83,7 @@ export function goLive(): void {
   pause();
   pending = [];
   timeline.clear();
+  builder.reset();
   set({ mode: "live", follow: true, selected: null, highlight: null, runId: "live" });
   publish(false);
 }
@@ -111,6 +115,6 @@ let cache: { rev: number; bubble: boolean; scene: Scene } | null = null;
 export function currentScene(): Scene {
   const bubble = bubbleOpen(timeline.vt);
   if (!cache || cache.rev !== timeline.rev || cache.bubble !== bubble)
-    cache = { rev: timeline.rev, bubble, scene: buildScene(timeline.state, timeline.vt) };
+    cache = { rev: timeline.rev, bubble, scene: builder.build(timeline.state, timeline.vt) };
   return cache.scene;
 }

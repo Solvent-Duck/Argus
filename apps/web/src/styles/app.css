@@ -14,6 +14,8 @@
   --yes: #1e8556;
   --no: #c03c29;
   --mixed: #b5761a;
+  --integration: #6e4bd8;
+  --gate: #c2410c;
   --shadow: 0 1px 2px rgba(21, 24, 28, 0.06), 0 4px 14px rgba(21, 24, 28, 0.06);
   --font-ui: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -36,6 +38,8 @@
     --yes: #4cc28a;
     --no: #f0735e;
     --mixed: #e3a548;
+    --integration: #a78bfa;
+    --gate: #fb923c;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.3);
     color-scheme: dark;
   }
@@ -56,6 +60,8 @@
   --yes: #4cc28a;
   --no: #f0735e;
   --mixed: #e3a548;
+  --integration: #a78bfa;
+  --gate: #fb923c;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.3);
   color-scheme: dark;
 }
@@ -1285,4 +1291,341 @@ a.cite:hover {
 }
 .control-link {
   color: var(--agent);
+}
+
+/* ---------- call cards and turn bands (P2) ---------- */
+.call {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.call.transform {
+  border-radius: 0;
+  box-shadow: none;
+}
+.call.effect {
+  border-radius: 0;
+  box-shadow: none;
+}
+.call .top {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 500;
+  font-size: 12px;
+  white-space: nowrap;
+  min-width: 0;
+}
+.call .lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.call .tag {
+  margin-left: auto;
+  flex: none;
+  font: 500 9.5px / 1 var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.call .tag.no {
+  color: var(--no);
+}
+.call .tag.yes {
+  color: var(--yes);
+}
+.call .out .add {
+  color: var(--yes);
+}
+.call .out .del {
+  color: var(--no);
+}
+.call.k-integration {
+  border-color: var(--integration);
+}
+.call.k-integration .glyph,
+.call.k-integration .tag {
+  color: var(--integration);
+}
+.call.k-skill {
+  border-color: var(--mixed);
+}
+.call.k-skill .glyph,
+.call.k-skill .tag {
+  color: var(--mixed);
+}
+.call.k-agent {
+  border: 1.5px solid var(--agent);
+  box-shadow:
+    3px 3px 0 -1px var(--card),
+    3px 3px 0 0 var(--agent),
+    var(--shadow);
+}
+.call.k-agent .glyph,
+.call.k-agent .tag {
+  color: var(--agent);
+}
+.call.k-question,
+.call.k-plan {
+  border-left: 3px solid var(--gate);
+}
+.call.k-question .glyph,
+.call.k-plan .glyph {
+  color: var(--gate);
+}
+.call.k-todo .glyph {
+  color: var(--muted);
+}
+.call.k-meta {
+  box-shadow: none;
+  background: transparent;
+  border-style: dashed;
+  padding: 6px 10px;
+}
+.call.k-meta .top {
+  font-weight: 400;
+  color: var(--muted);
+}
+.call.k-meta .out {
+  display: none;
+}
+.call.k-resource .glyph {
+  color: var(--integration);
+}
+.call.in-agent {
+  border-left: 3px solid var(--agent-soft);
+}
+.call.perm-pending {
+  border-color: var(--gate);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+.call.perm-denied {
+  opacity: 0.75;
+}
+.call .cmd {
+  font: 400 10.5px / 1.3 var(--font-mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.call .todos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+}
+.call .todos li {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 16px;
+  position: relative;
+  color: var(--muted);
+}
+.call .todos li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 3px;
+  width: 8px;
+  height: 8px;
+  border: 1.3px solid var(--faint);
+  border-radius: 2px;
+}
+.call .todos li.completed {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+.call .todos li.completed::before {
+  background: var(--yes);
+  border-color: var(--yes);
+}
+.call .todos li.in_progress {
+  color: var(--ink);
+  font-weight: 500;
+}
+.call .todos li.in_progress::before {
+  border-color: var(--agent);
+  background: var(--agent-soft);
+}
+.call .todos li.more::before {
+  display: none;
+}
+.call .qa {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.call .qtext {
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+.call .qopts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.call .qopts span {
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.call .qopts span.on {
+  border-color: var(--gate);
+  color: var(--gate);
+  font-weight: 500;
+}
+.call .plantext {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow: hidden;
+  flex: 1 1 auto;
+  mask-image: linear-gradient(to bottom, #000 75%, transparent);
+}
+.call .plantext.rejected {
+  text-decoration: line-through;
+}
+.turnhead {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font: 600 14px / 1.2 var(--font-ui);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.turnhead .turntext {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.turnhead:not(.current) {
+  color: var(--muted);
+}
+
+/* ---------- inspector ---------- */
+.inspector {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  bottom: 12px;
+  width: min(380px, calc(100% - 24px));
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  cursor: default;
+  overflow: hidden;
+}
+.inspector header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 10px 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.inspector h2 {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 600 13px / 1.3 var(--font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inspector-body {
+  overflow: auto;
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 12px;
+}
+.inspector .facts {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.inspector .facts div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+.inspector dt {
+  color: var(--muted);
+}
+.inspector dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.inspector dd a {
+  color: var(--agent);
+}
+.inspector h3 {
+  margin: 0;
+  font: 500 11px / 1 var(--font-mono);
+  color: var(--muted);
+}
+.inspector h4 {
+  margin: 8px 0 4px;
+  font: 500 10px / 1 var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.inspector pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--ground);
+  font: 400 10.5px / 1.45 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inspector pre.err {
+  color: var(--no);
+}
+.inspector details {
+  margin-top: 6px;
+}
+.inspector summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.inspector .pending {
+  margin: 0;
+  color: var(--muted);
+}
+.trail {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+/* fixed-height cards: padding and border stay inside the height layout gave them */
+.call,
+.turnhead {
+  box-sizing: border-box;
 }

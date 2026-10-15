@@ -5,6 +5,7 @@
 import type { AgentEvent } from "./events.ts";
 import { normalizeTimes } from "./jsonl.ts";
 import { apply, freshState, type RunState } from "./state.ts";
+import { describeTool } from "./tools.ts";
 
 const CHECKPOINT_EVERY = 64;
 
@@ -101,16 +102,6 @@ export class Timeline {
 
 /** Colour family for an event's tick on the timeline track, or null to omit it. */
 export type TickKind = "query" | "source" | "choice" | "transform" | "effect" | "artifact" | "thought" | "control";
-const TOOL_TICK: Record<string, TickKind> = {
-  WebSearch: "query",
-  Grep: "query",
-  Glob: "query",
-  WebFetch: "source",
-  Read: "source",
-  Write: "effect",
-  Edit: "effect",
-  MultiEdit: "effect",
-};
 export function tickKind(ev: AgentEvent): TickKind | null {
   if (ev.type === "argus")
     return ev.subtype === "stance" ? "choice" : ev.subtype === "control_request" ? "control" : null;
@@ -122,6 +113,13 @@ export function tickKind(ev: AgentEvent): TickKind | null {
   if (!b) return null;
   if (b.type === "thinking") return "thought";
   if (b.type === "text") return /\[\[axis:/.test(b.text ?? "") ? "choice" : "artifact";
-  if (b.type === "tool_use") return TOOL_TICK[b.name ?? ""] ?? "transform";
+  if (b.type === "tool_use") {
+    const info = describeTool(b.name ?? "", {});
+    if (info.role === "search") return "query";
+    if (info.role === "read") return "source";
+    if (info.kind === "effect") return "effect";
+    if (info.kind === "question" || info.kind === "plan") return "control";
+    return "transform";
+  }
   return null;
 }

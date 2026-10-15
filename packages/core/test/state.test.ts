@@ -65,7 +65,7 @@ describe("adapter edge cases", () => {
         ],
       },
     });
-    expect(S.work.map((w) => w.kind)).toEqual(["transform", "effect", "transform"]);
+    expect(S.work.map((w) => w.kind)).toEqual(["compute", "effect", "compute"]);
   });
 
   it("surfaces errored results", () => {

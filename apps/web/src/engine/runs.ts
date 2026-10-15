@@ -1,11 +1,15 @@
 // Where runs come from: the bundled sample, the bridge's recordings, dropped files, and live sessions.
 
-import { type AgentEvent, type ArgusSessionState, parseJsonl, upgradeEvent } from "@argus/core";
+import { type AgentEvent, type ArgusSessionState, parseJsonl, syntheticSession, upgradeEvent } from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
 import { appendLive, goLive, goReplay, load } from "./player.ts";
 import { addRun, type BridgeInfo, get, set } from "./store.ts";
 
-const local = new Map<string, () => AgentEvent[]>([["sample", () => parseJsonl(sampleJsonl)]]);
+const local = new Map<string, () => AgentEvent[]>([
+  ["sample", () => parseJsonl(sampleJsonl)],
+  // a generated 10-turn session (~1.3k events) for checking the canvas at scale
+  ["synthetic", () => syntheticSession({ turns: 10, callsPerTurn: 45 })],
+]);
 
 let started = false;
 
@@ -13,6 +17,7 @@ export function initRuns(): void {
   if (started) return; // StrictMode mounts effects twice in development
   started = true;
   addRun({ value: "sample", label: "Sample · oil & gas (Oct 14)" }, true);
+  addRun({ value: "synthetic", label: "Stress test · 10 turns, 1.3k events" });
   load(local.get("sample")?.() ?? [], { at: "end" });
   void connectBridge();
 }

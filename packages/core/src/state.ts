@@ -14,7 +14,8 @@ import {
   type Stance,
   type ToolUseBlock,
 } from "./events.ts";
-import { axesIn, basename, clip, domainOf, figuresIn, parseLinks, stripMarkers, textOf } from "./text.ts";
+import { axesIn, clip, domainOf, figuresIn, stripMarkers, textOf } from "./text.ts";
+import { type CallExtra, type CallKind, describeResult, describeTool, liteInput, type ToolInfo } from "./tools.ts";
 
 export type Phase = "gather" | "weigh" | "conclude" | "done";
 export type Status = "idle" | "pending" | "done" | "failed";
@@ -31,8 +32,11 @@ export interface Query {
   label: string;
   status: Status;
   results: SearchResult[];
+  summary: string;
   t: number;
   doneT: number | null;
+  turn: number;
+  scope: string;
 }
 export interface Source {
   id: string;
@@ -49,23 +53,42 @@ export interface Source {
   prompt: string;
   t: number | undefined;
   doneT: number | undefined;
+  /** the turn it was first read in; 0 until read */
+  turn: number;
+  scope: string;
+  /** every fetch of this source */
+  toolIds: string[];
 }
 export interface Axis {
   id: string;
   text: string;
   t: number;
+  turn: number;
 }
-export type WorkKind = "transform" | "effect";
+/** @deprecated use CallKind */
+export type WorkKind = CallKind;
+/** A tool call drawn as a card: everything that is not a search or a read. */
 export interface Work {
   id: string;
   toolId: string;
   tool: string;
-  kind: WorkKind;
+  kind: CallKind;
   label: string;
   detail: string;
   status: Status;
+  /** one-line result summary */
   out: string;
   t: number;
+  doneT: number | null;
+  turn: number;
+  /** "main", or the tool_use id of the sub-agent call it ran inside */
+  scope: string;
+  server?: string;
+  extra?: CallExtra;
+  /** set when the call needed the user's permission */
+  permission?: "pending" | "allowed" | "denied";
+  /** seconds elapsed, from tool_progress, while running */
+  elapsedS?: number;
 }
 export interface Figure {
   id: string;
@@ -73,6 +96,7 @@ export interface Figure {
   value: string;
   ref: string;
   t: number;
+  turn: number;
 }
 export interface Thought {
   id: string;
@@ -106,7 +130,15 @@ export interface Todo {
   text: string;
   status: string;
 }
-type ToolRef = { kind: "query" | "work" | "todo"; ref: string } | { kind: "source"; ref: string; url: string };
+interface ToolRef {
+  kind: "query" | "source" | "work";
+  ref: string;
+  url?: string;
+  name: string;
+  input: Record<string, unknown>;
+  info: ToolInfo;
+  turn: number;
+}
 
 export interface RunState {
   prompt: string;
@@ -139,6 +171,8 @@ export interface RunState {
   cursor: string;
   /** number of events applied */
   seq: number;
+  /** per-turn revision counters (index = turn); the scene reuses a turn's nodes until its counter moves */
+  bandRev: number[];
 }
 
 export function freshState(): RunState {
@@ -169,15 +203,23 @@ export function freshState(): RunState {
     tools: new Map(),
     cursor: "goal",
     seq: 0,
+    bandRev: [],
   };
 }
 
-const SEARCH_TOOLS = new Set(["WebSearch", "Grep", "Glob"]);
-const READ_TOOLS = new Set(["WebFetch", "Read"]);
-const EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-/** Shell commands that change the world rather than just compute. Deliberately conservative. */
-const EFFECTFUL_SHELL =
-  /(^|[\s;&|])(rm|mv|cp|git\s+(commit|push|reset)|curl\s.*-X\s*(POST|PUT|DELETE|PATCH)|npm\s+(i|install)|pip3?\s+install)\b|[^2]>\s*[\w./]/;
+/** The turn new items belong to. Recordings without turn events count as turn 1. */
+const curTurn = (S: RunState) => Math.max(1, S.turns);
+
+/** Marks a turn's band as changed, so the scene rebuilds it. */
+export function touch(S: RunState, turn: number): void {
+  S.bandRev[turn] = (S.bandRev[turn] ?? 0) + 1;
+}
+
+/** Research items (claims, figures) read across turns, so a source change touches their bands too. */
+function touchResearch(S: RunState): void {
+  for (const a of S.axes) touch(S, a.turn);
+  for (const f of S.figures) touch(S, f.turn);
+}
 
 export function apply(S: RunState, ev: AgentEvent): void {
   const t = ev._t ?? 0;
@@ -222,17 +264,30 @@ export function apply(S: RunState, ev: AgentEvent): void {
     S.cursor = "chat";
     return;
   }
+  if (ev.type === "tool_progress") {
+    const id = String((ev as { tool_use_id?: unknown }).tool_use_id ?? "");
+    const w = S.workById.get(`w:${id}`);
+    const secs = (ev as { elapsed_time_seconds?: unknown }).elapsed_time_seconds;
+    if (w && w.status === "pending" && typeof secs === "number") {
+      w.elapsedS = Math.round(secs);
+      touch(S, w.turn);
+    }
+    return;
+  }
   if (!isMessage(ev)) return;
   const blocks = ev.message.content;
   if (!Array.isArray(blocks)) return;
+  const scope = typeof ev.parent_tool_use_id === "string" && ev.parent_tool_use_id ? ev.parent_tool_use_id : "main";
   for (const b of blocks as ContentBlock[]) {
     if (ev.type === "assistant") {
       if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking)
         S.thoughts.push({ id: `t${S.thoughts.length}`, text: b.thinking, anchor: S.cursor, t });
-      else if (b.type === "text" && typeof b.text === "string" && b.text) onText(S, b.text, t);
-      else if (b.type === "tool_use") onToolUse(S, b as ToolUseBlock, t);
+      else if (b.type === "text" && typeof b.text === "string" && b.text) {
+        // a sub-agent's own narration is not part of the conversation
+        if (scope === "main") onText(S, b.text, t);
+      } else if (b.type === "tool_use") onToolUse(S, b as ToolUseBlock, t, scope);
     } else if (b.type === "tool_result") {
-      onToolResult(S, b as Extract<ContentBlock, { type: "tool_result" }>, t);
+      onToolResult(S, b as Extract<ContentBlock, { type: "tool_result" }>, t, ev.tool_use_result);
     }
   }
 }
@@ -265,18 +320,33 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         t,
       });
       S.chat.push({ kind: "control", id: ev.id });
+      linkControl(S, ev.tool_use_id, (w) => {
+        if (ev.kind === "permission") w.permission = "pending";
+      });
       return;
     case "control_response": {
       const c = S.controls.get(ev.id);
       if (c) {
         c.status = "answered";
         c.response = ev.response;
+        const r = ev.response;
+        linkControl(S, c.toolUseId, (w) => {
+          if (r.kind === "permission") w.permission = r.behavior === "allow" ? "allowed" : "denied";
+          else if (r.kind === "question" && "answers" in r && w.extra?.type === "questions")
+            w.extra = { ...w.extra, answers: r.answers };
+          else if (r.kind === "plan" && w.extra?.type === "plan") w.extra = { ...w.extra, approved: r.approve };
+        });
       }
       return;
     }
     case "control_cancelled": {
       const c = S.controls.get(ev.id);
-      if (c && c.status === "pending") c.status = "cancelled";
+      if (c && c.status === "pending") {
+        c.status = "cancelled";
+        linkControl(S, c.toolUseId, (w) => {
+          if (w.permission === "pending") w.permission = "denied";
+        });
+      }
       return;
     }
     case "stance": {
@@ -284,6 +354,8 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       if (src) {
         src.origin = ev.origin || src.origin;
         Object.assign(src.stance, ev.stances);
+        touch(S, src.turn);
+        touchResearch(S);
       }
       const firstAxis = Object.keys(ev.stances).find((a) => S.axisByText.has(a) && ev.stances[a] !== "silent");
       if (firstAxis) S.cursor = `a:${firstAxis}`;
@@ -294,10 +366,18 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
   }
 }
 
+function linkControl(S: RunState, toolUseId: string | undefined, fn: (w: Work) => void): void {
+  const w = toolUseId ? S.workById.get(`w:${toolUseId}`) : undefined;
+  if (!w) return;
+  fn(w);
+  touch(S, w.turn);
+}
+
 function onText(S: RunState, text: string, t: number): void {
   for (const a of axesIn(text)) {
     if (!S.axisByText.has(a)) {
-      const ax = { id: `a:${a}`, text: a, t };
+      const ax = { id: `a:${a}`, text: a, t, turn: curTurn(S) };
+      touch(S, ax.turn);
       S.axes.push(ax);
       S.axisByText.set(a, ax);
       S.cursor = ax.id;
@@ -312,8 +392,9 @@ function onText(S: RunState, text: string, t: number): void {
 function registerFigures(S: RunState, text: string, t: number): void {
   for (const { label, value, ref } of figuresIn(text)) {
     if (S.figures.some((f) => f.label === label && f.value === value)) continue;
-    const f = { id: `f:${S.figures.length}`, label, value, ref, t };
+    const f = { id: `f:${S.figures.length}`, label, value, ref, t, turn: curTurn(S) };
     S.figures.push(f);
+    touch(S, f.turn);
     S.cursor = f.id;
     if (S.phase !== "done") S.phase = "conclude";
   }
@@ -336,116 +417,139 @@ function ensureSource(S: RunState, url: string, title: string | null, fromDot: s
       prompt: "",
       t: undefined,
       doneT: undefined,
+      turn: 0,
+      scope: "main",
+      toolIds: [],
     };
     S.srcByUrl.set(url, s);
   }
   return s;
 }
 
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
-
-function onToolUse(S: RunState, b: ToolUseBlock, t: number): void {
+function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void {
   const name = b.name || "tool";
   const input = b.input ?? {};
-  const short = name.startsWith("mcp__") ? name.split("__").slice(1).join(" · ") : name;
-  if (SEARCH_TOOLS.has(name)) {
+  const info = describeTool(name, input);
+  const turn = curTurn(S);
+  const ref = { name, input: liteInput(input), info, turn };
+  touch(S, turn);
+  if (info.role === "search") {
     const q: Query = {
       id: `q:${b.id}`,
       toolId: b.id,
       tool: name,
-      label: str(input.query) || str(input.pattern) || short,
+      label: info.label,
       status: "pending",
       results: [],
+      summary: "",
       t,
       doneT: null,
+      turn,
+      scope,
     };
     S.queries.push(q);
-    S.tools.set(b.id, { kind: "query", ref: q.id });
+    S.tools.set(b.id, { kind: "query", ref: q.id, ...ref });
     S.cursor = q.id;
     return;
   }
-  if (READ_TOOLS.has(name)) {
-    const url = name === "Read" ? `file:${str(input.file_path) || str(input.path)}` : str(input.url);
+  if (info.role === "read") {
+    const url = info.target ?? "";
     const s = ensureSource(S, url, null, S.dotByUrl.get(url));
-    if (!S.sources.includes(s)) S.sources.push(s);
+    if (!S.sources.includes(s)) {
+      S.sources.push(s);
+      s.turn = turn;
+      s.scope = scope;
+    }
     s.status = "pending";
-    s.prompt = str(input.prompt);
+    s.prompt = typeof input.prompt === "string" ? input.prompt : "";
     s.t = s.t ?? t;
-    S.tools.set(b.id, { kind: "source", ref: s.id, url });
+    s.toolIds.push(b.id);
+    touch(S, s.turn);
+    S.tools.set(b.id, { kind: "source", ref: s.id, url, ...ref });
     S.cursor = s.id;
     return;
   }
-  if (name === "TodoWrite") {
-    const todos = Array.isArray(input.todos) ? (input.todos as { content?: string; status?: string }[]) : [];
-    S.todos = todos.map((x) => ({ text: str(x.content), status: str(x.status) }));
-    S.tools.set(b.id, { kind: "todo", ref: "" });
-    return;
-  }
-  let kind: WorkKind = "transform";
-  let label = short;
-  let detail = "";
-  if (EDIT_TOOLS.has(name)) {
-    kind = "effect";
-    label = `${name === "Write" ? "Wrote" : "Edited"} ${basename(input.file_path || input.notebook_path)}`;
-    detail = str(input.file_path);
-  } else if (name === "Bash") {
-    const cmd = str(input.command);
-    label = str(input.description) || clip(cmd, 48);
-    detail = cmd;
-    if (EFFECTFUL_SHELL.test(cmd)) kind = "effect";
-  } else if (name === "Task" || name === "Agent") {
-    label = `Sub-agent: ${str(input.description)}`;
-  } else {
-    detail = clip(JSON.stringify(input), 80);
-  }
-  const w: Work = { id: `w:${b.id}`, toolId: b.id, tool: name, kind, label, detail, status: "pending", out: "", t };
+  const w: Work = {
+    id: `w:${b.id}`,
+    toolId: b.id,
+    tool: name,
+    kind: info.kind,
+    label: info.label,
+    detail: info.detail,
+    status: "pending",
+    out: "",
+    t,
+    doneT: null,
+    turn,
+    scope,
+    ...(info.server ? { server: info.server } : {}),
+    ...(info.extra ? { extra: info.extra } : {}),
+  };
+  if (w.extra?.type === "todos") S.todos = w.extra.items;
   S.work.push(w);
   S.workById.set(w.id, w);
-  S.tools.set(b.id, { kind: "work", ref: w.id });
+  S.tools.set(b.id, { kind: "work", ref: w.id, ...ref });
   S.cursor = w.id;
   if (S.phase !== "done") S.phase = "conclude";
 }
 
-function onToolResult(S: RunState, b: Extract<ContentBlock, { type: "tool_result" }>, t: number): void {
+function onToolResult(
+  S: RunState,
+  b: Extract<ContentBlock, { type: "tool_result" }>,
+  t: number,
+  structured: unknown,
+): void {
   const tool = S.tools.get(b.tool_use_id);
   if (!tool) return;
-  const body = textOf(b.content);
   const failed = !!b.is_error;
+  const r = describeResult(tool.name, tool.input, { text: textOf(b.content), structured, isError: failed }, tool.info);
   if (tool.kind === "query") {
     const q = S.queries.find((x) => x.id === tool.ref);
     if (!q) return;
     q.status = failed ? "failed" : "done";
     q.doneT = t;
-    const links =
-      q.tool === "WebSearch"
-        ? parseLinks(b.content)
-        : body
-            .split("\n")
-            .map((l) => l.trim())
-            .filter(Boolean)
-            .slice(0, 10)
-            .map((p) => ({ url: `file:${p.split(":")[0]}`, title: basename(p) }));
-    q.results = links.map((l, i) => {
+    q.summary = r.summary;
+    q.results = (r.links ?? []).map((l, i) => {
       const id = `r:${q.toolId}:${i}`;
       if (!S.dotByUrl.has(l.url)) S.dotByUrl.set(l.url, id);
       const s = ensureSource(S, l.url, l.title, id);
       if (!s.fromDot) s.fromDot = id;
       return { id, url: l.url, title: l.title };
     });
+    touch(S, q.turn);
     S.cursor = q.id;
   } else if (tool.kind === "source") {
-    const s = S.srcByUrl.get(tool.url);
+    const s = tool.url !== undefined ? S.srcByUrl.get(tool.url) : undefined;
     if (!s) return;
     s.status = failed ? "failed" : "done";
-    s.read = !failed;
-    s.extract = clip(body, 150);
+    s.read = s.read || !failed;
+    s.extract = r.summary;
     s.doneT = t;
-  } else if (tool.kind === "work") {
+    touch(S, s.turn);
+    // the search it came from shows it as read, and claims and figures may cite it
+    const dotTurn = s.fromDot ? S.queries.find((q) => q.results.some((x) => x.id === s.fromDot))?.turn : undefined;
+    if (dotTurn) touch(S, dotTurn);
+    touchResearch(S);
+  } else {
     const w = S.workById.get(tool.ref);
     if (!w) return;
     w.status = failed ? "failed" : "done";
-    w.out = clip(body, 90);
+    w.out = r.summary;
+    w.doneT = t;
+    delete w.elapsedS;
+    if (r.extra) w.extra = keepAnswers(w.extra, r.extra);
+    if (w.extra?.type === "todos") S.todos = w.extra.items;
+    touch(S, w.turn);
   }
+}
+
+/** Answers and approvals already known from a control response survive the tool result. */
+function keepAnswers(prev: CallExtra | undefined, next: CallExtra): CallExtra {
+  if (prev?.type === "questions" && next.type === "questions" && !next.answers && prev.answers)
+    return { ...next, answers: prev.answers };
+  if (prev?.type === "plan" && next.type === "plan" && prev.approved !== undefined)
+    return { ...next, approved: prev.approved };
+  return next;
 }
 
 // ---------- derived views ----------

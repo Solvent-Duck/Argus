@@ -31,9 +31,13 @@ Bridge flags (after `npm start --`): `--model`, `--permission-mode` (`default`, 
 
 **Source scoring** needs `ANTHROPIC_API_KEY` (see [.env.example](.env.example)). A small model labels where each fetched source stands on each claim the agent weighs and which organization its data really comes from. That fills the tallies on claim cards. Without a key everything else works and the tallies stay empty.
 
+The run menu also has a generated **stress test** (10 turns, about 1.3k events) for checking the canvas at scale.
+
 Every session is recorded to `runs/` as JSONL (protocol v2, including your answers to its questions) and appears in the run menu. Drop any `.jsonl` file on the page to replay it, including older v1 recordings and raw `claude -p --output-format stream-json --verbose` output. To turn a recording into a test fixture, run `node scripts/scrub-recording.ts runs/<id>.jsonl fixtures/sessions/<name>.jsonl`, which strips your paths and integrations.
 
 ## What you see
+
+Each user turn is a band, stacked top to bottom, with lanes for searches, sources read, claims, work and results.
 
 | Shape | Meaning | Drawn from |
 | --- | --- | --- |
@@ -43,6 +47,11 @@ Every session is recorded to `runs/` as JSONL (protocol v2, including your answe
 | Quote chip | The passage it pulled | the fetch result |
 | Diamond card | A claim being weighed, with its tally | `[[axis: …]]` marker + source scoring |
 | Notched box | A computation | `Bash` and other tools |
+| Violet card | An MCP tool or claude.ai connector, labelled with its server | `mcp__<server>__<tool>` |
+| Amber card | A skill | `Skill` |
+| Double-edged card | A sub-agent; its own work is tagged with it | `Agent` / `Task` |
+| Card with an orange edge | A question or a plan for approval, with the answer | `AskUserQuestion`, `ExitPlanMode` |
+| Checklist | The agent's plan | `TodoWrite`, `Task*` |
 | Dashed box | A change to files | `Write`, `Edit`, or a shell command that writes |
 | Blue card | A key figure in the answer, traced to its source | `[[fig: …]]` marker |
 | Dark bubble, then a grey dot | Thinking | thinking blocks |
@@ -55,6 +64,7 @@ Point at a sentence in the answer to light up the sources behind it; point at a 
 | --- | --- |
 | Scroll, or drag | Pan |
 | Pinch, or ⌘/Ctrl + scroll | Zoom at the pointer |
+| Click a card | Inspect it: input, result, structured output, permission trail |
 | Space + drag, middle-drag | Pan |
 | ⇧1 | Fit the run and follow new work |
 | ⇧2 / double-click | Zoom to the selected card |

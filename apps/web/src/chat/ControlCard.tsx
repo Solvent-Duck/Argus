@@ -149,7 +149,7 @@ function QuestionBody({ c, live, busy, answer }: BodyProps) {
           <legend>
             {q.header && <span className="chip">{q.header}</span>} {q.question}
           </legend>
-          <div className="control-options">
+          <div className="control-options" hidden={!live}>
             {q.options.map((o) => (
               <button
                 key={o.label}

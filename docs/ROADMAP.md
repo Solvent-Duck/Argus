@@ -23,11 +23,11 @@ Multi-turn sessions, MCP and connectors, skills, subagents, permission prompts, 
 
 ## M1 · Canvas engine
 
-- [ ] **Spatial index** (uniform grid or R-tree) for culling and hit testing instead of a linear scan
+- [x] **Spatial index** (uniform grid) for culling and hit testing instead of a linear scan
 - [ ] **Level of detail**: below ~50% zoom draw cards as labelled blocks; below ~20% as coloured pills. Keeps text from turning to noise
 - [ ] **Hybrid renderer**: edges and dots on a canvas2D/WebGL layer, cards stay DOM for crisp text and accessibility. Target 60fps at 2k nodes / 5k edges
-- [ ] **Incremental scene**: rebuild only what an event touched instead of the whole scene per event
-- [ ] **Perf harness**: synthetic runs (100 / 1k / 10k events), FPS and frame-time budgets checked in CI
+- [x] **Incremental scene**: unchanged turn bands keep their nodes; only the active band rebuilds
+- [~] **Perf harness**: synthetic runs (`syntheticSession`) and a local pan-frame-time check; CI budgets still to do
 - [ ] **Minimap** with viewport rectangle and click-to-jump
 - [ ] **Edge routing** that avoids cards; bundle parallel stance edges
 - [ ] **Layout v2**: nested frames for sub-agents (`Task`/`Agent` tool), multi-turn runs, and branches; columns that wrap instead of growing tall
@@ -35,7 +35,7 @@ Multi-turn sessions, MCP and connectors, skills, subagents, permission prompts, 
 
 ## M2 · Interaction
 
-- [ ] **Inspector panel**: selected node's raw events, full extract, fetched page preview, stance per claim with the scorer's reasoning, timing
+- [x] **Inspector panel** (first version): selected node's raw events, full extract, fetched page preview, stance per claim with the scorer's reasoning, timing
 - [ ] Multi-select, marquee selection, ⌘A
 - [ ] **Command palette** (⌘K) and **find** (⌘F) over queries, sources, claims and figures
 - [ ] Deep links: run + time + camera + selection in the URL

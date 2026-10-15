@@ -36,3 +36,22 @@ test("zoom controls take the camera off follow", async ({ page }) => {
   await page.keyboard.press("Shift+Digit1");
   await expect(page.getByRole("button", { name: "Following" })).toBeVisible();
 });
+
+test("clicking a card opens the inspector with its raw input and result", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Key" }).click(); // the legend overlaps the lower-left cards
+  await page.locator(".node.query").first().click();
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await expect(inspector).toBeVisible();
+  await expect(inspector).toContainText("WebSearch");
+  await expect(inspector.locator("pre").first()).toContainText('"query"');
+  await page.keyboard.press("Escape");
+  await expect(inspector).toBeHidden();
+});
+
+test("multi-turn sessions stack one band per turn", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("combobox", { name: "Run" }).selectOption("synthetic");
+  await expect(page.locator(".node.turnhead").first()).toBeVisible();
+  await expect(page.locator(".node.call.k-agent").first()).toBeAttached();
+});

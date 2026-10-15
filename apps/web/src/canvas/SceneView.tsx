@@ -36,7 +36,13 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
     return src ? { x: src.x, y: src.y } : lastCursor.current;
   };
 
-  const nodes = visible ? scene.nodes.filter((n) => intersects(footprint(n), visible, CULL_MARGIN)) : scene.nodes;
+  // the grid index finds visible cards without scanning every node; thoughts are few and zero-size, so check them directly
+  const nodes = visible
+    ? [
+        ...scene.index.search(visible, CULL_MARGIN),
+        ...scene.nodes.filter((n) => n.type === "thought" && intersects(footprint(n), visible, CULL_MARGIN)),
+      ]
+    : scene.nodes;
 
   return (
     <div className={`scene${highlight ? " hl-on" : ""}`}>

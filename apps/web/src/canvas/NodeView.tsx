@@ -1,6 +1,6 @@
-import type { SceneNode } from "@argus/core";
+import type { CallKind, SceneNode } from "@argus/core";
 import { memo, useLayoutEffect, useRef } from "react";
-import { Glyph } from "./glyphs.tsx";
+import { Glyph, type GlyphName } from "./glyphs.tsx";
 
 export interface Point {
   x: number;
@@ -23,13 +23,113 @@ function classFor(n: SceneNode): string {
       return `dot${n.read ? " read" : ""}${n.gone ? " gone" : ""}`;
     case "source":
       return `source ${n.status}`;
-    case "work":
-      return `${n.kind} ${n.status}`;
+    case "call":
+      return `call k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}`;
+    case "turn":
+      return `turnhead${n.current ? " current" : ""}`;
     case "figure":
       return `artifact ${n.trace.level === "untraced" ? "untraced" : n.trace.level === "seen" ? "seen" : ""}`;
     default:
       return n.type;
   }
+}
+
+/** compute and effect cards keep the mockup's notched and dashed shapes */
+const LEGACY_CLASS: Partial<Record<CallKind, string>> = { compute: "transform", effect: "effect" };
+
+export const CALL_GLYPH: Record<CallKind, GlyphName> = {
+  compute: "transform",
+  effect: "effect",
+  integration: "integration",
+  skill: "skill",
+  agent: "agent",
+  question: "question",
+  plan: "plan",
+  todo: "todo",
+  resource: "source",
+  meta: "thought",
+};
+
+const connectorName = (server: string) => server.replace(/^claude[._ ]?ai[._ ]/i, "").replace(/[_-]+/g, " ");
+
+function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
+  const x = n.extra;
+  const status =
+    n.status === "pending"
+      ? n.permission === "pending"
+        ? "waiting for your approval"
+        : n.elapsedS
+          ? `running · ${n.elapsedS}s`
+          : "running…"
+      : n.out || n.detail;
+  const badge =
+    n.permission === "denied" ? (
+      <span className="tag no">denied</span>
+    ) : n.kind === "effect" ? (
+      <span className="tag">changes files</span>
+    ) : n.kind === "integration" && n.server ? (
+      <span className="tag" title={n.server}>
+        {connectorName(n.server)}
+      </span>
+    ) : n.kind === "skill" ? (
+      <span className="tag">skill</span>
+    ) : n.kind === "agent" ? (
+      <span className="tag">sub-agent</span>
+    ) : n.permission === "allowed" ? (
+      <span className="tag yes">approved</span>
+    ) : null;
+  return (
+    <>
+      <div className="top">
+        <Glyph name={CALL_GLYPH[n.kind]} />
+        <span className="lbl" title={n.label}>
+          {n.label}
+        </span>
+        {badge}
+      </div>
+      {x?.type === "todos" && (
+        <ul className="todos">
+          {x.items.slice(0, 8).map((t, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: todo lists are replaced wholesale
+            <li key={i} className={t.status}>
+              {t.text}
+            </li>
+          ))}
+          {x.items.length > 8 && <li className="more">+{x.items.length - 8} more</li>}
+        </ul>
+      )}
+      {x?.type === "questions" &&
+        x.questions.map((q) => (
+          <div key={q.question} className="qa">
+            <div className="qtext">{q.question}</div>
+            <div className="qopts">
+              {q.options.slice(0, 4).map((o) => {
+                const picked = (x.answers?.[q.question] ?? "").split(", ").includes(o.label);
+                return (
+                  <span key={o.label} className={picked ? "on" : ""}>
+                    {o.label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      {x?.type === "plan" && <div className={`plantext${x.approved === false ? " rejected" : ""}`}>{x.plan}</div>}
+      {x?.type === "command" && <code className="cmd">{x.command}</code>}
+      {x?.type === "diff" && n.status !== "pending" ? (
+        <div className="out">
+          <span className="add">+{x.added}</span> <span className="del">−{x.removed}</span>{" "}
+          {x.created ? "new file" : ""}
+        </div>
+      ) : (
+        x?.type !== "questions" && (
+          <div className="out" title={n.detail}>
+            {status}
+          </div>
+        )
+      )}
+    </>
+  );
 }
 
 function Body({ n }: { n: SceneNode }) {
@@ -52,6 +152,12 @@ function Body({ n }: { n: SceneNode }) {
                 <span>answered in {(n.elapsedMs / 1000).toFixed(0)}s</span>
               </>
             )}
+            {n.turns > 1 && (
+              <>
+                <span className="sep">·</span>
+                <span>{n.turns} turns</span>
+              </>
+            )}
             {n.model && (
               <>
                 <span className="sep">·</span>
@@ -64,6 +170,15 @@ function Body({ n }: { n: SceneNode }) {
     }
     case "colhead":
       return <>{n.label}</>;
+    case "turn":
+      return (
+        <>
+          <span className="chip">Turn {n.n}</span>
+          <span className="turntext" title={n.text}>
+            {n.text}
+          </span>
+        </>
+      );
     case "query":
       return (
         <>
@@ -74,11 +189,7 @@ function Body({ n }: { n: SceneNode }) {
         </>
       );
     case "qcount":
-      return (
-        <>
-          {n.results} results · {n.read} read
-        </>
-      );
+      return <>{n.results ? `${n.summary || `${n.results} results`} · ${n.read} read` : n.summary || "no results"}</>;
     case "dot":
       return null;
     case "source":
@@ -135,19 +246,8 @@ function Body({ n }: { n: SceneNode }) {
         </>
       );
     }
-    case "work":
-      return (
-        <>
-          <div className="top">
-            <Glyph name={n.kind} />
-            <span>{n.label}</span>
-            {n.kind === "effect" && <span className="tag">changes files</span>}
-          </div>
-          <div className="out" title={n.detail}>
-            {n.status === "pending" ? "running…" : n.out || n.detail}
-          </div>
-        </>
-      );
+    case "call":
+      return <CallBody n={n} />;
     case "figure":
       return (
         <>
@@ -203,7 +303,7 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const sized = n.type === "dot" || n.type === "query";
+  const sized = n.type === "dot" || n.type === "query" || n.type === "call" || n.type === "turn";
   return (
     <div
       ref={ref}

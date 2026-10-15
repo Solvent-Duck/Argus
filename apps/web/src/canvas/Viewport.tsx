@@ -2,6 +2,7 @@ import type { Bounds } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { currentScene, play } from "../engine/player.ts";
 import { get, set, setHighlight, useApp } from "../engine/store.ts";
+import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
 import { CameraController, isTyping } from "./camera.ts";
 import { Glyph } from "./glyphs.tsx";
@@ -170,6 +171,7 @@ export function Viewport() {
         }}
       />
       <Legend />
+      <Inspector />
       {showCta && (
         <button id="playcta" type="button" onClick={play}>
           <Glyph name="replay" />
