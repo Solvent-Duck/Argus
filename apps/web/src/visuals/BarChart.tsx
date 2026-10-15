@@ -16,6 +16,15 @@ import { tipHandlers } from "./tip.tsx";
 
 const GAP = 2;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1)).trimEnd()}…` : s);
+
+/** Up to two lines of at most `n` characters, broken at the space nearest the middle; the rest is clipped. */
+function wrapLabel(s: string, n: number): string[] {
+  if (s.length <= n) return [s];
+  const spaces = [...s.matchAll(/ /g)].map((m) => m.index ?? 0).filter((i) => i > 0 && i <= n);
+  const at = spaces.at(-1);
+  if (at === undefined) return [clip(s, n)];
+  return [s.slice(0, at), clip(s.slice(at + 1), n)];
+}
 export const seriesColor = (i: number) => `var(--series-${i + 1})`;
 
 export function BarChart({ v, w, h, rows }: { v: BarVisual; w: number; h: number; rows: VisualRows }) {
@@ -29,11 +38,9 @@ export function BarChart({ v, w, h, rows }: { v: BarVisual; w: number; h: number
   const labelBars = !v.stacked && single && (horizontal || band >= 30);
 
   const labelW = horizontal ? g.plot.x - 16 : 0;
-  const catChars = horizontal ? Math.floor((labelW - 8) / 6.2) : Math.max(3, Math.floor(band / 6));
-  // vertical labels are thinned so neighbours never touch
-  const step = horizontal
-    ? 1
-    : Math.max(1, Math.ceil(((Math.min(8, Math.max(...v.categories.map((c) => c.length))) + 1) * 6) / band));
+  const catChars = horizontal ? Math.floor((labelW - 8) / 6.2) : Math.max(3, Math.floor((band - 4) / 6.2));
+  // vertical labels wrap to two lines rather than being dropped; only a very narrow band thins them
+  const step = horizontal || band >= 24 ? 1 : Math.ceil(30 / band);
 
   /** a bar's rectangle with the surface gap taken out, and which end (if any) is rounded */
   const mark = (rect: Rect, si: number, value: number): { rect: Rect; end: BarEnd } => {
@@ -127,8 +134,12 @@ export function BarChart({ v, w, h, rows }: { v: BarVisual; w: number; h: number
                 </text>
               ) : (
                 gi % step === 0 && (
-                  <text className="cat" x={grp.center} y={g.plot.y + g.plot.h + 16} textAnchor="middle">
-                    {clip(grp.label, catChars)}
+                  <text className="cat" textAnchor="middle">
+                    {wrapLabel(grp.label, catChars).map((line, li) => (
+                      <tspan key={line} x={grp.center} y={g.plot.y + g.plot.h + 14 + li * 11}>
+                        {line}
+                      </tspan>
+                    ))}
                   </text>
                 )
               )}

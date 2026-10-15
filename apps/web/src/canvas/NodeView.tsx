@@ -343,7 +343,9 @@ function Body({ n }: { n: SceneNode }) {
             <Glyph name="artifact" />
             <span>{n.label}</span>
           </div>
-          <div className="value">{n.value}</div>
+          <div className="value" title={n.value}>
+            {n.value}
+          </div>
           <div className="trace">{n.trace.text}</div>
         </>
       );
