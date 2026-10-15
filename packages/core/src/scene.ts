@@ -29,18 +29,63 @@ export interface Rect {
   h: number;
 }
 
-/** Lane x positions and card widths. Exposed so renderers and tests agree. */
-export const COL = { search: 0, read: 420, weigh: 750 } as const;
+/** Card widths. Exposed so renderers and tests agree. */
 export const WIDTH = { pill: 214, src: 236, axis: 262, call: 260, figure: 236 } as const;
 export const BAND_GAP = 72;
 export const TURN_HEAD = 44;
 /** How long a thought stays as a bubble before collapsing to a mark. */
 export const THOUGHT_BUBBLE_MS = 3600;
 
-/** Where the act and results lanes sit. Without claims, the weigh lane collapses. */
-export function lanes(hasWeigh: boolean) {
-  const act = hasWeigh ? 1080 : COL.weigh;
-  return { ...COL, act, results: act + WIDTH.call + 70 };
+export type LaneName = "search" | "read" | "weigh" | "act" | "results";
+export const LANE_ORDER: readonly LaneName[] = ["search", "read", "weigh", "act", "results"];
+/**
+ * Lanes wrap into up to `maxCols` columns of even height, in reading order (down, then across), so a busy
+ * turn grows wider before it grows taller. Results stay one linear column.
+ * `width` is the footprint of one column; `pitch` is the distance between its columns.
+ */
+export const LANE: Record<LaneName, { width: number; pitch: number; maxCols: number }> = {
+  search: { width: 320, pitch: 336, maxCols: 3 },
+  read: { width: WIDTH.src, pitch: 262, maxCols: 3 },
+  weigh: { width: WIDTH.axis, pitch: 292, maxCols: 3 },
+  act: { width: WIDTH.call, pitch: 284, maxCols: 3 },
+  results: { width: WIDTH.figure, pitch: 0, maxCols: 1 },
+};
+/** A lane splits into another column for every this much stacked height, up to its maxCols. */
+export const COLUMN_TARGET = 560;
+export const LANE_GAP = 90;
+
+/** Splits stacked heights into at most `k` contiguous columns, minimising the tallest. Returns column starts. */
+export function balanceColumns(heights: readonly number[], k: number): number[] {
+  if (k <= 1 || heights.length <= 1) return [0];
+  const fits = (limit: number) => {
+    let cols = 1;
+    let acc = 0;
+    for (const h of heights) {
+      if (acc + h > limit && acc > 0) {
+        cols++;
+        acc = 0;
+      }
+      acc += h;
+    }
+    return cols <= k;
+  };
+  let lo = Math.max(...heights);
+  let hi = heights.reduce((a, b) => a + b, 0);
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (fits(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  const starts = [0];
+  let acc = 0;
+  heights.forEach((h, i) => {
+    if (acc + h > lo && acc > 0) {
+      starts.push(i);
+      acc = 0;
+    }
+    acc += h;
+  });
+  return starts;
 }
 
 interface Base extends Rect {
@@ -104,6 +149,8 @@ export interface Scene {
   bounds: Bounds;
   /** turn bands, top to bottom */
   bands: { turn: number; y: number; h: number }[];
+  /** x origin and column count of each lane, widest band wins */
+  lanes: Record<LaneName, { x: number; cols: number }>;
 }
 
 /** Card height by kind, so layout and DOM agree; the renderer sets it explicitly and clips overflow. */
@@ -161,16 +208,28 @@ const HEADS = [
   ["h:results", "results", "Results"],
 ] as const;
 
+/** A band laid out with lane-relative x, before lanes get their origins. */
+interface BandPlan {
+  placed: { lane: LaneName | null; node: SceneNode }[];
+  cols: Record<LaneName, number>;
+  h: number;
+}
+
+/** One stacked item in a lane: a card plus anything drawn with it (dots, an extract). */
+interface Unit {
+  h: number;
+  emit: (x: number, y: number) => void;
+}
+const UNIT_GAP: Record<LaneName, number> = { search: 0, read: 12, weigh: 20, act: 14, results: 14 };
+
 export class SceneBuilder {
-  private cache = new Map<number, { key: string; nodes: SceneNode[]; h: number }>();
+  private cache = new Map<number, { key: string; plan: BandPlan; originsKey: string; nodes: SceneNode[] }>();
 
   reset(): void {
     this.cache.clear();
   }
 
   build(S: RunState, vt: number): Scene {
-    const hasWeigh = S.axes.length > 0;
-    const L = lanes(hasWeigh);
     const multi = S.turns > 1;
 
     // bucket items by turn
@@ -192,25 +251,48 @@ export class SceneBuilder {
       ...new Set([...buckets.keys(), ...(multi ? Array.from({ length: S.turns }, (_, i) => i + 1) : [])]),
     ].sort((a, b) => a - b);
 
-    const nodes: SceneNode[] = [];
-    const bands: Scene["bands"] = [];
+    // plan each band (cached by its revision and position), then place lanes using the widest band
+    const plans: {
+      turn: number;
+      y: number;
+      entry: { key: string; plan: BandPlan; originsKey: string; nodes: SceneNode[] };
+    }[] = [];
     let y = 0;
     for (const turn of turns) {
       const items = buckets.get(turn) ?? { queries: [], sources: [], axes: [], work: [], figures: [] };
-      const key = `${S.bandRev[turn] ?? 0}|${y}|${hasWeigh}|${multi}|${multi && turn === S.turns}`;
-      let band = this.cache.get(turn);
-      if (!band || band.key !== key) {
-        band = { key, ...this.buildBand(S, turn, items, y, L, multi) };
-        this.cache.set(turn, band);
+      const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}`;
+      let entry = this.cache.get(turn);
+      if (!entry || entry.key !== key) {
+        entry = { key, plan: this.planBand(S, turn, items, y, multi), originsKey: "", nodes: [] };
+        this.cache.set(turn, entry);
       }
-      nodes.push(...band.nodes);
-      bands.push({ turn, y, h: band.h });
-      y += band.h + BAND_GAP;
+      plans.push({ turn, y, entry });
+      y += entry.plan.h + BAND_GAP;
     }
     for (const t of this.cache.keys()) if (!turns.includes(t)) this.cache.delete(t);
 
+    const lanes = {} as Scene["lanes"];
+    let x = 0;
+    for (const lane of LANE_ORDER) {
+      const cols = Math.max(0, ...plans.map((p) => p.entry.plan.cols[lane]));
+      lanes[lane] = { x, cols };
+      if (cols) x += (cols - 1) * LANE[lane].pitch + LANE[lane].width + LANE_GAP;
+    }
+    const originsKey = LANE_ORDER.map((l) => lanes[l].x).join(",");
+
+    const nodes: SceneNode[] = [];
+    const bands: Scene["bands"] = [];
+    for (const { turn, y: by, entry } of plans) {
+      if (entry.originsKey !== originsKey) {
+        entry.nodes = entry.plan.placed.map(({ lane, node }) => (lane ? { ...node, x: node.x + lanes[lane].x } : node));
+        entry.originsKey = originsKey;
+      }
+      nodes.push(...entry.nodes);
+      bands.push({ turn, y: by, h: entry.plan.h });
+    }
+
     // global nodes: the goal band and column heads
-    const right = Math.max(1300, (S.figures.length ? L.results + WIDTH.figure : L.act + WIDTH.call) + 20);
+    const right = Math.max(1300, x - LANE_GAP + 20);
     const first = S.chat.find((m) => m.kind === "user");
     nodes.unshift({
       id: "goal",
@@ -226,15 +308,9 @@ export class SceneBuilder {
       elapsedMs: S.phase === "done" && S.endedAt != null ? S.endedAt - S.startedAt : null,
       turns: S.turns,
     });
-    const has = {
-      search: S.queries.length,
-      read: S.sources.length,
-      weigh: S.axes.length,
-      act: S.work.length,
-      results: S.figures.length,
-    };
     for (const [id, lane, label] of HEADS)
-      if (has[lane]) nodes.push({ id, type: "colhead", urls: [], label, x: L[lane], y: -40, w: 200, h: 12 });
+      if (lanes[lane].cols)
+        nodes.push({ id, type: "colhead", urls: [], label, x: lanes[lane].x, y: -40, w: 200, h: 12 });
 
     const byId = new Map(nodes.map((n) => [n.id, n]));
     this.addThoughts(S, vt, nodes, byId);
@@ -247,19 +323,15 @@ export class SceneBuilder {
       cursor: cursorPos(S, byId, bounds),
       bounds,
       bands,
+      lanes,
     };
   }
 
-  private buildBand(
-    S: RunState,
-    turn: number,
-    items: BandItems,
-    y0: number,
-    L: ReturnType<typeof lanes>,
-    multi: boolean,
-  ): { nodes: SceneNode[]; h: number } {
-    const nodes: SceneNode[] = [];
-    const add = (n: Unplaced, r: Rect) => nodes.push({ ...r, turn, ...n } as SceneNode);
+  private planBand(S: RunState, turn: number, items: BandItems, y0: number, multi: boolean): BandPlan {
+    const placed: BandPlan["placed"] = [];
+    const cols: BandPlan["cols"] = { search: 0, read: 0, weigh: 0, act: 0, results: 0 };
+    let lane: LaneName | null = null;
+    const add = (n: Unplaced, r: Rect) => placed.push({ lane, node: { ...r, turn, ...n } as SceneNode });
     let top = y0;
     if (multi) {
       const user = S.chat.filter((m) => m.kind === "user")[turn - 1];
@@ -278,149 +350,190 @@ export class SceneBuilder {
     }
     let bottom = top;
 
-    // gather: searches, each with its result dots. A finished search folds once a later claim is declared.
-    let y = top;
-    for (const q of items.queries) {
-      const folded = isFolded(S, turn, q.status, q.doneT);
-      add(
-        {
-          id: q.id,
-          type: "query",
-          urls: q.results.map((r) => r.url),
-          toolIds: [q.toolId],
-          scope: q.scope,
-          label: q.label,
-          status: q.status,
-          tool: q.tool,
-        },
-        { x: L.search, y, w: WIDTH.pill, h: 30 },
-      );
-      const read = q.results.filter((r) => S.srcByUrl.get(r.url)?.read);
-      q.results.forEach((r, i) => {
-        const isRead = !!S.srcByUrl.get(r.url)?.read;
-        const k = read.indexOf(r);
-        const rect = folded
-          ? { x: L.search + WIDTH.pill + 10 + Math.max(k, 0) * 12, y: y + 11, w: 9, h: 9 }
-          : { x: L.search + WIDTH.pill + 12 + (i % 5) * 17, y: y + 2 + Math.floor(i / 5) * 17, w: 9, h: 9 };
-        add(
-          {
-            id: r.id,
-            type: "dot",
-            from: q.id,
-            urls: [r.url],
-            read: isRead,
-            gone: folded && !isRead,
-            title: `${r.title} · ${domainOf(r.url)}`,
-          },
-          rect,
-        );
+    /** Lays a lane's units into balanced columns and records how many it used. */
+    const flow = (name: LaneName, units: Unit[]) => {
+      if (!units.length) return;
+      lane = name;
+      const gap = UNIT_GAP[name];
+      const heights = units.map((u) => u.h + gap);
+      const total = heights.reduce((a, b) => a + b, 0);
+      const k = Math.min(LANE[name].maxCols, Math.max(1, Math.ceil(total / COLUMN_TARGET)), units.length);
+      const starts = balanceColumns(heights, k);
+      let col = -1;
+      let y = top;
+      units.forEach((u, i) => {
+        if (starts.includes(i)) {
+          col++;
+          y = top;
+        }
+        u.emit(col * LANE[name].pitch, y);
+        y += u.h + gap;
+        bottom = Math.max(bottom, y - gap);
       });
-      if (q.status !== "pending")
-        add(
-          {
-            id: `${q.id}:count`,
-            type: "qcount",
-            urls: [],
-            results: q.results.length,
-            read: read.length,
-            summary: q.summary,
+      cols[name] = col + 1;
+    };
+
+    // gather: searches, each with its result dots. A finished search folds once a later claim is declared.
+    flow(
+      "search",
+      items.queries.map((q) => {
+        const folded = isFolded(S, turn, q.status, q.doneT);
+        return {
+          h: folded ? 62 : 76,
+          emit: (x, y) => {
+            add(
+              {
+                id: q.id,
+                type: "query",
+                urls: q.results.map((r) => r.url),
+                toolIds: [q.toolId],
+                scope: q.scope,
+                label: q.label,
+                status: q.status,
+                tool: q.tool,
+              },
+              { x, y, w: WIDTH.pill, h: 30 },
+            );
+            const read = q.results.filter((r) => S.srcByUrl.get(r.url)?.read);
+            q.results.forEach((r, i) => {
+              const isRead = !!S.srcByUrl.get(r.url)?.read;
+              const k = read.indexOf(r);
+              const rect = folded
+                ? { x: x + WIDTH.pill + 10 + Math.max(k, 0) * 12, y: y + 11, w: 9, h: 9 }
+                : { x: x + WIDTH.pill + 12 + (i % 5) * 17, y: y + 2 + Math.floor(i / 5) * 17, w: 9, h: 9 };
+              add(
+                {
+                  id: r.id,
+                  type: "dot",
+                  from: q.id,
+                  urls: [r.url],
+                  read: isRead,
+                  gone: folded && !isRead,
+                  title: `${r.title} · ${domainOf(r.url)}`,
+                },
+                rect,
+              );
+            });
+            if (q.status !== "pending")
+              add(
+                {
+                  id: `${q.id}:count`,
+                  type: "qcount",
+                  urls: [],
+                  results: q.results.length,
+                  read: read.length,
+                  summary: q.summary,
+                },
+                { x: x + 12, y: y + 37, w: 200, h: 12 },
+              );
           },
-          { x: L.search + 12, y: y + 37, w: 200, h: 12 },
-        );
-      y += folded ? 62 : 76;
-    }
-    bottom = Math.max(bottom, y);
+        };
+      }),
+    );
 
     // gather: sources read, in reading order
-    y = top;
-    for (const s of items.sources) {
-      add(
-        {
-          id: s.id,
-          type: "source",
-          from: s.fromDot ?? "cursor",
-          urls: [s.url],
-          toolIds: s.toolIds,
-          scope: s.scope,
-          url: s.url,
-          domain: s.domain,
-          title: s.title,
-          status: s.status,
-          origin: originBadge(s.domain, s.origin),
+    flow(
+      "read",
+      items.sources.map((s) => ({
+        h: s.extract ? 92 : 54,
+        emit: (x, y) => {
+          add(
+            {
+              id: s.id,
+              type: "source",
+              from: s.fromDot ?? "cursor",
+              urls: [s.url],
+              toolIds: s.toolIds,
+              scope: s.scope,
+              url: s.url,
+              domain: s.domain,
+              title: s.title,
+              status: s.status,
+              origin: originBadge(s.domain, s.origin),
+            },
+            { x, y, w: WIDTH.src, h: 54 },
+          );
+          if (s.extract)
+            add(
+              { id: `${s.id}:x`, type: "extract", from: s.id, urls: [s.url], text: s.extract },
+              { x: x + 14, y: y + 58, w: WIDTH.src - 14, h: 34 },
+            );
         },
-        { x: L.read, y, w: WIDTH.src, h: 54 },
-      );
-      if (s.extract)
-        add(
-          { id: `${s.id}:x`, type: "extract", from: s.id, urls: [s.url], text: s.extract },
-          { x: L.read + 14, y: y + 58, w: WIDTH.src - 14, h: 34 },
-        );
-      y += (s.extract ? 92 : 54) + 12;
-    }
-    bottom = Math.max(bottom, y);
+      })),
+    );
 
     // weigh: claims
-    y = top;
-    for (const a of items.axes) {
-      const tally = stanceTally(S, a.text);
-      add(
-        { id: a.id, type: "choice", from: "cursor", urls: tally.urls, text: a.text, tally },
-        { x: L.weigh, y, w: WIDTH.axis, h: 104 },
-      );
-      y += 124;
-    }
-    bottom = Math.max(bottom, y);
+    flow(
+      "weigh",
+      items.axes.map((a) => ({
+        h: 104,
+        emit: (x, y) => {
+          const tally = stanceTally(S, a.text);
+          add(
+            { id: a.id, type: "choice", from: "cursor", urls: tally.urls, text: a.text, tally },
+            { x, y, w: WIDTH.axis, h: 104 },
+          );
+        },
+      })),
+    );
 
     // act: tool calls, in arrival order
-    y = top;
-    for (const w of items.work) {
-      const h = callHeight(w);
-      add(
-        {
-          id: w.id,
-          type: "call",
-          from: "cursor",
-          urls: [],
-          toolIds: [w.toolId],
-          scope: w.scope,
-          kind: w.kind,
-          tool: w.tool,
-          label: w.label,
-          out: w.out,
-          detail: w.detail,
-          status: w.status,
-          ...(w.server ? { server: w.server } : {}),
-          ...(w.extra ? { extra: w.extra } : {}),
-          ...(w.permission ? { permission: w.permission } : {}),
-          ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
-        },
-        { x: L.act, y, w: WIDTH.call, h },
-      );
-      y += h + 14;
-    }
-    bottom = Math.max(bottom, y);
+    flow(
+      "act",
+      items.work.map((w) => {
+        const h = callHeight(w);
+        return {
+          h,
+          emit: (x, y) =>
+            add(
+              {
+                id: w.id,
+                type: "call",
+                from: "cursor",
+                urls: [],
+                toolIds: [w.toolId],
+                scope: w.scope,
+                kind: w.kind,
+                tool: w.tool,
+                label: w.label,
+                out: w.out,
+                detail: w.detail,
+                status: w.status,
+                ...(w.server ? { server: w.server } : {}),
+                ...(w.extra ? { extra: w.extra } : {}),
+                ...(w.permission ? { permission: w.permission } : {}),
+                ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
+              },
+              { x, y, w: WIDTH.call, h },
+            ),
+        };
+      }),
+    );
 
-    // results: key figures
-    y = top;
-    for (const f of items.figures) {
-      const trace = figureTrace(S, f);
-      add(
-        {
-          id: f.id,
-          type: "figure",
-          from: trace.target ?? "cursor",
-          urls: f.ref.startsWith("tool:") ? [] : [f.ref],
-          label: f.label,
-          value: f.value,
-          trace,
+    // results: key figures, one linear column
+    flow(
+      "results",
+      items.figures.map((f) => ({
+        h: 76,
+        emit: (x, y) => {
+          const trace = figureTrace(S, f);
+          add(
+            {
+              id: f.id,
+              type: "figure",
+              from: trace.target ?? "cursor",
+              urls: f.ref.startsWith("tool:") ? [] : [f.ref],
+              label: f.label,
+              value: f.value,
+              trace,
+            },
+            { x, y, w: WIDTH.figure, h: 76 },
+          );
         },
-        { x: L.results, y, w: WIDTH.figure, h: 76 },
-      );
-      y += 90;
-    }
-    bottom = Math.max(bottom, y);
+      })),
+    );
 
-    return { nodes, h: Math.max(bottom - y0, multi ? TURN_HEAD : 0) };
+    return { placed, cols, h: Math.max(bottom - y0, multi ? TURN_HEAD : 0) };
   }
 
   /** Thoughts: a bubble while fresh, then a small mark beside what the agent was doing. */
