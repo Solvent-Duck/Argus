@@ -3,6 +3,7 @@
 
 import { type Bounds, intersects, type Scene, type SceneNode } from "@argus/core";
 import { useLayoutEffect, useRef } from "react";
+import { agentName } from "../chat/agents.ts";
 import { useApp } from "../engine/store.ts";
 import { NodeView, type Point } from "./NodeView.tsx";
 
@@ -44,6 +45,9 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
       ]
     : scene.nodes;
 
+  const agent = useApp((s) => s.agent);
+  const cursorName = agentName(agent);
+
   return (
     <div className={`scene${highlight ? " hl-on" : ""}`}>
       <svg id="edges" aria-hidden="true">
@@ -80,7 +84,7 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
               strokeLinejoin="round"
             />
           </svg>
-          <span className="who">Claude</span>
+          <span className="who">{cursorName}</span>
         </div>
       </div>
     </div>

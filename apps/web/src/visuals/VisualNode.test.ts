@@ -84,7 +84,7 @@ describe("bar charts", () => {
   it("gives every category its values in the screen-reader table", () => {
     const [n] = nodesFor(["bar", bar]);
     const out = html(n as VisualSceneNode);
-    expect(out).toContain('<table class="sr-only"><caption>Capex</caption>');
+    expect(out).toContain('<div class="sr-only"><table><caption>Capex</caption>');
     for (const c of bar.categories) expect(out).toContain(`<th scope="row">${c}</th>`);
     expect(out).toContain("<td>28 $B</td>");
   });

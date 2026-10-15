@@ -16,10 +16,13 @@ export class PendingControls {
   private n = 0;
   private emit: (ev: AgentEvent) => void;
   private onChange: () => void;
+  private prefix: string;
 
-  constructor(emit: (ev: AgentEvent) => void, onChange: () => void = () => {}) {
+  /** `prefix` makes ids unique across the agents of a workspace, e.g. `analyst.c3` */
+  constructor(emit: (ev: AgentEvent) => void, onChange: () => void = () => {}, prefix = "") {
     this.emit = emit;
     this.onChange = onChange;
+    this.prefix = prefix;
   }
 
   get size(): number {
@@ -28,7 +31,7 @@ export class PendingControls {
 
   /** Emits a request and waits for an answer. Resolves null if cancelled or aborted. */
   request(req: Request, signal?: AbortSignal): Promise<ControlResponse | null> {
-    const id = `c${++this.n}`;
+    const id = `${this.prefix}c${++this.n}`;
     return new Promise((resolve) => {
       this.pending.set(id, { kind: req.kind, resolve });
       this.emit({ type: "argus", subtype: "control_request", id, ...req });

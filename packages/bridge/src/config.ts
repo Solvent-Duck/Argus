@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
@@ -20,6 +21,8 @@ export interface Config {
   /** use this Claude Code binary instead of the one bundled with the SDK */
   claudePath: string | undefined;
   runsDir: string;
+  /** where the agent library lives (~/.argus by default) */
+  argusHome: string;
   webDist: string;
   firstPrompt: string;
 }
@@ -56,7 +59,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     runtime: fake ? "fake" : "sdk",
     scenario: resolve(opt("--scenario", env.ARGUS_SCENARIO || join(REPO_ROOT, "fixtures/sessions"))),
     fakeSpeed: Number(opt("--speed", env.ARGUS_FAKE_SPEED || "2")),
-    model: opt("--model", env.ARGUS_MODEL || "") || undefined,
+    // research runs default to Opus rather than whatever the Claude Code CLI defaults to
+    model: opt("--model", env.ARGUS_MODEL || "opus") || undefined,
     permissionMode: mode,
     allowCode: flag("--allow-code"),
     allowWrite: flag("--allow-write"),
@@ -64,6 +68,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     stanceOn: !fake && !flag("--no-stance") && !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
     runsDir: resolve(opt("--runs-dir", env.ARGUS_RUNS_DIR || join(REPO_ROOT, "runs"))),
+    argusHome: resolve(env.ARGUS_HOME || join(homedir(), ".argus")),
     webDist: join(REPO_ROOT, "apps/web/dist"),
     firstPrompt,
   };

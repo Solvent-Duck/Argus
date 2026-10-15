@@ -110,6 +110,17 @@ export const figuresIn = (s: string): FigureMarker[] =>
   }));
 
 /** The system-prompt addendum that asks the agent for the two markers. */
+/**
+ * Argus runs Claude Code as a research agent, not a coding one. Without this it answers from the first few
+ * search results, the way a coding agent treats a quick lookup.
+ */
+export const RESEARCH_INSTRUCTIONS = [
+  "You are working as a research analyst. The user is watching your research unfold on a canvas, so do the research rather than answering from a first pass.",
+  "Search broadly: break the question into its parts, search each, and follow up on gaps, contradictions and niche facts with more specific queries. A question with several parts usually takes 10 or more searches. Use extended search mode for hard-to-find, very recent or niche facts.",
+  "Read primary sources with WebFetch when a search snippet is thin or a figure matters. Prefer filings, official announcements and reputable press over aggregators, and say when sources disagree.",
+  "When something is not public, say so plainly after you have looked, give the best proxies you found, and say what would settle it. Then write a complete, structured answer: lead with the bottom line, cite sources inline, and list them at the end.",
+].join(" ");
+
 export const MARKER_INSTRUCTIONS = [
   "While you work, when you settle on a specific claim you will weigh sources against, write it on its own line as [[axis: <short claim>]].",
   "In your final answer, after the paragraph that uses a key figure, add a line [[fig: <label> | <value> | <source url, or tool:<tool_use id> if you computed it>]].",

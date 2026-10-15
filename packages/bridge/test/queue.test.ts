@@ -14,8 +14,8 @@ describe("message queue", () => {
     const mgr = new SessionManager(testConfig(tmpRuns()), fakeRuntime(QUESTION_SCENARIO, { speed: 1000 }));
     const s = mgr.create("first");
     await waitFor(() => s.status === "requires_action");
-    expect(s.send("second")).toEqual({ queued: "q1" });
-    expect(s.send("third")).toEqual({ queued: "q2" });
+    expect(s.send("second")).toEqual({ agent: "lead", queued: "lead.q1" });
+    expect(s.send("third")).toEqual({ agent: "lead", queued: "lead.q2" });
     const req = s.events.find((e) => e.type === "argus" && e.subtype === "control_request") as { id: string };
     s.respond(req.id, { kind: "question", answers: { "Which color?": "Blue" } });
     await waitFor(() => s.events.filter((e) => e.type === "result").length === 3);
@@ -26,8 +26,8 @@ describe("message queue", () => {
     }[];
     expect(turns.map((t) => [t.text, t.queued])).toEqual([
       ["first", undefined],
-      ["second", "q1"],
-      ["third", "q2"],
+      ["second", "lead.q1"],
+      ["third", "lead.q2"],
     ]);
     // turns never overlap: every turn after the first starts right after a result
     const seq = tags(s.events).filter((t) => t === "argus/turn" || t === "result");
@@ -63,8 +63,8 @@ describe("message queue", () => {
     await waitFor(() => s.status === "requires_action");
     s.send("a");
     s.send("b");
-    expect(s.cancelQueued("q1")).toBe(true);
-    expect(s.cancelQueued("q1")).toBe(false);
+    expect(s.cancelQueued("lead.q1")).toBe(true);
+    expect(s.cancelQueued("lead.q1")).toBe(false);
     s.close();
     const S = freshState();
     for (const ev of s.events) apply(S, ev);
@@ -76,6 +76,8 @@ describe("settings", () => {
   it("records start settings and live changes", async () => {
     const mgr = new SessionManager(testConfig(tmpRuns()), fakeRuntime(QUESTION_SCENARIO, { speed: 1000 }));
     const s = mgr.create("go", { permissionMode: "plan", model: "haiku", effort: "low" });
+    // the recording's own init reports its model; change settings after it, as a user would
+    await waitFor(() => s.events.some((e) => e.type === "system" && e.subtype === "init"));
     await s.setPermissionMode("acceptEdits");
     await s.setModel("sonnet");
     const S = freshState();

@@ -90,3 +90,52 @@ describe("lane columns", () => {
     expect([...lefts].every((x) => x >= scene.lanes.act.x)).toBe(true);
   });
 });
+
+describe("inputs lane", () => {
+  it("shows attachments at the start of their band and links them to where they were read", () => {
+    const events: AgentEvent[] = [
+      {
+        type: "argus",
+        subtype: "turn",
+        turn: 1,
+        text: "Summarize",
+        attachments: [
+          {
+            id: "aaaaaaaaaaaa",
+            name: "data.csv",
+            mime: "text/plain",
+            bytes: 10,
+            kind: "text",
+            path: "attachments/data.csv",
+          },
+          {
+            id: "bbbbbbbbbbbb",
+            name: "chart.png",
+            mime: "image/png",
+            bytes: 99,
+            kind: "image",
+            path: "attachments/chart.png",
+          },
+        ],
+      },
+      {
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", id: "r1", name: "Read", input: { file_path: "/work/s1/attachments/data.csv" } },
+          ],
+        },
+      },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "r1", content: "a,b" }] } },
+    ];
+    const scene = run(events);
+    expect(scene.lanes.inputs).toEqual({ x: 0, cols: 1 });
+    const att = scene.nodes.filter((n) => n.type === "attachment");
+    expect(att.map((n) => n.type === "attachment" && [n.name, n.h])).toEqual([
+      ["data.csv", 46],
+      ["chart.png", 118],
+    ]);
+    expect(scene.lanes.read.x).toBeGreaterThan(LANE.inputs.width);
+    expect(scene.edges.map((e) => e.id)).toContain("e:att:aaaaaaaaaaaa:s:file:/work/s1/attachments/data.csv");
+  });
+});

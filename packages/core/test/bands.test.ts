@@ -44,7 +44,7 @@ describe("turn bands", () => {
     const S = run(syntheticSession({ turns: 6, callsPerTurn: 40 }));
     const scene = buildScene(S, Number.POSITIVE_INFINITY);
     const kinds = new Set(scene.nodes.flatMap((n) => (n.type === "call" ? [n.kind] : [])));
-    expect([...kinds].sort()).toEqual(["agent", "compute", "effect", "integration", "question", "todo"]);
+    expect([...kinds].sort()).toEqual(["agent", "compute", "consult", "effect", "integration", "question", "todo"]);
     const cs = cards(scene.nodes);
     const idx = new SpatialIndex(cs);
     for (const a of cs)

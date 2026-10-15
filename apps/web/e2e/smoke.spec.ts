@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { openSample } from "./helpers.ts";
 
 test("opens on the finished sample run", async ({ page }) => {
-  await page.goto("/");
+  await openSample(page);
   await expect(page.locator(".goal .ask")).toContainText("oil and gas");
   await expect(page.locator(".node.query").first()).toBeVisible();
   await expect(page.locator(".node.artifact").first()).toBeVisible();
@@ -10,7 +11,7 @@ test("opens on the finished sample run", async ({ page }) => {
 });
 
 test("shows the visuals the agent presented, with a tooltip on hover", async ({ page }) => {
-  await page.goto("/");
+  await openSample(page);
   await expect(page.locator(".node.vis-node")).toHaveCount(4);
   await expect(page.locator(".vis-trace.untraced")).toHaveCount(0); // every sample visual cites a source
   await page.locator(".vis.bar .hit").nth(1).hover();
@@ -19,14 +20,14 @@ test("shows the visuals the agent presented, with a tooltip on hover", async ({ 
 });
 
 test("hovering a cited sentence lights up its sources", async ({ page }) => {
-  await page.goto("/");
+  await openSample(page);
   await page.locator(".sent.linked").first().hover();
   await expect(page.locator(".scene.hl-on")).toHaveCount(1); // zero-size container, so not "visible"
   await expect(page.locator(".node.source.hl").first()).toBeVisible();
 });
 
 test("replays from the start and scrubs", async ({ page }) => {
-  await page.goto("/");
+  await openSample(page);
   await page.getByRole("button", { name: "Replay this run" }).click();
   await expect(page.getByRole("button", { name: /Pause/ })).toBeVisible();
   const track = page.getByRole("slider", { name: "Replay position" });
@@ -38,7 +39,7 @@ test("replays from the start and scrubs", async ({ page }) => {
 });
 
 test("zoom controls take the camera off follow", async ({ page }) => {
-  await page.goto("/");
+  await openSample(page);
   await expect(page.getByRole("button", { name: "Following" })).toBeVisible();
   await page.getByRole("button", { name: "Zoom in" }).click();
   await expect(page.getByRole("button", { name: "Fit" })).toBeVisible();
@@ -47,7 +48,7 @@ test("zoom controls take the camera off follow", async ({ page }) => {
 });
 
 test("clicking a card opens the inspector with its raw input and result", async ({ page }) => {
-  await page.goto("/");
+  await openSample(page);
   await page.getByRole("button", { name: "Key" }).click(); // the legend overlaps the lower-left cards
   await page.locator(".node.query").first().click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
@@ -59,7 +60,7 @@ test("clicking a card opens the inspector with its raw input and result", async 
 });
 
 test("multi-turn sessions stack one band per turn", async ({ page }) => {
-  await page.goto("/");
+  await openSample(page);
   await page.getByRole("combobox", { name: "Run" }).selectOption("synthetic");
   await expect(page.locator(".node.turnhead").first()).toBeVisible();
   await expect(page.locator(".node.call.k-agent").first()).toBeAttached();

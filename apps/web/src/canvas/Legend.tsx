@@ -2,6 +2,7 @@ import { useApp } from "../engine/store.ts";
 import { Glyph, type GlyphName, KIND_COLOR } from "./glyphs.tsx";
 
 const ITEMS: [GlyphName, string][] = [
+  ["attach", "Attached file"],
   ["query", "Search"],
   ["source", "Source read"],
   ["extract", "Passage pulled"],
@@ -11,6 +12,7 @@ const ITEMS: [GlyphName, string][] = [
   ["integration", "MCP / connector"],
   ["skill", "Skill"],
   ["agent", "Sub-agent"],
+  ["consult", "Asked another agent"],
   ["question", "Question / approval"],
   ["todo", "Plan / todos"],
   ["artifact", "Key figure"],
@@ -22,6 +24,7 @@ const KEYS: [string, string][] = [
   ["Pinch / ⌘ scroll", "Zoom"],
   ["⇧1", "Fit and follow"],
   ["⇧2", "Zoom to selection"],
+  ["⇧3", "Focus on active work"],
   ["⇧0", "Zoom to 100%"],
   ["K", "Play / pause"],
 ];

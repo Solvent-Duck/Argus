@@ -13,9 +13,15 @@ npm install
 npm run dev        # bridge on :8787 + web app on :5173 (open http://localhost:5173)
 ```
 
-The app opens on a recorded sample run. With the bridge running, type in the chat box to start a session; keep typing to continue it. While Claude works, **Enter** queues your message for when it finishes and **⌘↵** sends it now (stopping the current turn). Below the box you choose the permission mode (ask before acting, accept edits, plan first, auto), the model, and the effort for new sessions.
+Without a bridge the app opens on a recorded sample run; with one, it opens on a blank chat (the sample stays in the run picker). Type in the chat box to start a session; keep typing to continue it. While Claude works, **Enter** queues your message for when it finishes and **⌘↵** sends it now (stopping the current turn). Below the box you choose the permission mode (ask before acting, accept edits, plan first, auto), the model, and the effort for new sessions.
 
-When Claude needs permission, asks you a question, or wants a plan approved, a card appears in the chat, the step it is blocked on pulses on the canvas, and the session waits for you. **Stop** interrupts the current turn; **New session** ends it.
+Attach files with the paperclip, by pasting, or by dropping them anywhere on the page (a dropped `.jsonl` replays instead). Images and PDFs go to Claude directly; text, CSV, code and Office files are saved in the session's work folder for Claude to read. Attachments appear in an Inputs lane at the start of their turn, linked to wherever Claude read them.
+
+**Agents.** A session can have several dedicated agents. The bar at the top of the chat shows them, with what each is doing; pick one to talk to it and see its work on the canvas, or type `@` in the message box. Open an agent's card (the chevron) to change its name, role, instructions, model and permissions, and save it to your library (`~/.argus/agents.json`, which starts with Claude, Researcher, Analyst and Reviewer). Everyone's messages share one thread; a sub-agent's run shows as a nested thread you can open.
+
+When Claude needs permission, asks you a question, or wants a plan approved, a card appears in the chat, the step it is blocked on pulses on the canvas, and the session waits for you. **Stop** interrupts the current turn; **New chat** ends the session and clears the canvas.
+
+Each step on the canvas shows the tokens it consumed: what a search, read or tool result added to Claude's context, and a thought's output. The header shows the run's output and current context size.
 
 Other entry points:
 
@@ -29,13 +35,15 @@ Other entry points:
 | `npm run lint` / `npm run format` | Biome |
 | `npm run ci` | Lint, typecheck, unit tests, build |
 
-Bridge flags (after `npm start --`): `--model`, `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--runs-dir`. Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
+Agents run as researchers, not with your Claude Code CLI defaults: Opus unless you pick another model, the default output style, a research brief in the system prompt, and Claude Code's coding and admin tools (cron, workflows, worktrees, …) hidden. Your MCP servers, connectors, skills and plugins still load.
+
+Bridge flags (after `npm start --`): `--model` (default `opus`, or `ARGUS_MODEL`), `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--runs-dir`. Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
 
 **Source scoring** needs `ANTHROPIC_API_KEY` (see [.env.example](.env.example)). A small model labels where each fetched source stands on each claim the agent weighs and which organization its data really comes from. That fills the tallies on claim cards. Without a key everything else works and the tallies stay empty.
 
 The run menu also has a generated **stress test** (10 turns, about 1.3k events) for checking the canvas at scale.
 
-Every session is recorded to `runs/` as JSONL (protocol v2, including your answers to its questions) and appears in the run menu. Drop any `.jsonl` file on the page to replay it, including older v1 recordings and raw `claude -p --output-format stream-json --verbose` output. To turn a recording into a test fixture, run `node scripts/scrub-recording.ts runs/<id>.jsonl fixtures/sessions/<name>.jsonl`, which strips your paths and integrations.
+Every session is recorded to `runs/` as JSONL (protocol v2, including your answers to its questions) and appears in the run menu. The **Download** button next to the run menu exports a recording with attachments under 1 MB embedded. Drop any `.jsonl` file on the page to replay it, including older v1 recordings and raw `claude -p --output-format stream-json --verbose` output. To turn a recording into a test fixture, run `node scripts/scrub-recording.ts runs/<id>.jsonl fixtures/sessions/<name>.jsonl`, which strips your paths and integrations.
 
 ## What you see
 
@@ -70,6 +78,7 @@ Point at a sentence in the answer to light up the sources behind it; point at a 
 | Space + drag, middle-drag | Pan |
 | ⇧1 | Fit the run and follow new work |
 | ⇧2 / double-click | Zoom to the selected card |
+| ⇧3 | Focus: zoom in a little on the active work and follow it |
 | ⇧0, ⌘0 | Zoom to 100% |
 | + / − | Zoom in / out |
 | K, J, L | Play/pause, back 5s, forward 5s |

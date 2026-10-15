@@ -7,7 +7,7 @@
 // Renderers (DOM today, possibly WebGL later) consume `Scene` and never touch RunState.
 
 import type { Bounds } from "./camera.ts";
-import type { Stance } from "./events.ts";
+import type { AttachmentKind, Stance } from "./events.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
   type FigureTrace,
@@ -40,14 +40,15 @@ export const TURN_HEAD = 44;
 /** How long a thought stays as a bubble before collapsing to a mark. */
 export const THOUGHT_BUBBLE_MS = 3600;
 
-export type LaneName = "search" | "read" | "weigh" | "act" | "results";
-export const LANE_ORDER: readonly LaneName[] = ["search", "read", "weigh", "act", "results"];
+export type LaneName = "inputs" | "search" | "read" | "weigh" | "act" | "results";
+export const LANE_ORDER: readonly LaneName[] = ["inputs", "search", "read", "weigh", "act", "results"];
 /**
  * Lanes wrap into up to `maxCols` columns of even height, in reading order (down, then across), so a busy
  * turn grows wider before it grows taller. Results stay one linear column.
  * `width` is the footprint of one column; `pitch` is the distance between its columns.
  */
 export const LANE: Record<LaneName, { width: number; pitch: number; maxCols: number }> = {
+  inputs: { width: 200, pitch: 220, maxCols: 1 },
   search: { width: 320, pitch: 336, maxCols: 3 },
   read: { width: WIDTH.src, pitch: 262, maxCols: 3 },
   weigh: { width: WIDTH.axis, pitch: 292, maxCols: 3 },
@@ -103,10 +104,21 @@ interface Base extends Rect {
   turn?: number;
   /** "main", or the sub-agent call it ran inside */
   scope?: string;
+  /** tokens this step consumed: what a result added to the context, or a thought's output */
+  tokens?: number;
 }
 export type SceneNode = Base &
   (
-    | { type: "goal"; prompt: string; phase: Phase; model: string; elapsedMs: number | null; turns: number }
+    | {
+        type: "goal";
+        prompt: string;
+        phase: Phase;
+        model: string;
+        elapsedMs: number | null;
+        turns: number;
+        /** output tokens over the run, and the latest context size */
+        usage: { output: number; context: number };
+      }
     | { type: "colhead"; label: string }
     | { type: "turn"; n: number; text: string; current: boolean }
     | { type: "query"; label: string; status: Status; tool: string }
@@ -131,6 +143,18 @@ export type SceneNode = Base &
         elapsedS?: number;
       }
     | { type: "figure"; label: string; value: string; trace: FigureTrace }
+    | {
+        type: "attachment";
+        attachmentId: string;
+        name: string;
+        kind: AttachmentKind;
+        bytes: number;
+        /** path in the session's work folder, e.g. attachments/data.csv */
+        path: string;
+        /** base64 bytes, when the recording embeds them */
+        data?: string;
+        mime: string;
+      }
     | { type: "visual"; visual: Visual; trace: VisualTrace; rev: number }
     | { type: "thought"; text: string; fresh: boolean }
   );
@@ -158,7 +182,37 @@ export interface Scene {
   bands: { turn: number; y: number; h: number }[];
   /** x origin and column count of each lane, widest band wins */
   lanes: Record<LaneName, { x: number; cols: number }>;
+  /** the area of active work: the cursor's lane, near the cursor, within its turn. The whole run when idle. */
+  focus: Bounds;
 }
+
+/** Figure values are 24px mono: about 14 characters fit a line of the card. Long values wrap, up to 3 lines. */
+const FIGURE_CHARS_PER_LINE = 14;
+const FIGURE_LINE = 27;
+export const FIGURE_MAX_LINES = 3;
+
+/** How many lines a figure's value wraps to, breaking at spaces the way the browser does. */
+export function figureLines(value: string): number {
+  let lines = 1;
+  let len = 0;
+  for (const word of value.trim().split(/\s+/)) {
+    // a word longer than a line still takes whole lines of its own
+    const w = word.length;
+    if (len === 0) len = w;
+    else if (len + 1 + w <= FIGURE_CHARS_PER_LINE) len += 1 + w;
+    else {
+      lines++;
+      len = w;
+    }
+    while (len > FIGURE_CHARS_PER_LINE) {
+      lines++;
+      len -= FIGURE_CHARS_PER_LINE;
+    }
+  }
+  return Math.min(lines, FIGURE_MAX_LINES);
+}
+
+export const figureHeight = (value: string): number => 76 + (figureLines(value) - 1) * FIGURE_LINE;
 
 /** Card height by kind, so layout and DOM agree; the renderer sets it explicitly and clips overflow. */
 export function callHeight(w: Pick<Work, "kind" | "extra">): number {
@@ -168,6 +222,7 @@ export function callHeight(w: Pick<Work, "kind" | "extra">): number {
   if (x?.type === "plan") return 150;
   if (x?.type === "command") return 72;
   if (w.kind === "agent") return 66;
+  if (x?.type === "consult") return x.reply ? 104 : 78;
   if (w.kind === "meta") return 34;
   return 54;
 }
@@ -206,9 +261,11 @@ interface BandItems {
   work: RunState["work"];
   figures: RunState["figures"];
   visuals: RunState["visuals"];
+  attachments: RunState["attachments"];
 }
 
 const HEADS = [
+  ["h:inputs", "inputs", "Inputs"],
   ["h:search", "search", "Searches"],
   ["h:read", "read", "Read"],
   ["h:weigh", "weigh", "Claims weighed"],
@@ -230,7 +287,7 @@ interface Unit {
   h: number;
   emit: (x: number, y: number) => void;
 }
-const UNIT_GAP: Record<LaneName, number> = { search: 0, read: 12, weigh: 20, act: 14, results: 14 };
+const UNIT_GAP: Record<LaneName, number> = { inputs: 12, search: 0, read: 12, weigh: 20, act: 14, results: 14 };
 
 export class SceneBuilder {
   private cache = new Map<number, { key: string; plan: BandPlan; originsKey: string; nodes: SceneNode[] }>();
@@ -247,7 +304,7 @@ export class SceneBuilder {
     const bucket = (t: number) => {
       let b = buckets.get(t);
       if (!b) {
-        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [] };
+        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [], attachments: [] };
         buckets.set(t, b);
       }
       return b;
@@ -258,6 +315,7 @@ export class SceneBuilder {
     for (const w of S.work) bucket(w.turn).work.push(w);
     for (const f of S.figures) bucket(f.turn).figures.push(f);
     for (const v of S.visuals) bucket(v.turn).visuals.push(v);
+    for (const a of S.attachments) bucket(a.turn).attachments.push(a);
     const turns = [
       ...new Set([...buckets.keys(), ...(multi ? Array.from({ length: S.turns }, (_, i) => i + 1) : [])]),
     ].sort((a, b) => a - b);
@@ -270,7 +328,15 @@ export class SceneBuilder {
     }[] = [];
     let y = 0;
     for (const turn of turns) {
-      const items = buckets.get(turn) ?? { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [] };
+      const items = buckets.get(turn) ?? {
+        queries: [],
+        sources: [],
+        axes: [],
+        work: [],
+        figures: [],
+        visuals: [],
+        attachments: [],
+      };
       const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}`;
       let entry = this.cache.get(turn);
       if (!entry || entry.key !== key) {
@@ -320,6 +386,7 @@ export class SceneBuilder {
       model: S.model,
       elapsedMs: S.phase === "done" && S.endedAt != null ? S.endedAt - S.startedAt : null,
       turns: S.turns,
+      usage: { output: S.tokens.output, context: S.tokens.context },
     });
     for (const [id, lane, label] of HEADS)
       if (lanes[lane].cols)
@@ -328,21 +395,23 @@ export class SceneBuilder {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     this.addThoughts(S, vt, nodes, byId);
     const bounds = contentBounds(nodes, S);
+    const cursor = cursorPos(S, byId, bounds);
     return {
       nodes,
       edges: buildEdges(S, byId),
       byId,
       index: new SpatialIndex(nodes.filter((n) => n.type !== "thought")),
-      cursor: cursorPos(S, byId, bounds),
+      cursor,
       bounds,
       bands,
       lanes,
+      focus: focusBounds(S, cursor, bounds, bands, lanes),
     };
   }
 
   private planBand(S: RunState, turn: number, items: BandItems, y0: number, multi: boolean): BandPlan {
     const placed: BandPlan["placed"] = [];
-    const cols: BandPlan["cols"] = { search: 0, read: 0, weigh: 0, act: 0, results: 0 };
+    const cols: BandPlan["cols"] = { inputs: 0, search: 0, read: 0, weigh: 0, act: 0, results: 0 };
     let lane: LaneName | null = null;
     const add = (n: Unplaced, r: Rect) => placed.push({ lane, node: { ...r, turn, ...n } as SceneNode });
     let top = y0;
@@ -387,6 +456,33 @@ export class SceneBuilder {
       });
       cols[name] = col + 1;
     };
+
+    // inputs: files the user attached to this turn
+    flow(
+      "inputs",
+      items.attachments.map((a) => {
+        const h = a.kind === "image" ? 118 : 46;
+        return {
+          h,
+          emit: (x: number, y: number) =>
+            add(
+              {
+                id: `att:${a.id}`,
+                type: "attachment",
+                urls: [],
+                attachmentId: a.id,
+                name: a.name,
+                kind: a.kind ?? "file",
+                bytes: a.bytes,
+                path: a.path ?? "",
+                mime: a.mime,
+                ...(a.data ? { data: a.data } : {}),
+              },
+              { x, y, w: LANE.inputs.width, h },
+            ),
+        };
+      }),
+    );
 
     // gather: searches, each with its result dots. A finished search folds once a later claim is declared.
     flow(
@@ -437,6 +533,7 @@ export class SceneBuilder {
                   urls: [],
                   results: q.results.length,
                   read: read.length,
+                  ...(q.tokens ? { tokens: q.tokens } : {}),
                   summary: q.summary,
                 },
                 { x: x + 12, y: y + 37, w: 200, h: 12 },
@@ -465,6 +562,7 @@ export class SceneBuilder {
               title: s.title,
               status: s.status,
               origin: originBadge(s.domain, s.origin),
+              ...(s.tokens ? { tokens: s.tokens } : {}),
             },
             { x, y, w: WIDTH.src, h: 54 },
           );
@@ -519,6 +617,7 @@ export class SceneBuilder {
                 ...(w.permission ? { permission: w.permission } : {}),
                 ...(w.waiting ? { waiting: w.waiting } : {}),
                 ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
+                ...(w.tokens ? { tokens: w.tokens } : {}),
               },
               { x, y, w: WIDTH.call, h },
             ),
@@ -530,7 +629,7 @@ export class SceneBuilder {
     const results: (Unit & { t: number })[] = [
       ...items.figures.map((f) => ({
         t: f.t,
-        h: 76,
+        h: figureHeight(f.value),
         emit: (x: number, y: number) => {
           const trace = figureTrace(S, f);
           add(
@@ -543,7 +642,7 @@ export class SceneBuilder {
               value: f.value,
               trace,
             },
-            { x, y, w: WIDTH.figure, h: 76 },
+            { x, y, w: WIDTH.figure, h: figureHeight(f.value) },
           );
         },
       })),
@@ -597,6 +696,7 @@ export class SceneBuilder {
         urls: [],
         text: th.text,
         fresh,
+        ...(th.tokens ? { tokens: th.tokens } : {}),
         x: fresh ? bx : mx,
         y: fresh ? by : my,
         w: 0,
@@ -634,6 +734,13 @@ function buildEdges(S: RunState, byId: Map<string, SceneNode>): SceneEdge[] {
   const push = (id: string, kind: EdgeKind, d: string | null, urls: string[]) => {
     if (d) E.push({ id, kind, d, urls });
   };
+  // an attached file feeds every place the agent read it
+  for (const a of S.attachments) {
+    if (!a.path) continue;
+    for (const s of S.sources)
+      if (s.url.startsWith("file:") && s.url.endsWith(`/${a.path}`))
+        push(`e:att:${a.id}:${s.id}`, "feed", edgePath(byId.get(`att:${a.id}`), byId.get(s.id)), [s.url]);
+  }
   for (const s of S.sources) {
     if (s.fromDot) push(`e:feed:${s.id}`, "feed", edgePath(byId.get(s.fromDot), byId.get(s.id)), [s.url]);
     for (const a of S.axes) {
@@ -658,6 +765,52 @@ function buildEdges(S: RunState, byId: Map<string, SceneNode>): SceneEdge[] {
       );
     }
   return E;
+}
+
+/** Smallest focus area, so focusing zooms in a little rather than onto a single card. */
+export const FOCUS_MIN = { w: 960, h: 560 };
+const FOCUS_REACH = 280;
+
+/**
+ * Where the work is happening: the lane the cursor is in (all its columns), a window around the cursor within its
+ * turn, padded to at least FOCUS_MIN. Before anything happens, or while the cursor rests on the goal, the whole run.
+ */
+export function focusBounds(
+  S: RunState,
+  cursor: Scene["cursor"],
+  bounds: Bounds,
+  bands: Scene["bands"],
+  lanes: Scene["lanes"],
+): Bounds {
+  if (!cursor.visible || S.cursor === "goal" || !bands.length) return bounds;
+  // the lane under the cursor; past the last lane (an answer being written) is the results lane
+  const used = LANE_ORDER.filter((l) => lanes[l].cols > 0);
+  let lane = used[0];
+  for (const l of used) if (cursor.x >= lanes[l].x) lane = l;
+  if (!lane) return bounds;
+  const { x, cols } = lanes[lane];
+  const x1 = lane === "results" ? bounds.x1 : x + (cols - 1) * LANE[lane].pitch + LANE[lane].width;
+  const band = bands.find((b) => cursor.y >= b.y && cursor.y <= b.y + b.h) ?? bands.at(-1);
+  const top = Math.max(band?.y ?? bounds.y0, cursor.y - FOCUS_REACH);
+  const bottom = Math.min(band ? band.y + band.h : bounds.y1, cursor.y + FOCUS_REACH);
+  return grow({ x0: x, y0: top, x1, y1: Math.max(bottom, top + 1) }, FOCUS_MIN, bounds);
+}
+
+/** Pads `b` around its centre to at least `min`, then keeps it inside `within` where it fits. */
+function grow(b: Bounds, min: { w: number; h: number }, within: Bounds): Bounds {
+  const pad = (lo: number, hi: number, size: number, wlo: number, whi: number): [number, number] => {
+    const extra = Math.max(0, size - (hi - lo)) / 2;
+    let a = lo - extra;
+    let z = hi + extra;
+    if (z - a <= whi - wlo) {
+      if (a < wlo) [a, z] = [wlo, z + (wlo - a)];
+      if (z > whi) [a, z] = [a - (z - whi), whi];
+    }
+    return [a, z];
+  };
+  const [x0, x1] = pad(b.x0, b.x1, min.w, within.x0, within.x1);
+  const [y0, y1] = pad(b.y0, b.y1, min.h, within.y0, within.y1);
+  return { x0, y0, x1, y1 };
 }
 
 function cursorPos(S: RunState, byId: Map<string, SceneNode>, bounds: Bounds): Scene["cursor"] {

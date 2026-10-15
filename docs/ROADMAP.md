@@ -37,6 +37,15 @@ The agent presents its key results as charts through `present_*` tools; see [ARC
 
 Multi-turn sessions, MCP and connectors, skills, subagents, permission prompts, mid-run questions, plan approval, elicitations and file uploads. Plan: [plans/agent-sdk.md](plans/agent-sdk.md). It pulls several M1 and M2 items forward (incremental scene, spatial index, inspector).
 
+## Glance view
+
+A minimal, one-step-at-a-time alternative to the canvas for a quick read or a phone. Plan: [plans/glance.md](plans/glance.md).
+
+- [x] Core steps (`buildStages`), toggle, every step kind, look-back rail, phone layout, e2e
+- [x] Chat as a bottom sheet on phones (both views)
+- [x] Swipe between visuals on phones
+- [ ] Open the canvas focused on a step's item
+
 ## M1 · Canvas engine
 
 - [x] **Spatial index** (uniform grid) for culling and hit testing instead of a linear scan

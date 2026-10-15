@@ -1,0 +1,287 @@
+// A workspace (what the UI calls a session): a roster of dedicated agents sharing one work folder, one clock,
+// one recording and one event stream. Each agent runs as its own runtime session, started the first time it is
+// addressed. Every event an agent produces is tagged with its id; control and queue ids carry it as a prefix,
+// so answers route back to the right agent.
+
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import {
+  type AgentEvent,
+  type AgentProfile,
+  type ControlResponse,
+  PROTOCOL_VERSION,
+  type Priority,
+  type SessionStatus,
+} from "@argus/core";
+import type { StoredAttachment } from "../attachments.ts";
+import { AgentRunner } from "./agent.ts";
+import { slugId } from "./library.ts";
+import type { Runtime, SessionOptions } from "./types.ts";
+
+export type Listener = (ev: AgentEvent) => void;
+
+/** Per-session options shared by every agent; each agent's profile fills in model, mode, effort and identity. */
+export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "effort" | "appendSystemPrompt"> & {
+  permissionMode: PermissionMode;
+  model?: string;
+  /** system prompt text every agent gets (markers, visual tools) */
+  appendSystemPrompt: string;
+};
+
+const busyStates: SessionStatus[] = ["starting", "running", "requires_action"];
+
+export class Workspace {
+  readonly id: string;
+  readonly file: string;
+  readonly start = Date.now();
+  readonly events: AgentEvent[] = [];
+  status: SessionStatus = "starting";
+  private seq = 0;
+  private roster: AgentProfile[];
+  private runners = new Map<string, AgentRunner>();
+  private listeners = new Set<Listener>();
+  private statusListeners = new Set<(s: SessionStatus) => void>();
+  private runtime: Runtime;
+  private base: BaseOptions;
+  private agentListeners = new Set<(agent: string, runner: AgentRunner) => void>();
+
+  constructor(id: string, runsDir: string, runtime: Runtime, base: BaseOptions, roster: AgentProfile[]) {
+    if (!roster.length) throw new Error("A workspace needs at least one agent.");
+    this.id = id;
+    this.runtime = runtime;
+    this.base = base;
+    this.roster = roster.map((a) => ({ ...a }));
+    mkdirSync(runsDir, { recursive: true });
+    mkdirSync(base.cwd, { recursive: true });
+    this.file = join(runsDir, `${id}.jsonl`);
+    writeFileSync(this.file, "");
+    this.emit({
+      type: "argus",
+      subtype: "header",
+      version: PROTOCOL_VERSION,
+      session: id,
+      created: new Date().toISOString(),
+      runtime: runtime.name,
+    });
+    this.emitRoster();
+  }
+
+  // ---------- events ----------
+
+  onEvent(fn: Listener): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  onStatus(fn: (s: SessionStatus) => void): () => void {
+    this.statusListeners.add(fn);
+    return () => this.statusListeners.delete(fn);
+  }
+
+  /** Called when an agent's runner starts, so side processes (stance scoring) can attach to it. */
+  onAgentStart(fn: (agent: string, runner: AgentRunner) => void): () => void {
+    this.agentListeners.add(fn);
+    return () => this.agentListeners.delete(fn);
+  }
+
+  /** Stamps on the workspace clock, tags with the agent, records and broadcasts. */
+  emit(ev: AgentEvent, agent?: string): void {
+    const stamped = { ...ev, ...(agent ? { agent } : {}), _t: Date.now() - this.start, seq: ++this.seq } as AgentEvent;
+    this.events.push(stamped);
+    appendFileSync(this.file, `${JSON.stringify(stamped)}\n`);
+    for (const fn of this.listeners) fn(stamped);
+  }
+
+  // ---------- roster ----------
+
+  agents(): AgentProfile[] {
+    return this.roster.map((a) => ({ ...a }));
+  }
+
+  agent(id: string): AgentProfile | undefined {
+    return this.roster.find((a) => a.id === id);
+  }
+
+  /** The agent messages go to when none is named: the first in the roster. */
+  get lead(): string {
+    return this.roster[0]?.id ?? "";
+  }
+
+  addAgent(profile: Omit<AgentProfile, "id"> & { id?: string }): AgentProfile {
+    if (this.closed) throw httpError(409, "This session has ended.");
+    if (this.roster.length >= 8) throw httpError(400, "A session can have at most 8 agents.");
+    const id =
+      profile.id && !this.agent(profile.id)
+        ? profile.id
+        : slugId(
+            profile.name,
+            this.roster.map((a) => a.id),
+          );
+    const agent = { ...profile, id };
+    this.roster.push(agent);
+    this.emitRoster();
+    return { ...agent };
+  }
+
+  /**
+   * Updates an agent. Model and permission mode apply to a running agent right away; name, role and
+   * instructions apply when its runner next starts (identity is part of the system prompt).
+   */
+  async updateAgent(
+    id: string,
+    patch: Partial<Omit<AgentProfile, "id">>,
+  ): Promise<{ agent: AgentProfile; restartNeeded: boolean }> {
+    const i = this.roster.findIndex((a) => a.id === id);
+    const cur = this.roster[i];
+    if (!cur) throw httpError(404, "No such agent in this session.");
+    const next = { ...cur, ...patch, id };
+    this.roster[i] = next;
+    this.emitRoster();
+    const runner = this.runners.get(id);
+    let restartNeeded = false;
+    if (runner && !runner.closed) {
+      if (patch.model && patch.model !== cur.model) await runner.setModel(patch.model);
+      if (patch.permissionMode && patch.permissionMode !== cur.permissionMode)
+        await runner.setPermissionMode(patch.permissionMode);
+      restartNeeded = ["name", "role", "instructions", "effort"].some(
+        (k) => k in patch && patch[k as keyof typeof patch] !== cur[k as keyof AgentProfile],
+      );
+    }
+    return { agent: { ...next }, restartNeeded };
+  }
+
+  removeAgent(id: string): void {
+    if (!this.agent(id)) throw httpError(404, "No such agent in this session.");
+    if (this.roster.length === 1) throw httpError(400, "A session needs at least one agent.");
+    this.runners.get(id)?.close();
+    this.runners.delete(id);
+    this.roster = this.roster.filter((a) => a.id !== id);
+    this.emitRoster();
+    this.refreshStatus();
+  }
+
+  private emitRoster(): void {
+    this.emit({ type: "argus", subtype: "roster", agents: this.agents() });
+  }
+
+  // ---------- messages and controls ----------
+
+  /** Sends a turn to an agent (the lead by default), starting its runner if needed. */
+  send(
+    text: string,
+    priority: Priority = "next",
+    attachments: StoredAttachment[] = [],
+    agent = this.lead,
+  ): { agent: string } & ({ turn: number } | { queued: string }) {
+    if (this.closed) throw httpError(409, "This session has ended. Start a new one.");
+    if (!this.agent(agent)) throw httpError(404, "No such agent in this session.");
+    return { agent, ...this.runner(agent).send(text, priority, attachments) };
+  }
+
+  respond(controlId: string, response: ControlResponse): boolean {
+    return this.owner(controlId)?.respond(controlId, response) ?? false;
+  }
+
+  cancelQueued(queueId: string): boolean {
+    return this.owner(queueId)?.cancelQueued(queueId) ?? false;
+  }
+
+  /** Stops one agent's current turn, or every busy agent's. */
+  async interrupt(agent?: string): Promise<void> {
+    const targets = agent ? [this.runners.get(agent)] : [...this.runners.values()];
+    await Promise.all(targets.map((r) => (r && busyStates.includes(r.status) ? r.interrupt() : undefined)));
+  }
+
+  async setPermissionMode(mode: PermissionMode, agent = this.lead): Promise<void> {
+    await this.updateAgent(agent, { permissionMode: mode });
+    // a runner not started yet still records the change, so the UI shows it
+    if (!this.runners.get(agent)) this.emit({ type: "argus", subtype: "settings", permissionMode: mode }, agent);
+  }
+
+  async setModel(model: string, agent = this.lead): Promise<void> {
+    await this.updateAgent(agent, { model });
+    if (!this.runners.get(agent)) this.emit({ type: "argus", subtype: "settings", model }, agent);
+  }
+
+  supportedModels(agent = this.lead) {
+    return this.runner(agent).supportedModels();
+  }
+
+  /** The runner behind an agent, if it has started. */
+  runnerOf(agent: string): AgentRunner | undefined {
+    return this.runners.get(agent);
+  }
+
+  get closed(): boolean {
+    return this.status === "closed";
+  }
+
+  close(): void {
+    if (this.closed) return;
+    for (const r of this.runners.values()) r.close();
+    this.setStatus("closed");
+  }
+
+  private owner(prefixedId: string): AgentRunner | undefined {
+    return this.runners.get(prefixedId.split(".")[0] ?? "");
+  }
+
+  private runner(id: string): AgentRunner {
+    let r = this.runners.get(id);
+    if (r && !r.closed) return r;
+    const profile = this.agent(id);
+    if (!profile) throw httpError(404, "No such agent in this session.");
+    const options: SessionOptions = {
+      ...this.base,
+      model: profile.model && profile.model !== "default" ? profile.model : this.base.model,
+      permissionMode: profile.permissionMode ?? this.base.permissionMode,
+      ...(profile.effort ? { effort: profile.effort } : {}),
+      appendSystemPrompt: [this.base.appendSystemPrompt, identity(profile, this.roster)].filter(Boolean).join("\n\n"),
+    };
+    r = new AgentRunner(id, this.runtime, options, (ev) => this.emit(ev, id));
+    this.runners.set(id, r);
+    r.onStatus(() => this.refreshStatus());
+    for (const fn of this.agentListeners) fn(id, r);
+    return r;
+  }
+
+  /** The workspace is waiting on you if any agent is, working if any agent is, else idle. */
+  private refreshStatus(): void {
+    if (this.closed) return;
+    const states = [...this.runners.values()].map((r) => r.status);
+    this.setStatus(
+      states.includes("requires_action")
+        ? "requires_action"
+        : states.some((s) => s === "running" || s === "starting")
+          ? "running"
+          : "idle",
+    );
+  }
+
+  private setStatus(s: SessionStatus): void {
+    if (this.status === s) return;
+    this.status = s;
+    for (const fn of this.statusListeners) fn(s);
+  }
+}
+
+/** Who an agent is, for its system prompt. Single-agent sessions with no role or instructions add nothing. */
+export function identity(a: AgentProfile, roster: AgentProfile[]): string {
+  const parts: string[] = [];
+  if (roster.length > 1 || a.role || a.instructions)
+    parts.push(`You are ${a.name}${a.role ? `, ${a.role.charAt(0).toLowerCase()}${a.role.slice(1)}` : ""}.`);
+  if (roster.length > 1)
+    parts.push(
+      `You work in a team. The others: ${roster
+        .filter((x) => x.id !== a.id)
+        .map((x) => `${x.name}${x.role ? ` (${x.role})` : ""}`)
+        .join("; ")}. The user addresses each of you directly.`,
+    );
+  if (a.instructions.trim()) parts.push(a.instructions.trim());
+  return parts.join("\n");
+}
+
+function httpError(status: number, message: string): Error {
+  return Object.assign(new Error(message), { status });
+}

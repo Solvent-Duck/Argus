@@ -17,6 +17,7 @@ import {
   refsOf,
   roundedBarPath,
   sparkPath,
+  titleHeight,
   VISUAL_INSTRUCTIONS,
   VISUAL_KINDS,
   visualInputShapes,
@@ -351,6 +352,25 @@ describe("callout", () => {
     expect(Math.max(...lines.map((l) => l.length))).toBeLessThanOrEqual(44);
     const short = { ...callout, body: "Flat." };
     expect(visualSize(callout).h).toBeGreaterThan(visualSize(short).h);
+  });
+});
+
+describe("titleHeight", () => {
+  it("grows with the headline, up to three lines, and leaves room for a callout's tag", () => {
+    const short = titleHeight(metric);
+    const long = titleHeight({
+      ...metric,
+      title: "Cash cushion through the trough: cash and short-term investments, Aug 29, 2026",
+    });
+    const huge = titleHeight({ ...metric, title: "x ".repeat(50).trim() });
+    expect(long).toBeGreaterThan(short);
+    expect(huge).toBe(titleHeight({ ...metric, title: "y ".repeat(48).trim() }));
+    expect(huge).toBeLessThanOrEqual(9 + 3 * 15 + 8);
+    const body = "ok";
+    const plain = { ...callout, title: "A finding of about this length ok", body };
+    expect(titleHeight({ ...plain, title: "A finding of about this length ok x" })).toBeGreaterThanOrEqual(
+      titleHeight(plain),
+    );
   });
 });
 

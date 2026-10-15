@@ -83,7 +83,14 @@ export function fakeRuntime(
         for await (const msg of input as AsyncIterable<SDKUserMessage>) {
           abort = new AbortController();
           interrupted = false;
-          rec ??= pick(typeof msg.message.content === "string" ? msg.message.content : "");
+          const c = msg.message.content;
+          const text =
+            typeof c === "string"
+              ? c
+              : Array.isArray(c)
+                ? c.map((b) => ("text" in b ? String(b.text) : "")).join(" ")
+                : "";
+          rec ??= pick(text);
           const turn = rec.turns[i++] ?? synthetic();
           let last = turn[0]?._t ?? 0;
           let skipToResult = false;

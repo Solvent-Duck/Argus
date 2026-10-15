@@ -10,7 +10,7 @@ import { ScreenReaderTable } from "./Table.tsx";
 
 export type VisualSceneNode = Extract<SceneNode, { type: "visual" }>;
 
-export function VisualNode({ n }: { n: VisualSceneNode }) {
+export function VisualNode({ n }: { n: Pick<VisualSceneNode, "visual" | "trace"> }) {
   const v = n.visual;
   const { w, h } = visualSize(v);
   const rows = visualRows(v);
@@ -26,7 +26,7 @@ export function VisualNode({ n }: { n: VisualSceneNode }) {
       {v.kind === "donut" && <Donut v={v} w={w} rows={rows} />}
       {v.kind === "callout" && <Callout v={v} rows={rows} />}
       {v.note && rows.note && (
-        <div className="vis-note" style={{ top: rows.note.y, height: rows.note.h }}>
+        <div className="vis-note" style={{ top: rows.note.y, height: rows.note.h }} title={v.note}>
           {v.note}
         </div>
       )}

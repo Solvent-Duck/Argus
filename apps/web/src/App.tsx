@@ -1,18 +1,24 @@
 import { useEffect, useState } from "react";
 import { isTyping } from "./canvas/camera.ts";
 import { Viewport } from "./canvas/Viewport.tsx";
+import { loadDraft } from "./chat/agents.ts";
 import { ChatPanel } from "./chat/ChatPanel.tsx";
-import { seek, timeline, togglePlay } from "./engine/player.ts";
+import { seek, togglePlay, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
-import { useApp } from "./engine/store.ts";
+import { set, useApp } from "./engine/store.ts";
+import { GlanceView } from "./glance/GlanceView.tsx";
 import { Strip } from "./timeline/Strip.tsx";
 import { TipLayer } from "./visuals/tip.tsx";
 
 export function App() {
   const theme = useApp((s) => s.theme);
+  const view = useApp((s) => s.view);
   const [dragging, setDragging] = useState(false);
 
-  useEffect(() => initRuns(), []);
+  useEffect(() => {
+    set({ draft: loadDraft() });
+    initRuns();
+  }, []);
 
   // a blocked agent should be noticeable from another tab
   const status = useApp((s) => s.session?.status);
@@ -31,8 +37,8 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "k" || e.key === "K") togglePlay();
-      else if (e.key === "j" || e.key === "J") seek(timeline.vt - 5000);
-      else if (e.key === "l" || e.key === "L") seek(timeline.vt + 5000);
+      else if (e.key === "j" || e.key === "J") seek(workspace.vt - 5000);
+      else if (e.key === "l" || e.key === "L") seek(workspace.vt + 5000);
       else return;
       e.preventDefault();
     };
@@ -60,8 +66,11 @@ export function App() {
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      const f = e.dataTransfer?.files?.[0];
-      if (f) void openFile(f);
+      // a recording replays; anything else is attached to the next message
+      const all = [...(e.dataTransfer?.files ?? [])];
+      const run = all.find((f) => f.name.endsWith(".jsonl"));
+      if (run) void openFile(run);
+      else if (all.length) set({ incomingFiles: all });
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragleave", leave);
@@ -76,14 +85,14 @@ export function App() {
   }, []);
 
   return (
-    <div id="app">
-      <Viewport />
+    <div id="app" data-view={view}>
+      {view === "glance" ? <GlanceView /> : <Viewport />}
       <Strip />
       <ChatPanel />
       <TipLayer />
       {dragging && (
         <div className="dropzone" aria-hidden="true">
-          Drop a <code>.jsonl</code> run to replay it
+          Drop a <code>.jsonl</code> run to replay it, or files to attach
         </div>
       )}
     </div>

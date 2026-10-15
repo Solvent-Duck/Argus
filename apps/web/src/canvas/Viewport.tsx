@@ -1,14 +1,18 @@
-import type { Bounds } from "@argus/core";
+import type { Bounds, Scene } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { agentName } from "../chat/agents.ts";
 import { revealControl } from "../chat/reveal.ts";
-import { currentScene, play, timeline } from "../engine/player.ts";
-import { get, set, setHighlight, useApp } from "../engine/store.ts";
+import { currentScene, play, selectAgent, workspace } from "../engine/player.ts";
+import { get, set, setFollow, setHighlight, useApp } from "../engine/store.ts";
 import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
 import { CameraController, isTyping } from "./camera.ts";
 import { Glyph } from "./glyphs.tsx";
 import { Legend } from "./Legend.tsx";
 import { SceneView } from "./SceneView.tsx";
+
+/** What the camera frames while following. */
+const framed = (s: Scene): Bounds => (get().focus ? s.focus : s.bounds);
 
 /** Quantise the visible rect so panning re-renders only when it crosses a tile edge. */
 const TILE = 400;
@@ -26,6 +30,7 @@ export function Viewport() {
   const vt = useApp((s) => s.vt);
   const animate = useApp((s) => s.animate);
   const follow = useApp((s) => s.follow);
+  const focus = useApp((s) => s.focus);
   const playing = useApp((s) => s.playing);
   const mode = useApp((s) => s.mode);
   const total = useApp((s) => s.total);
@@ -57,7 +62,7 @@ export function Viewport() {
       });
     });
     const ro = new ResizeObserver(() => {
-      if (get().follow) cam.fit(currentScene().bounds, 0);
+      if (get().follow) cam.fit(framed(currentScene()), 0);
       setVisible(quantise(cam.visible));
     });
     ro.observe(vp);
@@ -70,16 +75,21 @@ export function Viewport() {
     };
   }, []);
 
-  // follow the work: refit after each change while following
+  // follow the work: refit after each change while following (focus mode frames just the active part)
   useEffect(() => {
     if (!follow) return;
-    const t = setTimeout(() => camRef.current?.fit(scene.bounds, animate ? 650 : 0), animate ? 80 : 0);
+    const target = focus ? scene.focus : scene.bounds;
+    const t = setTimeout(() => camRef.current?.fit(target, animate ? 650 : 0), animate ? 80 : 0);
     return () => clearTimeout(t);
-  }, [scene, follow, animate]);
+  }, [scene, follow, focus, animate]);
 
   const fit = useCallback(() => {
-    set({ follow: true });
+    setFollow(false);
     camRef.current?.fit(currentScene().bounds);
+  }, []);
+  const focusActive = useCallback(() => {
+    setFollow(true);
+    camRef.current?.fit(currentScene().focus);
   }, []);
 
   const zoomToSelection = useCallback(() => {
@@ -104,6 +114,7 @@ export function Viewport() {
       const mod = e.metaKey || e.ctrlKey;
       if (e.shiftKey && e.code === "Digit1") fit();
       else if (e.shiftKey && e.code === "Digit2") zoomToSelection();
+      else if (e.shiftKey && e.code === "Digit3") focusActive();
       else if ((e.shiftKey && e.code === "Digit0") || (mod && e.code === "Digit0")) {
         set({ follow: false });
         cam.zoomToScale(1);
@@ -119,7 +130,7 @@ export function Viewport() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fit, zoomToSelection]);
+  }, [fit, zoomToSelection, focusActive]);
 
   // hover a card to light up the sentences it fed; click to select
   const nodeAt = (t: EventTarget | null) => {
@@ -148,7 +159,18 @@ export function Viewport() {
   };
 
   const showCta = !playing && mode !== "live" && total > 0 && vt >= total;
-  const waiting = mode === "live" ? [...timeline.state.controls.values()].filter((c) => c.status === "pending") : [];
+  // every agent's open requests, not just the one on the canvas
+  const waiting =
+    mode === "live"
+      ? workspace
+          .agentIds()
+          .flatMap((agent) =>
+            [...workspace.peek(agent).state.controls.values()]
+              .filter((c) => c.status === "pending")
+              .map((c) => ({ agent, id: c.id })),
+          )
+      : [];
+  const waitingWho = [...new Set(waiting.map((w) => agentName(w.agent)))];
 
   return (
     <section
@@ -168,7 +190,9 @@ export function Viewport() {
       <CanvasControls
         zoom={zoom}
         follow={follow}
+        focus={focus}
         onFit={fit}
+        onFocus={focusActive}
         onZoom={(f) => {
           set({ follow: false });
           camRef.current?.zoomBy(f);
@@ -178,8 +202,20 @@ export function Viewport() {
       <Inspector />
       {waiting.length > 0 && (
         <div className="waiting-banner" role="status">
-          {waiting.length === 1 ? "Claude is waiting for you" : `Claude is waiting on ${waiting.length} answers`}
-          <button type="button" onClick={() => revealControl(waiting[0]?.id ?? "")}>
+          {waitingWho.length > 1
+            ? `${waitingWho.join(" and ")} are waiting for you`
+            : waiting.length === 1
+              ? `${waitingWho[0]} is waiting for you`
+              : `${waitingWho[0]} is waiting on ${waiting.length} answers`}
+          <button
+            type="button"
+            onClick={() => {
+              const first = waiting[0];
+              if (!first) return;
+              selectAgent(first.agent);
+              requestAnimationFrame(() => revealControl(first.id));
+            }}
+          >
             Review
           </button>
         </div>

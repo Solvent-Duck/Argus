@@ -18,6 +18,7 @@ export type CallKind =
   | "plan"
   | "todo"
   | "resource"
+  | "consult"
   | "meta";
 
 export type ToolRole = "search" | "read" | "call";
@@ -33,7 +34,15 @@ export type CallExtra =
   | { type: "questions"; questions: Question[]; answers?: Record<string, string> }
   | { type: "plan"; plan: string; approved?: boolean }
   | { type: "diff"; file: string; added: number; removed: number; created?: boolean }
-  | { type: "command"; command: string; background?: boolean };
+  | { type: "command"; command: string; background?: boolean }
+  /** one agent asking another in the same session; `to` is the other agent's id */
+  | { type: "consult"; to: string; question: string; reply?: string };
+
+/**
+ * Reserved: the tool an agent will call to ask another agent in its session (input `{agent, question}`).
+ * The canvas and chat render it now; the bridge does not offer it to agents yet.
+ */
+export const CONSULT_TOOL = "mcp__argus__consult_agent";
 
 export interface ToolInfo {
   role: ToolRole;
@@ -316,6 +325,17 @@ const BUILTINS: Record<string, Descriptor> = {
       return q.startsWith("select:") ? `Loaded ${q.slice(7).split(",").join(", ")}` : `Looked for tools: ${q}`;
     },
   },
+};
+BUILTINS[CONSULT_TOOL] = {
+  role: "call",
+  kind: "consult",
+  label: (i) => `Asked ${str(i.agent) || "another agent"}`,
+  detail: (i) => str(i.question),
+  extra: (i) => ({ type: "consult", to: str(i.agent), question: clip(str(i.question), 400) }),
+  result: (r, i) => ({
+    summary: clip(firstLine(r.text), 90),
+    extra: { type: "consult", to: str(i.agent), question: clip(str(i.question), 400), reply: clip(r.text, 600) },
+  }),
 };
 BUILTINS.Task = BUILTINS.Agent as Descriptor;
 BUILTINS.MultiEdit = BUILTINS.Edit as Descriptor;

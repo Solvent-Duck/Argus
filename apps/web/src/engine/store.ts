@@ -1,11 +1,13 @@
 // App state. The run itself lives in the Timeline (see player.ts); React subscribes to `rev`
 // and re-derives the scene, so per-frame clock ticks only re-render the timeline strip.
 
-import type { SessionStatus } from "@argus/core";
+import { type AgentProfile, DEFAULT_AGENT, DEFAULT_PROFILE, type SessionStatus } from "@argus/core";
 import { create } from "zustand";
 
 export type Mode = "replay" | "live";
 export type Theme = "system" | "light" | "dark";
+/** "canvas" shows the whole run at once; "glance" shows it one step at a time */
+export type View = "canvas" | "glance";
 
 export interface RunOption {
   value: string;
@@ -27,6 +29,8 @@ export interface LiveSession {
 export interface AppState {
   /** bumps when the run state changes */
   rev: number;
+  /** the agent the canvas shows and the composer addresses */
+  agent: string;
   /** whether the latest change should animate (play/live) or snap (seek/load) */
   animate: boolean;
   vt: number;
@@ -40,12 +44,25 @@ export interface AppState {
   session: LiveSession | null;
   /** camera follows the work until the user pans or zooms */
   follow: boolean;
+  /** while following, frame the active work (zoomed in a little) instead of the whole run */
+  focus: boolean;
   /** source URLs lit up across canvas and chat */
   highlight: ReadonlySet<string> | null;
   selected: string | null;
   legendOpen: boolean;
   theme: Theme;
   notice: string | null;
+  /** files dropped on the page (not a recording), for the composer to attach */
+  incomingFiles: File[] | null;
+  /** the team the next session starts with */
+  draft: AgentProfile[];
+  /** the agent whose card is open in the chat panel */
+  expandedAgent: string | null;
+  view: View;
+  /** a past step the Glance view is showing instead of the live one */
+  glancePinned: string | null;
+  /** on phones the chat is a bottom sheet: collapsed to a peek and the composer, or open over the view */
+  sheetOpen: boolean;
 }
 
 const storedTheme = (): Theme => {
@@ -59,6 +76,7 @@ const storedTheme = (): Theme => {
 
 export const useApp = create<AppState>(() => ({
   rev: 0,
+  agent: DEFAULT_AGENT,
   animate: false,
   vt: 0,
   total: 0,
@@ -70,14 +88,61 @@ export const useApp = create<AppState>(() => ({
   bridge: null,
   session: null,
   follow: true,
+  focus: storedFocus(),
   highlight: null,
   selected: null,
   legendOpen: true,
   theme: storedTheme(),
   notice: null,
+  incomingFiles: null,
+  draft: [{ ...DEFAULT_PROFILE }],
+  expandedAgent: null,
+  view: storedView(),
+  glancePinned: null,
+  sheetOpen: false,
 }));
 
 export const set = useApp.setState;
+
+/** The remembered view, or Glance on small and touch screens. */
+function storedView(): View {
+  try {
+    const v = localStorage.getItem("argus.view");
+    if (v === "canvas" || v === "glance") return v;
+  } catch {
+    /* fall through to the screen's default */
+  }
+  return typeof matchMedia === "function" && matchMedia("(max-width: 820px), (pointer: coarse)").matches
+    ? "glance"
+    : "canvas";
+}
+
+export function setView(view: View): void {
+  set({ view, glancePinned: null });
+  try {
+    localStorage.setItem("argus.view", view);
+  } catch {
+    /* still applies for this visit */
+  }
+}
+
+function storedFocus(): boolean {
+  try {
+    return localStorage.getItem("argus.focus") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Follows the work, framing either the whole run or just the active part; remembered across visits. */
+export function setFollow(focus: boolean): void {
+  set({ follow: true, focus });
+  try {
+    localStorage.setItem("argus.focus", focus ? "1" : "0");
+  } catch {
+    /* still applies for this visit */
+  }
+}
 export const get = useApp.getState;
 
 export function setHighlight(urls: readonly string[] | null): void {

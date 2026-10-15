@@ -1,5 +1,8 @@
 import type { CallKind, SceneNode } from "@argus/core";
 import { memo, useLayoutEffect, useRef } from "react";
+import { agentName } from "../chat/agents.ts";
+import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
+import { selectAgent } from "../engine/player.ts";
 import { VisualNode } from "../visuals/VisualNode.tsx";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
 
@@ -28,6 +31,8 @@ function classFor(n: SceneNode): string {
       return `call${n.waiting ? " gate" : ""} k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}`;
     case "turn":
       return `turnhead${n.current ? " current" : ""}`;
+    case "attachment":
+      return `attachment k-${n.kind}`;
     case "figure":
       return `artifact ${n.trace.level === "untraced" ? "untraced" : n.trace.level === "seen" ? "seen" : ""}`;
     case "visual":
@@ -35,6 +40,22 @@ function classFor(n: SceneNode): string {
     default:
       return n.type;
   }
+}
+
+/** 640, 4.1k, 1.2M */
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+/** The muted token count after a step's label. */
+function Tok({ n }: { n: number | undefined }) {
+  return n ? (
+    <span className="tok" title={`${n.toLocaleString()} tokens`}>
+      {formatTokens(n)} tok
+    </span>
+  ) : null;
 }
 
 /** compute and effect cards keep the mockup's notched and dashed shapes */
@@ -50,6 +71,7 @@ export const CALL_GLYPH: Record<CallKind, GlyphName> = {
   plan: "plan",
   todo: "todo",
   resource: "source",
+  consult: "consult",
   meta: "thought",
 };
 
@@ -103,6 +125,7 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
           {n.label}
         </span>
         {badge}
+        <Tok n={n.tokens} />
       </div>
       {x?.type === "todos" && (
         <ul className="todos">
@@ -135,18 +158,47 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
         <div className={`plantext${x.approved === false ? " rejected" : ""}`}>{plainPlan(x.plan)}</div>
       )}
       {x?.type === "command" && <code className="cmd">{x.command}</code>}
+      {x?.type === "consult" && (
+        <>
+          <div className="consult-q">{x.question}</div>
+          {x.reply && <div className="consult-a">{x.reply}</div>}
+          <button type="button" className="consult-open" onClick={() => selectAgent(x.to)}>
+            Open {agentName(x.to)}
+          </button>
+        </>
+      )}
       {x?.type === "diff" && n.status !== "pending" ? (
         <div className="out">
           <span className="add">+{x.added}</span> <span className="del">−{x.removed}</span>{" "}
           {x.created ? "new file" : ""}
         </div>
       ) : (
-        x?.type !== "questions" && (
+        x?.type !== "questions" &&
+        x?.type !== "consult" && (
           <div className="out" title={n.detail}>
             {status}
           </div>
         )
       )}
+    </>
+  );
+}
+
+function AttachmentBody({ n }: { n: Extract<SceneNode, { type: "attachment" }> }) {
+  const url = useAttachmentUrl({ id: n.attachmentId, mime: n.mime, data: n.data });
+  return (
+    <>
+      {n.kind === "image" && url && <img className="att-thumb" src={url} alt={n.name} draggable={false} />}
+      <div className="top">
+        <Glyph name="attach" />
+        <span className="lbl" title={n.name}>
+          {n.name}
+        </span>
+      </div>
+      <div className="out">
+        {n.kind === "pdf" ? "PDF" : n.kind === "image" ? "image" : n.kind === "text" ? "text" : "file"} ·{" "}
+        {formatBytes(n.bytes)}
+      </div>
     </>
   );
 }
@@ -183,6 +235,15 @@ function Body({ n }: { n: SceneNode }) {
                 <span>{n.model}</span>
               </>
             )}
+            {n.usage.output > 0 && (
+              <>
+                <span className="sep">·</span>
+                <span title="Tokens the agent wrote, and the size of its context at the latest step">
+                  {formatTokens(n.usage.output)} tokens out
+                  {n.usage.context ? ` · ${formatTokens(n.usage.context)} in context` : ""}
+                </span>
+              </>
+            )}
           </div>
         </>
       );
@@ -208,7 +269,12 @@ function Body({ n }: { n: SceneNode }) {
         </>
       );
     case "qcount":
-      return <>{n.results ? `${n.summary || `${n.results} results`} · ${n.read} read` : n.summary || "no results"}</>;
+      return (
+        <>
+          {n.results ? `${n.summary || `${n.results} results`} · ${n.read} read` : n.summary || "no results"}
+          {n.tokens ? ` · ${formatTokens(n.tokens)} tok` : ""}
+        </>
+      );
     case "dot":
       return null;
     case "source":
@@ -218,6 +284,7 @@ function Body({ n }: { n: SceneNode }) {
             <Glyph name="source" />
             <span>{n.domain}</span>
             {n.origin && <span className="origin">via {n.origin}</span>}
+            <Tok n={n.tokens} />
           </div>
           <div className="title" title={n.title}>
             {n.title}
@@ -267,6 +334,8 @@ function Body({ n }: { n: SceneNode }) {
     }
     case "call":
       return <CallBody n={n} />;
+    case "attachment":
+      return <AttachmentBody n={n} />;
     case "figure":
       return (
         <>
@@ -274,7 +343,9 @@ function Body({ n }: { n: SceneNode }) {
             <Glyph name="artifact" />
             <span>{n.label}</span>
           </div>
-          <div className="value">{n.value}</div>
+          <div className="value" title={n.value}>
+            {n.value}
+          </div>
           <div className="trace">{n.trace.text}</div>
         </>
       );
@@ -282,11 +353,17 @@ function Body({ n }: { n: SceneNode }) {
       return <VisualNode n={n} />;
     case "thought":
       return n.fresh ? (
-        <div className="bubble">{n.text.length > 170 ? `${n.text.slice(0, 169).trimEnd()}…` : n.text}</div>
+        <div className="bubble">
+          {n.text.length > 170 ? `${n.text.slice(0, 169).trimEnd()}…` : n.text}
+          {n.tokens ? <div className="tok">{formatTokens(n.tokens)} tok</div> : null}
+        </div>
       ) : (
         <>
           <div className="mark" />
-          <div className="full">{n.text}</div>
+          <div className="full">
+            {n.text}
+            {n.tokens ? <div className="tok">{formatTokens(n.tokens)} tokens</div> : null}
+          </div>
         </>
       );
   }
@@ -324,7 +401,14 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const sized = n.type === "dot" || n.type === "query" || n.type === "call" || n.type === "turn" || n.type === "visual";
+  const sized =
+    n.type === "dot" ||
+    n.type === "query" ||
+    n.type === "call" ||
+    n.type === "turn" ||
+    n.type === "visual" ||
+    n.type === "figure" ||
+    n.type === "attachment";
   return (
     <div
       ref={ref}

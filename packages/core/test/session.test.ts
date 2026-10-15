@@ -92,3 +92,20 @@ describe("recorded control flows", () => {
     expect(S.capabilities?.permissionMode).toBe("acceptEdits");
   });
 });
+
+describe("recorded attachments", () => {
+  it("attachments: image and PDF sent as blocks, the CSV read from the work folder", () => {
+    const S = freshState();
+    for (const ev of loadSession("attachments")) apply(S, ev);
+    expect(S.attachments.map((a) => [a.name, a.kind, a.path])).toEqual([
+      ["spike.pdf", "pdf", "attachments/spike.pdf"],
+      ["red-square.png", "image", "attachments/red-square.png"],
+      ["revenue.csv", "text", "attachments/revenue.csv"],
+    ]);
+    expect(S.attachments.every((a) => a.data)).toBe(true); // exported with embedded bytes
+    const answer = S.chat.find((m) => m.kind === "answer");
+    expect(answer && "text" in answer ? answer.text : "").toMatch(/BLUE HERON[\s\S]*Red[\s\S]*405/);
+    const scene = buildScene(S, Number.POSITIVE_INFINITY);
+    expect(scene.edges.some((e) => e.id.startsWith("e:att:") && e.id.endsWith("attachments/revenue.csv"))).toBe(true);
+  });
+});

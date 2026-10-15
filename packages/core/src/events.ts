@@ -21,6 +21,10 @@ export type Stance = "support" | "dispute" | "mixed" | "silent";
 interface Stamped {
   _t?: number;
   seq?: number;
+  /** which agent in the workspace produced it; absent in single-agent recordings */
+  agent?: string;
+  /** the consult microthread it belongs to, for an agent working on another agent's request */
+  thread?: string;
 }
 
 // ---------- Argus events ----------
@@ -31,12 +35,19 @@ export type Priority = "now" | "next" | "later";
 export type PermissionModeName = "default" | "acceptEdits" | "plan" | "auto" | "dontAsk" | "bypassPermissions";
 export type SessionStatus = "starting" | "running" | "idle" | "requires_action" | "closed";
 
+/** image and pdf go to the model as content blocks; text and file are read by the agent from its work folder */
+export type AttachmentKind = "image" | "pdf" | "text" | "file";
 export interface AttachmentRef {
   id: string;
   name: string;
   mime: string;
   bytes: number;
+  kind?: AttachmentKind;
+  /** where it sits in the session's work folder, e.g. `attachments/data.csv` */
+  path?: string;
   sha256?: string;
+  /** base64 bytes, only in recordings exported with embedded attachments */
+  data?: string;
 }
 
 export interface ArgusHeader extends Stamped {
@@ -64,6 +75,7 @@ export interface ArgusQueued extends Stamped {
   subtype: "queued";
   id: string;
   text: string;
+  attachments?: AttachmentRef[];
 }
 /** A queued message withdrawn before it was sent. */
 export interface ArgusDequeued extends Stamped {
@@ -146,6 +158,66 @@ export interface ArgusStance extends Stamped {
   stances: Record<string, Stance>;
 }
 
+/** A dedicated agent in a workspace: who it is and how it runs. */
+export interface AgentProfile {
+  id: string;
+  name: string;
+  /** one line: what this agent is for */
+  role: string;
+  /** appended to the agent's system prompt */
+  instructions: string;
+  model?: string;
+  permissionMode?: PermissionModeName;
+  effort?: EffortName;
+  /** CSS color for its avatar and labels */
+  color: string;
+  /** the library agent it was copied from */
+  libraryId?: string;
+}
+/** The workspace's agents, emitted at start and whenever the roster changes. */
+export interface ArgusRoster extends Stamped {
+  type: "argus";
+  subtype: "roster";
+  agents: AgentProfile[];
+}
+/** One agent asking another (reserved: rendered now, triggered once agent-to-agent messaging lands). */
+export interface ArgusConsult extends Stamped {
+  type: "argus";
+  subtype: "consult";
+  id: string;
+  from: string;
+  to: string;
+  question: string;
+}
+export interface ArgusConsultReply extends Stamped {
+  type: "argus";
+  subtype: "consult_reply";
+  id: string;
+  from: string;
+  text: string;
+}
+
+/**
+ * A model call's final output token count. The SDK only reports it in its partial-message stream, which the
+ * bridge does not record; this is the one number it keeps from it. `message` is the assistant message id.
+ */
+export interface ArgusUsage extends Stamped {
+  type: "argus";
+  subtype: "usage";
+  message: string;
+  output: number;
+}
+
+/** The agent single-agent recordings belong to. */
+export const DEFAULT_AGENT = "lead";
+export const DEFAULT_PROFILE: AgentProfile = {
+  id: DEFAULT_AGENT,
+  name: "Claude",
+  role: "General assistant",
+  instructions: "",
+  color: "#2f56e0",
+};
+
 export type ArgusEvent =
   | ArgusHeader
   | ArgusTurn
@@ -156,7 +228,11 @@ export type ArgusEvent =
   | ArgusControlRequest
   | ArgusControlResponse
   | ArgusControlCancelled
-  | ArgusStance;
+  | ArgusStance
+  | ArgusRoster
+  | ArgusConsult
+  | ArgusConsultReply
+  | ArgusUsage;
 
 // ---------- SDK messages (the subset the adapter reads; everything else passes through as OtherEvent) ----------
 
@@ -174,11 +250,17 @@ export interface SystemInitEvent extends Stamped {
 }
 export interface MessageEvent extends Stamped {
   type: "assistant" | "user";
-  message: { role?: string; content?: ContentBlock[] | string };
+  message: { role?: string; content?: ContentBlock[] | string; id?: string; usage?: MessageUsage };
   parent_tool_use_id?: string | null;
   tool_use_result?: unknown;
   isSynthetic?: boolean;
   session_id?: string;
+}
+export interface MessageUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
 }
 export interface ResultEvent extends Stamped {
   type: "result";
@@ -187,6 +269,7 @@ export interface ResultEvent extends Stamped {
   result?: string;
   total_cost_usd?: number;
   num_turns?: number;
+  usage?: MessageUsage;
 }
 /** Anything else the SDK emits (stream_event, rate_limit_event, system/task_*, ...). */
 export interface OtherEvent extends Stamped {
