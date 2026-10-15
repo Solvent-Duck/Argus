@@ -2,24 +2,31 @@
 // and a canvas or export renderer could do the same. Colours and fonts are the renderer's business.
 
 import type { Rect } from "./scene.ts";
-import type { BarVisual, CalloutVisual, DonutVisual, MetricVisual, Visual } from "./visual.ts";
+import {
+  type BarVisual,
+  type CalloutVisual,
+  type DonutVisual,
+  type MetricVisual,
+  refsOf,
+  type Visual,
+} from "./visual.ts";
 
-const TITLE_H = 40;
+const TITLE_LINE_H = 15;
+const TITLE_MAX_LINES = 3;
 /** the provenance row under every visual: where the numbers came from */
 const FOOTER_H = 24;
-const NOTE_H = 20;
 const LEGEND_H = 22;
 
 /** Heights of the rows inside a metric's body. */
 export const METRIC_ROWS = { value: 44, delta: 22, spark: 36 } as const;
 
-export const VISUAL_WIDTH = { metric: 236, bar: 360, donut: 320, callout: 300 } as const satisfies Record<
+export const VISUAL_WIDTH = { metric: 236, bar: 360, donut: 320, callout: 320 } as const satisfies Record<
   Visual["kind"],
   number
 >;
 
 /** Rough characters per line for body text at the callout's width. */
-const CALLOUT_CHARS = 44;
+const CALLOUT_CHARS = 40;
 const CALLOUT_LINE_H = 18;
 
 /** room left of a vertical bar chart for its value-axis labels */
@@ -28,32 +35,56 @@ const BAR_ROW = 12;
 const BAR_GAP = 10;
 const BAR_VERTICAL_PLOT_H = 170;
 
+/** Height of the title row: the headline wraps to up to three lines, sized for a conservative character width. */
+export function titleHeight(v: Visual): number {
+  // a callout's tone tag takes the room of about ten characters on the first line
+  const len = v.title.length + (v.kind === "callout" ? 10 : 0);
+  const perLine = Math.floor((VISUAL_WIDTH[v.kind] - 28) / 7.2);
+  return 9 + Math.min(TITLE_MAX_LINES, Math.ceil(len / perLine)) * TITLE_LINE_H + 8;
+}
+
+const NOTE_LINE_H = 14;
+const NOTE_MAX_LINES = 3;
+
+/** Height of the footnote: it wraps to up to three lines (rarely more is read), sized for a conservative character width. */
+export function noteHeight(v: Visual): number {
+  if (!v.note) return 0;
+  const perLine = Math.floor((VISUAL_WIDTH[v.kind] - 28) / 6);
+  return Math.min(NOTE_MAX_LINES, Math.ceil(v.note.length / perLine)) * NOTE_LINE_H + 6;
+}
+
+/** The provenance row. A callout that cites nothing is a conclusion, not data, so it has none. */
+export function footerHeight(v: Visual): number {
+  return v.kind === "callout" && !refsOf(v).length ? 0 : FOOTER_H;
+}
+
 /** Node size for a visual. Fixed per spec so layout stays append-only. */
 export function visualSize(v: Visual): { w: number; h: number } {
   const w = VISUAL_WIDTH[v.kind];
-  const note = v.note ? NOTE_H : 0;
+  const note = noteHeight(v);
+  const footer = footerHeight(v);
   switch (v.kind) {
     case "metric":
       return {
         w,
         h:
-          TITLE_H +
+          titleHeight(v) +
           METRIC_ROWS.value +
           (v.spark ? METRIC_ROWS.spark : 0) +
           (v.delta ? METRIC_ROWS.delta : 0) +
           note +
-          FOOTER_H,
+          footer,
       };
     case "bar": {
       const legend = v.series.length > 1 ? LEGEND_H : 0;
       const plot =
         v.orientation === "vertical" ? BAR_VERTICAL_PLOT_H + 36 : v.categories.length * barRowHeight(v) + 22 /* axis */;
-      return { w, h: TITLE_H + legend + plot + note + FOOTER_H };
+      return { w, h: titleHeight(v) + legend + plot + note + footer };
     }
     case "donut":
-      return { w, h: TITLE_H + Math.max(140, 22 * v.slices.length + 8) + note + FOOTER_H };
+      return { w, h: titleHeight(v) + Math.max(140, 22 * v.slices.length + 8) + note + footer };
     case "callout": {
-      return { w, h: TITLE_H + calloutLines(v).length * CALLOUT_LINE_H + 12 + note + FOOTER_H };
+      return { w, h: titleHeight(v) + calloutLines(v).length * CALLOUT_LINE_H + 12 + note + footer };
     }
   }
 }
@@ -72,14 +103,14 @@ export interface VisualRows {
 export function visualRows(v: Visual): VisualRows {
   const { h } = visualSize(v);
   const legend = v.kind === "bar" && v.series.length > 1;
-  const top = TITLE_H + (legend ? LEGEND_H : 0);
-  const bottom = h - FOOTER_H - (v.note ? NOTE_H : 0);
+  const top = titleHeight(v) + (legend ? LEGEND_H : 0);
+  const bottom = h - footerHeight(v) - noteHeight(v);
   return {
-    title: { y: 0, h: TITLE_H },
-    legend: legend ? { y: TITLE_H, h: LEGEND_H } : null,
+    title: { y: 0, h: titleHeight(v) },
+    legend: legend ? { y: titleHeight(v), h: LEGEND_H } : null,
     body: { y: top, h: bottom - top },
-    note: v.note ? { y: bottom, h: NOTE_H } : null,
-    footer: { y: h - FOOTER_H, h: FOOTER_H },
+    note: v.note ? { y: bottom, h: noteHeight(v) } : null,
+    footer: { y: h - footerHeight(v), h: footerHeight(v) },
   };
 }
 
@@ -175,8 +206,8 @@ const clampPos = (n: number) => Math.round(n * 100) / 100;
 export function barGeometry(v: BarVisual, w: number, h: number): BarGeometry {
   const horizontal = v.orientation === "horizontal";
   const legend = v.series.length > 1 ? LEGEND_H : 0;
-  const top = TITLE_H + legend;
-  const bottom = h - FOOTER_H - (v.note ? NOTE_H : 0);
+  const top = titleHeight(v) + legend;
+  const bottom = h - footerHeight(v) - noteHeight(v);
   const longest = Math.max(...v.categories.map((c) => c.length));
   const labelW = horizontal ? Math.min(120, Math.round(longest * 6.2) + 8) : 0;
   const plot: Rect = horizontal

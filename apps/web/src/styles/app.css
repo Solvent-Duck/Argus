@@ -474,6 +474,9 @@ button {
   color: var(--agent);
 }
 .artifact .value {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font: 500 24px / 1.1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;

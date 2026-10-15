@@ -14,6 +14,11 @@ const PHASES = [
   ["conclude", "Conclude"],
 ] as const;
 
+/** A key figure is a single line in a card of fixed width: shrink long values to fit instead of wrapping into the next card. */
+function figureFontSize(value: string): number {
+  return Math.max(12, Math.min(24, Math.floor(206 / (value.length * 0.6))));
+}
+
 function classFor(n: SceneNode): string {
   switch (n.type) {
     case "goal":
@@ -158,7 +163,9 @@ function Body({ n }: { n: SceneNode }) {
             <Glyph name="artifact" />
             <span>{n.label}</span>
           </div>
-          <div className="value">{n.value}</div>
+          <div className="value" title={n.value} style={{ fontSize: figureFontSize(n.value) }}>
+            {n.value}
+          </div>
           <div className="trace">{n.trace.text}</div>
         </>
       );
