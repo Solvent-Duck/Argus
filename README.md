@@ -1,0 +1,75 @@
+# Argus
+
+A canvas that draws what an AI agent does while it works, next to the chat. Argus reads Claude Code's event stream and turns each event into one of a small set of shapes, so you can see how an answer was put together: what was searched, what was read, which sources agreed, what was computed, and which numbers made it into the answer.
+
+It grew out of the *Narrative Canvas* mockup (kept verbatim in [docs/reference/narrative-canvas](docs/reference/narrative-canvas)). This repo is where it becomes a production, Figma-grade visualizer. See [docs/ROADMAP.md](docs/ROADMAP.md) for where it is going and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
+
+## Quick start
+
+Needs Node 22.18+ (24 LTS recommended). Live sessions run on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), which ships its own Claude Code binary and uses your Claude Code login, settings, MCP servers, connectors, skills and plugins.
+
+```bash
+npm install
+npm run dev        # bridge on :8787 + web app on :5173 (open http://localhost:5173)
+```
+
+The app opens on a recorded sample run. With the bridge running, type in the chat box to start a session; keep typing to continue it. When Claude needs permission, asks you a question, or wants a plan approved, a card appears in the chat and the session waits for you. **Stop** interrupts the current turn; **New session** ends it.
+
+Other entry points:
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev:fake` | Same as `dev`, but the bridge replays a recorded session (with a question) instead of calling Claude. No tokens spent. `--scenario <file>` picks another recording. |
+| `npm run build && npm start` | Production: the bridge serves the built app and API on http://localhost:8787 |
+| `npm start -- "your question"` | Serve and start a session immediately |
+| `npm test` | Unit tests (Vitest) for every package |
+| `npm run test:e2e` | Browser tests (Playwright) against the production build. Add `PW_CHANNEL=chrome` to use your installed Chrome. |
+| `npm run lint` / `npm run format` | Biome |
+| `npm run ci` | Lint, typecheck, unit tests, build |
+
+Bridge flags (after `npm start --`): `--model`, `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--runs-dir`. Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
+
+**Source scoring** needs `ANTHROPIC_API_KEY` (see [.env.example](.env.example)). A small model labels where each fetched source stands on each claim the agent weighs and which organization its data really comes from. That fills the tallies on claim cards. Without a key everything else works and the tallies stay empty.
+
+Every session is recorded to `runs/` as JSONL (protocol v2, including your answers to its questions) and appears in the run menu. Drop any `.jsonl` file on the page to replay it, including older v1 recordings and raw `claude -p --output-format stream-json --verbose` output. To turn a recording into a test fixture, run `node scripts/scrub-recording.ts runs/<id>.jsonl fixtures/sessions/<name>.jsonl`, which strips your paths and integrations.
+
+## What you see
+
+| Shape | Meaning | Drawn from |
+| --- | --- | --- |
+| Pill | Search | `WebSearch`, `Grep`, `Glob` |
+| Dot | A search result (filled once read) | the search result |
+| Page card | A source the agent read | `WebFetch`, `Read` |
+| Quote chip | The passage it pulled | the fetch result |
+| Diamond card | A claim being weighed, with its tally | `[[axis: …]]` marker + source scoring |
+| Notched box | A computation | `Bash` and other tools |
+| Dashed box | A change to files | `Write`, `Edit`, or a shell command that writes |
+| Blue card | A key figure in the answer, traced to its source | `[[fig: …]]` marker |
+| Dark bubble, then a grey dot | Thinking | thinking blocks |
+
+Point at a sentence in the answer to light up the sources behind it; point at a card to find the sentences it fed.
+
+## Canvas controls
+
+| Input | Action |
+| --- | --- |
+| Scroll, or drag | Pan |
+| Pinch, or ⌘/Ctrl + scroll | Zoom at the pointer |
+| Space + drag, middle-drag | Pan |
+| ⇧1 | Fit the run and follow new work |
+| ⇧2 / double-click | Zoom to the selected card |
+| ⇧0, ⌘0 | Zoom to 100% |
+| + / − | Zoom in / out |
+| K, J, L | Play/pause, back 5s, forward 5s |
+| ← → (on the timeline) | Step 1s (⇧ for 5s) |
+
+## Repo layout
+
+```
+packages/core     @argus/core    event types, adapter (events → state), layout + scene graph, replay timeline, camera math. No DOM.
+packages/bridge   @argus/bridge  local Node server: Agent SDK sessions, controls (permissions, questions, plans), SSE, recording, stance scoring
+apps/web          @argus/web     React app: canvas renderer, chat, timeline strip
+fixtures/         recorded runs (v1) and sessions (v2) used by the app and tests
+scripts/          scrub-recording.ts
+docs/             architecture, roadmap, and the original mockup
+```

@@ -1,0 +1,104 @@
+// App state. The run itself lives in the Timeline (see player.ts); React subscribes to `rev`
+// and re-derives the scene, so per-frame clock ticks only re-render the timeline strip.
+
+import type { SessionStatus } from "@argus/core";
+import { create } from "zustand";
+
+export type Mode = "replay" | "live";
+export type Theme = "system" | "light" | "dark";
+
+export interface RunOption {
+  value: string;
+  label: string;
+}
+export interface BridgeInfo {
+  ok: boolean;
+  runtime: "sdk" | "fake";
+  stance: boolean;
+  stanceModel: string;
+  permissionMode: string;
+}
+/** The live session the UI is attached to, and its status from the bridge. */
+export interface LiveSession {
+  id: string;
+  status: SessionStatus;
+}
+
+export interface AppState {
+  /** bumps when the run state changes */
+  rev: number;
+  /** whether the latest change should animate (play/live) or snap (seek/load) */
+  animate: boolean;
+  vt: number;
+  total: number;
+  playing: boolean;
+  speed: number;
+  mode: Mode;
+  runs: RunOption[];
+  runId: string;
+  bridge: BridgeInfo | null;
+  session: LiveSession | null;
+  /** camera follows the work until the user pans or zooms */
+  follow: boolean;
+  /** source URLs lit up across canvas and chat */
+  highlight: ReadonlySet<string> | null;
+  selected: string | null;
+  legendOpen: boolean;
+  theme: Theme;
+  notice: string | null;
+}
+
+const storedTheme = (): Theme => {
+  try {
+    const t = localStorage.getItem("argus.theme");
+    return t === "light" || t === "dark" ? t : "system";
+  } catch {
+    return "system";
+  }
+};
+
+export const useApp = create<AppState>(() => ({
+  rev: 0,
+  animate: false,
+  vt: 0,
+  total: 0,
+  playing: false,
+  speed: 1,
+  mode: "replay",
+  runs: [],
+  runId: "",
+  bridge: null,
+  session: null,
+  follow: true,
+  highlight: null,
+  selected: null,
+  legendOpen: true,
+  theme: storedTheme(),
+  notice: null,
+}));
+
+export const set = useApp.setState;
+export const get = useApp.getState;
+
+export function setHighlight(urls: readonly string[] | null): void {
+  const next = urls?.length ? new Set(urls) : null;
+  const cur = get().highlight;
+  if (!next && !cur) return;
+  if (next && cur && next.size === cur.size && [...next].every((u) => cur.has(u))) return;
+  set({ highlight: next });
+}
+
+export function setTheme(theme: Theme): void {
+  set({ theme });
+  try {
+    if (theme === "system") localStorage.removeItem("argus.theme");
+    else localStorage.setItem("argus.theme", theme);
+  } catch {
+    /* storage unavailable: theme still applies for this session */
+  }
+}
+
+export function addRun(opt: RunOption, select = false): void {
+  const runs = get().runs.some((r) => r.value === opt.value) ? get().runs : [...get().runs, opt];
+  set(select ? { runs, runId: opt.value } : { runs });
+}

@@ -1,0 +1,117 @@
+// Small string helpers shared by the adapter, the bridge and the UI.
+
+export const domainOf = (u: string | undefined | null): string => {
+  if (!u) return "";
+  if (u.startsWith("file:")) return u.slice(5).split("/").pop() ?? "";
+  try {
+    return new URL(u).hostname.replace(/^www\./, "");
+  } catch {
+    return u.slice(0, 40);
+  }
+};
+
+export const clip = (s: unknown, n: number): string => {
+  const t = String(s ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
+};
+
+/** Flattens tool_result content (string, or array of {text}) to plain text. */
+export const textOf = (c: unknown): string => {
+  if (typeof c === "string") return c;
+  if (Array.isArray(c))
+    return c.map((p) => (p && typeof p === "object" && "text" in p ? String(p.text ?? "") : "")).join("\n");
+  if (c && typeof c === "object" && "text" in c) return String((c as { text: unknown }).text ?? "");
+  return "";
+};
+
+export const basename = (p: unknown): string =>
+  String(p ?? "")
+    .split("/")
+    .pop() ?? "";
+
+export interface Link {
+  url: string;
+  title: string;
+}
+
+/**
+ * Pulls result links out of Claude Code's WebSearch tool_result text, which embeds a JSON array after `Links:`.
+ * Falls back to bare URLs in the text if that format changes.
+ */
+export function parseLinks(raw: unknown, max = 10): Link[] {
+  const s = textOf(raw);
+  const i = s.indexOf("Links:");
+  if (i >= 0) {
+    const start = s.indexOf("[", i);
+    if (start >= 0) {
+      let depth = 0;
+      let inStr = false;
+      let escp = false;
+      for (let j = start; j < s.length; j++) {
+        const ch = s[j];
+        if (inStr) {
+          if (escp) escp = false;
+          else if (ch === "\\") escp = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === "[") depth++;
+        else if (ch === "]") {
+          depth--;
+          if (depth === 0) {
+            try {
+              const arr: unknown = JSON.parse(s.slice(start, j + 1));
+              if (Array.isArray(arr)) {
+                return arr
+                  .filter((l): l is { url: string; title?: string } => !!l && typeof l.url === "string")
+                  .slice(0, max)
+                  .map((l) => ({ url: l.url, title: l.title || domainOf(l.url) }));
+              }
+            } catch {
+              /* fall through to URL scan */
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+  const urls = [...new Set(s.match(/https?:\/\/[^\s"'<>)\]]+/g) ?? [])];
+  return urls.slice(0, max).map((url) => ({ url, title: domainOf(url) }));
+}
+
+// ---------- markers the agent is asked to emit ----------
+
+export const AXIS_RE = /\[\[axis:\s*([^\]]+?)\s*\]\]/g;
+export const FIG_RE = /\[\[fig:\s*([^|\]]+?)\s*\|\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]\]/g;
+
+export const stripMarkers = (s: string): string =>
+  s
+    .replace(AXIS_RE, "")
+    .replace(FIG_RE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+export const axesIn = (s: string): string[] => [...s.matchAll(AXIS_RE)].map((m) => (m[1] ?? "").trim()).filter(Boolean);
+
+export interface FigureMarker {
+  label: string;
+  value: string;
+  ref: string;
+}
+export const figuresIn = (s: string): FigureMarker[] =>
+  [...s.matchAll(FIG_RE)].map((m) => ({
+    label: (m[1] ?? "").trim(),
+    value: (m[2] ?? "").trim(),
+    ref: (m[3] ?? "").trim(),
+  }));
+
+/** The system-prompt addendum that asks the agent for the two markers. */
+export const MARKER_INSTRUCTIONS = [
+  "While you work, when you settle on a specific claim you will weigh sources against, write it on its own line as [[axis: <short claim>]].",
+  "In your final answer, after the paragraph that uses a key figure, add a line [[fig: <label> | <value> | <source url, or tool:<tool_use id> if you computed it>]].",
+  "Keep both rare: at most 4 axes and 6 figures. Do not mention these markers.",
+].join(" ");

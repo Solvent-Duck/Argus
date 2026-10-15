@@ -1,0 +1,181 @@
+import type { Bounds } from "@argus/core";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { currentScene, play } from "../engine/player.ts";
+import { get, set, setHighlight, useApp } from "../engine/store.ts";
+import { CanvasControls } from "./CanvasControls.tsx";
+import { CameraController, isTyping } from "./camera.ts";
+import { Glyph } from "./glyphs.tsx";
+import { Legend } from "./Legend.tsx";
+import { SceneView } from "./SceneView.tsx";
+
+/** Quantise the visible rect so panning re-renders only when it crosses a tile edge. */
+const TILE = 400;
+const quantise = (b: Bounds): Bounds => ({
+  x0: Math.floor(b.x0 / TILE) * TILE,
+  y0: Math.floor(b.y0 / TILE) * TILE,
+  x1: Math.ceil(b.x1 / TILE) * TILE,
+  y1: Math.ceil(b.y1 / TILE) * TILE,
+});
+const sameBounds = (a: Bounds | null, b: Bounds) =>
+  !!a && a.x0 === b.x0 && a.y0 === b.y0 && a.x1 === b.x1 && a.y1 === b.y1;
+
+export function Viewport() {
+  const rev = useApp((s) => s.rev);
+  const vt = useApp((s) => s.vt);
+  const animate = useApp((s) => s.animate);
+  const follow = useApp((s) => s.follow);
+  const playing = useApp((s) => s.playing);
+  const mode = useApp((s) => s.mode);
+  const total = useApp((s) => s.total);
+  const vpRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const camRef = useRef<CameraController | null>(null);
+  const [visible, setVisible] = useState<Bounds | null>(null);
+  const [zoom, setZoom] = useState(1);
+
+  // the scene is cached by rev in the player; vt only matters when a thought bubble expires
+  void rev;
+  void vt;
+  const scene = currentScene();
+
+  useLayoutEffect(() => {
+    const vp = vpRef.current;
+    const world = worldRef.current;
+    if (!vp || !world) return;
+    const cam = new CameraController(vp, world);
+    camRef.current = cam;
+    let raf = 0;
+    const off = cam.subscribe((c, user) => {
+      if (user && get().follow) set({ follow: false });
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const q = quantise(cam.visible);
+        setVisible((prev) => (sameBounds(prev, q) ? prev : q));
+        setZoom(c.k);
+      });
+    });
+    const ro = new ResizeObserver(() => {
+      if (get().follow) cam.fit(currentScene().bounds, 0);
+      setVisible(quantise(cam.visible));
+    });
+    ro.observe(vp);
+    return () => {
+      off();
+      ro.disconnect();
+      cancelAnimationFrame(raf);
+      cam.destroy();
+      camRef.current = null;
+    };
+  }, []);
+
+  // follow the work: refit after each change while following
+  useEffect(() => {
+    if (!follow) return;
+    const t = setTimeout(() => camRef.current?.fit(scene.bounds, animate ? 650 : 0), animate ? 80 : 0);
+    return () => clearTimeout(t);
+  }, [scene, follow, animate]);
+
+  const fit = useCallback(() => {
+    set({ follow: true });
+    camRef.current?.fit(currentScene().bounds);
+  }, []);
+
+  const zoomToSelection = useCallback(() => {
+    const id = get().selected;
+    const n = id ? currentScene().byId.get(id) : undefined;
+    if (!n || !camRef.current) return;
+    set({ follow: false });
+    camRef.current.fit({
+      x0: n.x - 80,
+      y0: n.y - 80,
+      x1: n.x + Math.max(n.w, 200) + 80,
+      y1: n.y + Math.max(n.h, 60) + 80,
+    });
+  }, []);
+
+  // Figma-style shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e)) return;
+      const cam = camRef.current;
+      if (!cam) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (e.shiftKey && e.code === "Digit1") fit();
+      else if (e.shiftKey && e.code === "Digit2") zoomToSelection();
+      else if ((e.shiftKey && e.code === "Digit0") || (mod && e.code === "Digit0")) {
+        set({ follow: false });
+        cam.zoomToScale(1);
+      } else if ((mod && (e.key === "=" || e.key === "+")) || (!mod && e.key === "+")) {
+        set({ follow: false });
+        cam.zoomBy(1.25);
+      } else if ((mod && e.key === "-") || (!mod && e.key === "-")) {
+        set({ follow: false });
+        cam.zoomBy(0.8);
+      } else if (e.key === "Escape") set({ selected: null });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fit, zoomToSelection]);
+
+  // hover a card to light up the sentences it fed; click to select
+  const nodeAt = (t: EventTarget | null) => {
+    const el = (t as HTMLElement | null)?.closest?.<HTMLElement>(".node[data-id]");
+    return el ? currentScene().byId.get(el.dataset.id ?? "") : undefined;
+  };
+  const onOver = (e: { target: EventTarget | null }) => {
+    const n = nodeAt(e.target);
+    if (!n) return setHighlight(null);
+    if (n.type === "query" || n.type === "choice" || !n.urls.length) return;
+    setHighlight(n.urls);
+  };
+  const onClick = (e: React.MouseEvent) => {
+    const cam = camRef.current;
+    if (cam?.suppressClick) {
+      cam.suppressClick = false;
+      return;
+    }
+    const n = nodeAt(e.target);
+    set({ selected: n && n.type !== "colhead" ? n.id : null });
+  };
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (nodeAt(e.target)) zoomToSelection();
+  };
+
+  const showCta = !playing && mode !== "live" && total > 0 && vt >= total;
+
+  return (
+    <section
+      id="viewport"
+      ref={vpRef}
+      aria-roledescription="canvas"
+      aria-label="Agent work canvas"
+      onMouseOver={onOver}
+      onFocus={onOver}
+      onMouseLeave={() => setHighlight(null)}
+      onClick={onClick}
+      onDoubleClick={onDoubleClick}
+    >
+      <div id="world" ref={worldRef}>
+        <SceneView scene={scene} visible={visible} />
+      </div>
+      <CanvasControls
+        zoom={zoom}
+        follow={follow}
+        onFit={fit}
+        onZoom={(f) => {
+          set({ follow: false });
+          camRef.current?.zoomBy(f);
+        }}
+      />
+      <Legend />
+      {showCta && (
+        <button id="playcta" type="button" onClick={play}>
+          <Glyph name="replay" />
+          <span>Replay this run</span>
+        </button>
+      )}
+    </section>
+  );
+}

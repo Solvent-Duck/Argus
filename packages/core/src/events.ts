@@ -1,0 +1,197 @@
+// Wire types for the event stream the canvas consumes (protocol v2).
+// Two families share one stream:
+//  - Agent SDK messages, verbatim (system, assistant, user, result, and ~40 others; unknown ones are kept and ignored)
+//  - Argus events (`type: "argus"`) the bridge injects: header, turn, session state, controls, stance
+// The bridge stamps every event with `_t` (ms since the session started) and `seq` (1-based, per session).
+// v1 recordings (`type: "canvas"`, from `claude -p`) are upgraded on load by `upgradeEvent`.
+
+export type TextBlock = { type: "text"; text: string };
+export type ThinkingBlock = { type: "thinking"; thinking: string };
+export type ToolUseBlock = { type: "tool_use"; id: string; name: string; input?: Record<string, unknown> };
+export type ToolResultBlock = { type: "tool_result"; tool_use_id: string; content?: unknown; is_error?: boolean };
+export type ContentBlock =
+  | TextBlock
+  | ThinkingBlock
+  | ToolUseBlock
+  | ToolResultBlock
+  | { type: string; [k: string]: unknown };
+
+export type Stance = "support" | "dispute" | "mixed" | "silent";
+
+interface Stamped {
+  _t?: number;
+  seq?: number;
+}
+
+// ---------- Argus events ----------
+
+export const PROTOCOL_VERSION = 2;
+
+export type Priority = "now" | "next" | "later";
+export type PermissionModeName = "default" | "acceptEdits" | "plan" | "auto" | "dontAsk" | "bypassPermissions";
+export type SessionStatus = "starting" | "running" | "idle" | "requires_action" | "closed";
+
+export interface AttachmentRef {
+  id: string;
+  name: string;
+  mime: string;
+  bytes: number;
+  sha256?: string;
+}
+
+export interface ArgusHeader extends Stamped {
+  type: "argus";
+  subtype: "header";
+  version: number;
+  session: string;
+  created: string;
+  runtime?: string;
+}
+/** A user turn. Emitted by the bridge when it hands the message to the agent. */
+export interface ArgusTurn extends Stamped {
+  type: "argus";
+  subtype: "turn";
+  turn: number;
+  text: string;
+  priority?: Priority;
+  attachments?: AttachmentRef[];
+}
+export interface ArgusSessionState extends Stamped {
+  type: "argus";
+  subtype: "session";
+  id: string;
+  state: SessionStatus;
+  error?: string;
+}
+
+/** Things the agent is blocked on until the user answers. */
+export type ControlKind = "permission" | "question" | "plan" | "elicitation" | "dialog";
+
+export interface QuestionOption {
+  label: string;
+  description?: string;
+  preview?: string;
+}
+export interface Question {
+  question: string;
+  header?: string;
+  options: QuestionOption[];
+  multiSelect?: boolean;
+}
+
+export interface ArgusControlRequest extends Stamped {
+  type: "argus";
+  subtype: "control_request";
+  id: string;
+  kind: ControlKind;
+  tool?: string;
+  tool_use_id?: string;
+  input?: Record<string, unknown>;
+  /** display hints from the SDK: title, description, decisionReason, blockedPath, mcpServer, canAlwaysAllow, defaultToNo */
+  meta?: Record<string, unknown>;
+}
+
+export type ControlResponse =
+  | { kind: "permission"; behavior: "allow"; always?: boolean }
+  | { kind: "permission"; behavior: "deny"; message?: string; interrupt?: boolean }
+  | { kind: "question"; answers: Record<string, string>; annotations?: Record<string, { notes?: string }> }
+  | { kind: "question"; dismissed: true }
+  | { kind: "plan"; approve: true; mode?: PermissionModeName }
+  | { kind: "plan"; approve: false; feedback?: string }
+  | { kind: "elicitation"; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
+  | { kind: "dialog"; behavior: "completed"; result?: unknown }
+  | { kind: "dialog"; behavior: "cancelled" };
+
+export interface ArgusControlResponse extends Stamped {
+  type: "argus";
+  subtype: "control_response";
+  id: string;
+  response: ControlResponse;
+}
+export interface ArgusControlCancelled extends Stamped {
+  type: "argus";
+  subtype: "control_cancelled";
+  id: string;
+  reason?: string;
+}
+export interface ArgusStance extends Stamped {
+  type: "argus";
+  subtype: "stance";
+  url: string;
+  origin?: string;
+  stances: Record<string, Stance>;
+}
+
+export type ArgusEvent =
+  | ArgusHeader
+  | ArgusTurn
+  | ArgusSessionState
+  | ArgusControlRequest
+  | ArgusControlResponse
+  | ArgusControlCancelled
+  | ArgusStance;
+
+// ---------- SDK messages (the subset the adapter reads; everything else passes through as OtherEvent) ----------
+
+export interface SystemInitEvent extends Stamped {
+  type: "system";
+  subtype: "init";
+  model?: string;
+  tools?: string[];
+  cwd?: string;
+  session_id?: string;
+  permissionMode?: string;
+  mcp_servers?: { name: string; status: string; source?: string }[];
+  skills?: string[];
+  slash_commands?: string[];
+}
+export interface MessageEvent extends Stamped {
+  type: "assistant" | "user";
+  message: { role?: string; content?: ContentBlock[] | string };
+  parent_tool_use_id?: string | null;
+  tool_use_result?: unknown;
+  isSynthetic?: boolean;
+  session_id?: string;
+}
+export interface ResultEvent extends Stamped {
+  type: "result";
+  subtype?: string;
+  is_error?: boolean;
+  result?: string;
+  total_cost_usd?: number;
+  num_turns?: number;
+}
+/** Anything else the SDK emits (stream_event, rate_limit_event, system/task_*, ...). */
+export interface OtherEvent extends Stamped {
+  type: string;
+  subtype?: string;
+  [k: string]: unknown;
+}
+
+// ---------- v1 (claude -p era) ----------
+
+export interface LegacyCanvasEvent extends Stamped {
+  type: "canvas";
+  subtype: "prompt" | "stance" | "reset";
+  text?: string;
+  url?: string;
+  origin?: string;
+  stances?: Record<string, Stance>;
+}
+
+export type AgentEvent = ArgusEvent | SystemInitEvent | MessageEvent | ResultEvent | OtherEvent;
+
+export const isArgus = (e: AgentEvent): e is ArgusEvent => e.type === "argus";
+export const isMessage = (e: AgentEvent): e is MessageEvent =>
+  (e.type === "assistant" || e.type === "user") && typeof (e as MessageEvent).message === "object";
+
+/** Upgrades a v1 event to v2. Returns null for events that only made sense on the v1 wire (reset). */
+export function upgradeEvent(e: AgentEvent): AgentEvent | null {
+  if (e.type !== "canvas") return e;
+  const c = e as unknown as LegacyCanvasEvent;
+  const stamp = { _t: c._t, ...(c.seq != null ? { seq: c.seq } : {}) };
+  if (c.subtype === "prompt") return { type: "argus", subtype: "turn", turn: 1, text: c.text ?? "", ...stamp };
+  if (c.subtype === "stance")
+    return { type: "argus", subtype: "stance", url: c.url ?? "", origin: c.origin, stances: c.stances ?? {}, ...stamp };
+  return null;
+}

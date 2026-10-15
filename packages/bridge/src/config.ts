@@ -1,0 +1,72 @@
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+export interface Config {
+  port: number;
+  host: string;
+  runtime: "sdk" | "fake";
+  /** fake runtime: the recording to replay, and how much faster than recorded */
+  scenario: string;
+  fakeSpeed: number;
+  model: string | undefined;
+  permissionMode: PermissionMode;
+  allowCode: boolean;
+  allowWrite: boolean;
+  stanceModel: string;
+  stanceOn: boolean;
+  /** use this Claude Code binary instead of the one bundled with the SDK */
+  claudePath: string | undefined;
+  runsDir: string;
+  webDist: string;
+  firstPrompt: string;
+}
+
+const VALUE_FLAGS = new Set([
+  "--port",
+  "--host",
+  "--stance-model",
+  "--runs-dir",
+  "--model",
+  "--permission-mode",
+  "--scenario",
+  "--speed",
+]);
+const MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk"];
+
+export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
+  const flag = (name: string) => argv.includes(name);
+  const opt = (name: string, dflt: string) => {
+    const i = argv.indexOf(name);
+    const v = i >= 0 ? argv[i + 1] : undefined;
+    return v && !v.startsWith("--") ? v : dflt;
+  };
+  const firstPrompt = argv
+    .filter((a, i) => !a.startsWith("--") && !VALUE_FLAGS.has(argv[i - 1] ?? ""))
+    .join(" ")
+    .trim();
+  const mode = opt("--permission-mode", env.ARGUS_PERMISSION_MODE || "default") as PermissionMode;
+  if (!MODES.includes(mode)) throw new Error(`--permission-mode must be one of ${MODES.join(", ")}`);
+  const fake = flag("--fake") || env.ARGUS_RUNTIME === "fake";
+  return {
+    port: Number(opt("--port", env.PORT || "8787")),
+    host: opt("--host", "127.0.0.1"),
+    runtime: fake ? "fake" : "sdk",
+    scenario: resolve(
+      opt("--scenario", env.ARGUS_SCENARIO || join(REPO_ROOT, "fixtures/sessions/question-multiturn.jsonl")),
+    ),
+    fakeSpeed: Number(opt("--speed", env.ARGUS_FAKE_SPEED || "2")),
+    model: opt("--model", env.ARGUS_MODEL || "") || undefined,
+    permissionMode: mode,
+    allowCode: flag("--allow-code"),
+    allowWrite: flag("--allow-write"),
+    stanceModel: opt("--stance-model", env.ARGUS_STANCE_MODEL || "claude-haiku-5-5"),
+    stanceOn: !fake && !flag("--no-stance") && !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
+    claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
+    runsDir: resolve(opt("--runs-dir", env.ARGUS_RUNS_DIR || join(REPO_ROOT, "runs"))),
+    webDist: join(REPO_ROOT, "apps/web/dist"),
+    firstPrompt,
+  };
+}

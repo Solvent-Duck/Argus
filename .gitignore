@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.env
+.env.*
+!.env.example
+# local agent runs recorded by the bridge
+/runs/
+apps/web/test-results/
+apps/web/playwright-report/
+# per-user Claude Code settings
+.claude/settings.local.json

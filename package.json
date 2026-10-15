@@ -1,0 +1,33 @@
+{
+  "name": "argus",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @argus/bridge & npm run dev --workspace @argus/web; wait",
+    "dev:fake": "npm run dev:fake --workspace @argus/bridge & npm run dev --workspace @argus/web; wait",
+    "dev:web": "npm run dev --workspace @argus/web",
+    "dev:bridge": "npm run dev --workspace @argus/bridge",
+    "build": "npm run build --workspaces --if-present",
+    "start": "npm run start --workspace @argus/bridge",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run test:e2e --workspace @argus/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "ci": "npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.15",
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.4"
+  }
+}

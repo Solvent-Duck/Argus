@@ -1,0 +1,47 @@
+import { expect, test } from "@playwright/test";
+
+// Drives a live session against the bridge's fake runtime, which replays
+// fixtures/sessions/question-multiturn.jsonl: a web search, a question, then a follow-up turn.
+
+test("a live session asks a question, takes the answer, then a follow-up", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".chatmeta")).toContainText("fake runtime");
+
+  await page.getByLabel("Question").fill("What is the 2027 Brent forecast?");
+  await page.getByRole("button", { name: "Ask" }).click();
+
+  await expect(page.locator(".live.on")).toBeVisible();
+  await expect(page.locator(".msg-user").first()).toHaveText("What is the 2027 Brent forecast?");
+
+  // the recorded AskUserQuestion comes back to the UI as a question card
+  const card = page.locator(".control.question.pending");
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".chatmeta")).toContainText("waiting on you");
+  await card.getByRole("button", { name: /Bear/ }).click();
+  await card.getByRole("button", { name: "Answer" }).click();
+  await expect(page.locator(".control.question .control-outcome")).toContainText("Answered: Bear");
+
+  await expect(page.locator(".msg-answer").first()).toContainText("2027", { timeout: 15_000 });
+  await expect(page.locator(".chatmeta")).toContainText("ready");
+
+  // follow-up continues the same session
+  await page.getByLabel("Question").fill("Now say it in one sentence.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.locator(".msg-answer")).toHaveCount(2, { timeout: 15_000 });
+
+  // ending it puts the composer back to starting a fresh session
+  await page.getByRole("button", { name: "New session" }).click();
+  await expect(page.getByRole("button", { name: "Ask" })).toBeVisible();
+  await expect(page.locator(".msg-answer")).toHaveCount(2);
+});
+
+test("stop interrupts a pending question", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Question").fill("Ask me something");
+  await page.getByRole("button", { name: "Ask" }).click();
+  await expect(page.locator(".control.question.pending")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Stop the agent" }).click();
+  await expect(page.locator(".control.question .control-outcome")).toHaveText("Withdrawn");
+  await expect(page.locator(".chatmeta")).toContainText("ready");
+  await page.getByRole("button", { name: "New session" }).click();
+});

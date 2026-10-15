@@ -1,0 +1,23 @@
+{
+  "name": "@argus/bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local server that runs Agent SDK sessions, streams their events to the canvas over SSE, relays permission prompts and questions, records sessions and scores sources.",
+  "bin": {
+    "argus": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "node --watch-path=src --watch-path=../core/src src/index.ts",
+    "start": "node src/index.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "dev:fake": "node --watch-path=src --watch-path=../core/src src/index.ts --fake"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.300",
+    "@anthropic-ai/sdk": "^0.134.0",
+    "@argus/core": "*",
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "zod": "^4.6.7"
+  }
+}

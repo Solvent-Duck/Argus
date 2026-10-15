@@ -1,0 +1,83 @@
+import { useEffect, useState } from "react";
+import { isTyping } from "./canvas/camera.ts";
+import { Viewport } from "./canvas/Viewport.tsx";
+import { ChatPanel } from "./chat/ChatPanel.tsx";
+import { seek, timeline, togglePlay } from "./engine/player.ts";
+import { initRuns, openFile } from "./engine/runs.ts";
+import { useApp } from "./engine/store.ts";
+import { Strip } from "./timeline/Strip.tsx";
+
+export function App() {
+  const theme = useApp((s) => s.theme);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => initRuns(), []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "system") root.removeAttribute("data-theme");
+    else root.dataset.theme = theme;
+  }, [theme]);
+
+  // playback shortcuts (video-editor convention: J/K/L)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "k" || e.key === "K") togglePlay();
+      else if (e.key === "j" || e.key === "J") seek(timeline.vt - 5000);
+      else if (e.key === "l" || e.key === "L") seek(timeline.vt + 5000);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // drop a stream-json recording anywhere to replay it
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth++;
+      setDragging(true);
+    };
+    const leave = () => {
+      depth = Math.max(0, depth - 1);
+      if (!depth) setDragging(false);
+    };
+    const over = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      const f = e.dataTransfer?.files?.[0];
+      if (f) void openFile(f);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+
+  return (
+    <div id="app">
+      <Viewport />
+      <Strip />
+      <ChatPanel />
+      {dragging && (
+        <div className="dropzone" aria-hidden="true">
+          Drop a <code>.jsonl</code> run to replay it
+        </div>
+      )}
+    </div>
+  );
+}
