@@ -29,7 +29,7 @@ describe("AgentSession on the fake runtime", () => {
 
     const seqs = s.events.map((e) => e.seq);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
-    expect(subtypes(s.events).slice(0, 3)).toEqual(["argus/header", "argus/turn", "argus/session"]);
+    expect(subtypes(s.events).slice(0, 3)).toEqual(["argus/header", "argus/settings", "argus/turn"]);
 
     // the recording replays into the same state
     const S = freshState();

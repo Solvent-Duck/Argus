@@ -55,6 +55,30 @@ export interface ArgusTurn extends Stamped {
   text: string;
   priority?: Priority;
   attachments?: AttachmentRef[];
+  /** set when this turn was held in the queue first */
+  queued?: string;
+}
+/** A message sent while the agent was busy, held by the bridge until the current turn ends. */
+export interface ArgusQueued extends Stamped {
+  type: "argus";
+  subtype: "queued";
+  id: string;
+  text: string;
+}
+/** A queued message withdrawn before it was sent. */
+export interface ArgusDequeued extends Stamped {
+  type: "argus";
+  subtype: "dequeued";
+  id: string;
+}
+export type EffortName = "low" | "medium" | "high" | "xhigh" | "max";
+/** Session settings changed from the UI (or at start). */
+export interface ArgusSettings extends Stamped {
+  type: "argus";
+  subtype: "settings";
+  permissionMode?: PermissionModeName;
+  model?: string;
+  effort?: EffortName;
 }
 export interface ArgusSessionState extends Stamped {
   type: "argus";
@@ -125,6 +149,9 @@ export interface ArgusStance extends Stamped {
 export type ArgusEvent =
   | ArgusHeader
   | ArgusTurn
+  | ArgusQueued
+  | ArgusDequeued
+  | ArgusSettings
   | ArgusSessionState
   | ArgusControlRequest
   | ArgusControlResponse

@@ -19,7 +19,7 @@ export default defineConfig({
   webServer: {
     // The fake runtime replays a recorded Agent SDK session, so live flows never call Claude.
     command:
-      "npm run build && node ../../packages/bridge/src/index.ts --port 8788 --fake --speed 8 --scenario ../../fixtures/sessions/question-multiturn.jsonl --runs-dir ./test-results/runs",
+      "npm run build && node ../../packages/bridge/src/index.ts --port 8788 --fake --speed 8 --scenario ../../fixtures/sessions --runs-dir ./test-results/runs",
     url: "http://localhost:8788/api/health",
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

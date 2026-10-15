@@ -3,11 +3,14 @@
 //   GET  /api/token                          per-process token required on every POST (same-origin pages only)
 //   GET  /api/events                         SSE: session lifecycle (which session is active, its status)
 //   GET  /api/sessions/:id/events            SSE: one session's events; resumes after Last-Event-ID
-//   POST /api/sessions                       {prompt}            start a session
+//   POST /api/sessions                       {prompt, model?, permissionMode?, effort?}   start a session
 //   POST /api/sessions/:id/messages          {text, priority?}   send a turn
 //   POST /api/sessions/:id/interrupt                             stop the current turn
 //   POST /api/sessions/:id/close                                 end the session
 //   POST /api/sessions/:id/controls/:cid     {response}          answer a permission prompt, question, plan...
+//   POST /api/sessions/:id/queue/:qid/cancel                     withdraw a held message
+//   POST /api/sessions/:id/settings          {permissionMode?, model?}
+//   GET  /api/sessions/:id/models                                models the session can switch to
 //   GET  /api/recordings, /api/recordings/:name                  recorded sessions
 //   GET  /*                                                      the built web app
 
@@ -15,10 +18,11 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
+import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent } from "@argus/core";
 import type { Config } from "./config.ts";
 import { ControlResponseSchema } from "./control/schema.ts";
-import type { SessionManager } from "./runtime/manager.ts";
+import type { SessionManager, SessionSettings } from "./runtime/manager.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -32,6 +36,9 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2",
   ".jsonl": "application/x-ndjson",
 };
+
+const MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk"];
+const EFFORTS: EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
@@ -121,6 +128,25 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     return p;
   };
 
+  /** Session settings from a request body. Never accepts bypassPermissions from the UI. */
+  function settingsFrom(body: Record<string, unknown>): SessionSettings {
+    const out: SessionSettings = {};
+    if (body.permissionMode !== undefined) {
+      if (!MODES.includes(body.permissionMode as PermissionMode)) throw new HttpError(400, "Unknown permission mode.");
+      out.permissionMode = body.permissionMode as PermissionMode;
+    }
+    if (body.model !== undefined) {
+      if (typeof body.model !== "string" || !/^[\w.:[\]-]{1,100}$/.test(body.model))
+        throw new HttpError(400, "Unknown model.");
+      out.model = body.model;
+    }
+    if (body.effort !== undefined) {
+      if (!EFFORTS.includes(body.effort as EffortLevel)) throw new HttpError(400, "Unknown effort level.");
+      out.effort = body.effort as EffortLevel;
+    }
+    return out;
+  }
+
   function session(id: string) {
     const s = sessions.get(id);
     if (!s) throw new HttpError(404, "No such session.");
@@ -146,7 +172,10 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
-    const m = /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|controls\/(c\d+)))?$/.exec(path);
+    const m =
+      /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|settings|models|controls\/(c\d+)|queue\/(q\d+)\/cancel))?$/.exec(
+        path,
+      );
     try {
       if (!isTrustedRequest(req)) throw new HttpError(403, "Forbidden.");
 
@@ -174,11 +203,13 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
       }
       if (req.method === "POST" && path === "/api/sessions") {
         checkWrite(req);
-        const s = sessions.create(promptFrom(await readJson(req), "prompt"));
+        const body = await readJson(req);
+        const s = sessions.create(promptFrom(body, "prompt"), settingsFrom(body));
         return json(res, 200, { id: s.id });
       }
       if (m) {
-        const [, id = "", action, controlId] = m;
+        const [, id = "", action, controlId, queueId] = m;
+        if (req.method === "GET" && action === "models") return json(res, 200, await session(id).supportedModels());
         if (req.method === "GET" && action === "events") {
           const s = session(id);
           const after = Number(req.headers["last-event-id"] ?? url.searchParams.get("after") ?? 0) || 0;
@@ -193,7 +224,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           const body = await readJson(req);
           if (action === "messages") {
             const priority = body.priority === "now" ? "now" : "next";
-            return json(res, 200, { turn: s.send(promptFrom(body, "text"), priority) });
+            return json(res, 200, s.send(promptFrom(body, "text"), priority));
           }
           if (action === "interrupt") {
             await s.interrupt();
@@ -201,6 +232,16 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           }
           if (action === "close") {
             s.close();
+            return json(res, 200, { ok: true });
+          }
+          if (action === "settings") {
+            const v = settingsFrom(body);
+            if (v.permissionMode) await s.setPermissionMode(v.permissionMode);
+            if (v.model) await s.setModel(v.model);
+            return json(res, 200, { ok: true });
+          }
+          if (queueId) {
+            if (!s.cancelQueued(queueId)) throw new HttpError(409, "That message was already sent.");
             return json(res, 200, { ok: true });
           }
           if (controlId) {

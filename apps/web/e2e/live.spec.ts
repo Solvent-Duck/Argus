@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { endActiveSession } from "./helpers.ts";
+
+test.afterEach(async ({ request }) => endActiveSession(request));
 
 // Drives a live session against the bridge's fake runtime, which replays
 // fixtures/sessions/question-multiturn.jsonl: a web search, a question, then a follow-up turn.

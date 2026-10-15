@@ -11,7 +11,8 @@
 // Env:    ANTHROPIC_API_KEY (stance scoring only), ARGUS_CLAUDE_PATH (use your own claude binary), ARGUS_RUNTIME=fake,
 //         ARGUS_MODEL, ARGUS_PERMISSION_MODE, ARGUS_RUNS_DIR, ARGUS_SCENARIO, ARGUS_STANCE_MODEL
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 import { parseJsonl } from "@argus/core";
 import { parseConfig } from "./config.ts";
 import { fakeRuntime } from "./runtime/fake.ts";
@@ -22,9 +23,20 @@ import { createBridge } from "./server.ts";
 const cfg = parseConfig(process.argv.slice(2), process.env);
 const runtime: Runtime =
   cfg.runtime === "fake"
-    ? fakeRuntime(parseJsonl(readFileSync(cfg.scenario, "utf8")), { speed: cfg.fakeSpeed })
+    ? fakeRuntime(loadScenarios(cfg.scenario), { speed: cfg.fakeSpeed })
     : (await import("./runtime/sdk.ts")).sdkRuntime;
 const sessions = new SessionManager(cfg, runtime);
+
+/** A recording, or a folder of them keyed by file name (the fake runtime picks one by name from the first message). */
+function loadScenarios(path: string) {
+  if (!statSync(path).isDirectory()) return parseJsonl(readFileSync(path, "utf8"));
+  const files = readdirSync(path)
+    .filter((f) => f.endsWith(".jsonl"))
+    .sort();
+  // the multi-turn question session plays when no name matches
+  files.sort((a, b) => Number(b.startsWith("question")) - Number(a.startsWith("question")));
+  return Object.fromEntries(files.map((f) => [basename(f, ".jsonl"), parseJsonl(readFileSync(join(path, f), "utf8"))]));
+}
 const bridge = createBridge(cfg, sessions);
 
 bridge.server.listen(cfg.port, cfg.host, () => {

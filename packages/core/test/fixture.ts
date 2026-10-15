@@ -15,3 +15,6 @@ export const questionSession = () =>
       "utf8",
     ),
   );
+
+export const loadSession = (name: string) =>
+  parseJsonl(readFileSync(fileURLToPath(new URL(`../../../fixtures/sessions/${name}.jsonl`, import.meta.url)), "utf8"));

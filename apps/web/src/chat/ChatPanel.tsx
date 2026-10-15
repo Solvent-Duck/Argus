@@ -1,10 +1,11 @@
 import type { Control } from "@argus/core";
-import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { api } from "../engine/api.ts";
 import { timeline } from "../engine/player.ts";
 import { set, setHighlight, useApp } from "../engine/store.ts";
 import { type Paragraph, parseAnswer } from "./answer.ts";
+import { Composer } from "./Composer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
 
 function Answer({ text, highlight }: { text: string; highlight: ReadonlySet<string> | null }) {
@@ -62,8 +63,6 @@ export function ChatPanel() {
   const highlight = useApp((s) => s.highlight);
   const notice = useApp((s) => s.notice);
   const logRef = useRef<HTMLDivElement>(null);
-  const [q, setQ] = useState("");
-  const [sending, setSending] = useState(false);
 
   const S = timeline.state;
   const chatKey = `${S.chat.map((m) => `${m.kind}:${"text" in m ? m.text.length : m.id}`).join("|")}|${S.phase}`;
@@ -82,31 +81,6 @@ export function ChatPanel() {
   const live = mode === "live" && !!session && session.status !== "closed";
   const busy =
     live && (session.status === "running" || session.status === "requires_action" || session.status === "starting");
-  const canType = !!bridge && !sending;
-
-  const submit = async (e?: FormEvent) => {
-    e?.preventDefault();
-    const text = q.trim();
-    if (!text || !canType) return;
-    setSending(true);
-    try {
-      if (live && session) await api.send(session.id, text, "next");
-      else await api.startSession(text);
-      setQ("");
-    } catch (err) {
-      set({ notice: `The bridge could not send that: ${(err as Error).message}` });
-    } finally {
-      setSending(false);
-    }
-  };
-  const stop = async () => {
-    if (!session) return;
-    try {
-      await api.interrupt(session.id);
-    } catch (err) {
-      set({ notice: `Could not stop the agent: ${(err as Error).message}` });
-    }
-  };
   const newSession = async () => {
     if (!session) return;
     try {
@@ -115,13 +89,6 @@ export function ChatPanel() {
       set({ notice: `Could not end the session: ${(err as Error).message}` });
     }
   };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void submit();
-    }
-  };
-
   return (
     <aside id="chat">
       <header>
@@ -154,6 +121,26 @@ export function ChatPanel() {
               <Glyph name="thought" />
               <span>{m.text.length > 140 ? `${m.text.slice(0, 139).trimEnd()}…` : m.text}</span>
             </div>
+          ) : m.kind === "queued" ? (
+            <div key={m.id} className="msg-user queued">
+              {m.text}
+              <span className="queued-meta">
+                Queued
+                {live && session && (
+                  <button
+                    type="button"
+                    className="linkbtn"
+                    onClick={() =>
+                      void api
+                        .cancelQueued(session.id, m.id)
+                        .catch((err) => set({ notice: `Could not withdraw it: ${(err as Error).message}` }))
+                    }
+                  >
+                    Cancel
+                  </button>
+                )}
+              </span>
+            </div>
           ) : m.kind === "control" ? (
             <ControlItem key={m.id} control={S.controls.get(m.id)} />
           ) : (
@@ -183,34 +170,7 @@ export function ChatPanel() {
           </p>
         )}
       </div>
-      <form id="ask" onSubmit={submit}>
-        <textarea
-          id="q"
-          rows={1}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={onKey}
-          placeholder={
-            !bridge
-              ? "Start the local bridge to ask your own question"
-              : busy
-                ? "Queue a follow-up for when Claude finishes"
-                : live
-                  ? "Reply to Claude"
-                  : "Ask Claude anything"
-          }
-          disabled={!canType}
-          aria-label="Question"
-        />
-        {busy && (
-          <button id="stop" type="button" onClick={() => void stop()} aria-label="Stop the agent">
-            <Glyph name="stop" />
-          </button>
-        )}
-        <button id="send" type="submit" disabled={!canType || !q.trim()}>
-          {busy ? "Queue" : live ? "Send" : "Ask"}
-        </button>
-      </form>
+      <Composer />
     </aside>
   );
 }

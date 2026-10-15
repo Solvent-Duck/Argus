@@ -32,7 +32,11 @@ export class AgentSession {
   private handle: RuntimeHandle;
   private listeners = new Set<Listener>();
   private statusListeners = new Set<(s: SessionStatus) => void>();
+  /** turns sent to the agent that have not finished yet (0 or 1: the bridge sends one turn at a time) */
   private busy = false;
+  /** messages sent while busy, held until the current turn ends */
+  private queue: { id: string; text: string; priority: Priority }[] = [];
+  private queued = 0;
 
   constructor(id: string, runsDir: string, runtime: Runtime, options: SessionOptions) {
     this.id = id;
@@ -47,6 +51,13 @@ export class AgentSession {
       session: id,
       created: new Date().toISOString(),
       runtime: runtime.name,
+    });
+    this.emit({
+      type: "argus",
+      subtype: "settings",
+      permissionMode: options.permissionMode,
+      model: options.model ?? "default",
+      ...(options.effort ? { effort: options.effort } : {}),
     });
     this.controls = new PendingControls(
       (ev) => this.emit(ev),
@@ -75,11 +86,38 @@ export class AgentSession {
     return this.status === "closed";
   }
 
-  /** Sends a user turn. While the agent is busy, `next` queues it and `now` interrupts the current turn. */
-  send(text: string, priority: Priority = "next"): number {
+  /**
+   * Sends a user turn. While the agent is busy, `next` holds it until the current turn ends, and `now` stops
+   * the current turn and sends it first. The bridge sends one turn at a time, so turns never interleave.
+   */
+  send(text: string, priority: Priority = "next"): { turn: number } | { queued: string } {
     if (this.closed) throw Object.assign(new Error("This session has ended. Start a new one."), { status: 409 });
+    if (!this.busy) return { turn: this.dispatch(text, priority) };
+    const id = `q${++this.queued}`;
+    const item = { id, text, priority };
+    if (priority === "now") {
+      this.queue.unshift(item);
+      this.emit({ type: "argus", subtype: "queued", id, text });
+      void this.interrupt();
+    } else {
+      this.queue.push(item);
+      this.emit({ type: "argus", subtype: "queued", id, text });
+    }
+    return { queued: id };
+  }
+
+  /** Withdraws a held message. Returns false if it already went out. */
+  cancelQueued(id: string): boolean {
+    const i = this.queue.findIndex((q) => q.id === id);
+    if (i < 0) return false;
+    this.queue.splice(i, 1);
+    this.emit({ type: "argus", subtype: "dequeued", id });
+    return true;
+  }
+
+  private dispatch(text: string, priority: Priority, queued?: string): number {
     const turn = ++this.turns;
-    this.emit({ type: "argus", subtype: "turn", turn, text, priority });
+    this.emit({ type: "argus", subtype: "turn", turn, text, priority, ...(queued ? { queued } : {}) });
     this.input.push({
       type: "user",
       parent_tool_use_id: null,
@@ -103,11 +141,22 @@ export class AgentSession {
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     await this.handle.setPermissionMode(mode);
+    this.emit({ type: "argus", subtype: "settings", permissionMode: mode });
+  }
+
+  async setModel(model: string): Promise<void> {
+    await this.handle.setModel(model === "default" ? undefined : model);
+    this.emit({ type: "argus", subtype: "settings", model });
+  }
+
+  supportedModels() {
+    return this.handle.supportedModels();
   }
 
   close(): void {
     if (this.closed) return;
     this.controls.cancelAll("The session was closed.");
+    for (const q of this.queue.splice(0)) this.emit({ type: "argus", subtype: "dequeued", id: q.id });
     this.input.end();
     try {
       this.handle.close();
@@ -134,7 +183,9 @@ export class AgentSession {
         this.emit(m);
         if (m.type === "result") {
           this.busy = false;
-          this.refreshStatus();
+          const next = this.queue.shift();
+          if (next && !this.closed) this.dispatch(next.text, next.priority, next.id);
+          else this.refreshStatus();
         }
       }
     } catch (err) {

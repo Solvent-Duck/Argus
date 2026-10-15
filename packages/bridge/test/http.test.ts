@@ -101,6 +101,10 @@ describe("bridge HTTP", () => {
     expect((rest[0] as { seq: number }).seq).toBe(req.seq + 1);
     expect(rest.some((e) => e.subtype === "control_response")).toBe(true);
     expect((await post(`/api/sessions/${id}/messages`, { text: "" })).status).toBe(400);
+    expect((await post(`/api/sessions/${id}/settings`, { permissionMode: "bypassPermissions" })).status).toBe(400);
+    expect((await post(`/api/sessions/${id}/settings`, { permissionMode: "plan", model: "haiku" })).status).toBe(200);
+    expect((await fetch(`${base}/api/sessions/${id}/models`)).status).toBe(200);
+    expect((await post(`/api/sessions/${id}/queue/q9/cancel`, {})).status).toBe(409);
     expect((await post(`/api/sessions/${id}/close`, {})).status).toBe(200);
     expect((await post(`/api/sessions/${id}/messages`, { text: "more" })).status).toBe(409);
   });

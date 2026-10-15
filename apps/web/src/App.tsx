@@ -13,6 +13,12 @@ export function App() {
 
   useEffect(() => initRuns(), []);
 
+  // a blocked agent should be noticeable from another tab
+  const status = useApp((s) => s.session?.status);
+  useEffect(() => {
+    document.title = status === "requires_action" ? "● Waiting for you · Argus" : "Argus";
+  }, [status]);
+
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "system") root.removeAttribute("data-theme");

@@ -2,12 +2,20 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { ArgusSessionState } from "@argus/core";
 import { MARKER_INSTRUCTIONS } from "@argus/core";
 import type { Config } from "../config.ts";
 import { StanceScorer } from "../stance.ts";
 import { AgentSession } from "./session.ts";
 import type { Runtime, SessionOptions } from "./types.ts";
+
+/** Per-session choices from the UI; anything unset falls back to the bridge's flags. */
+export interface SessionSettings {
+  model?: string;
+  permissionMode?: PermissionMode;
+  effort?: EffortLevel;
+}
 
 export const READ_ONLY_TOOLS = ["WebSearch", "WebFetch", "Read", "Grep", "Glob", "TodoWrite"];
 
@@ -37,7 +45,7 @@ export class SessionManager {
   }
 
   /** Starts a new session with its first turn. An idle active session is closed; a busy one blocks. */
-  create(prompt: string): AgentSession {
+  create(prompt: string, settings: SessionSettings = {}): AgentSession {
     const prev = this.active;
     if (prev && (prev.status === "running" || prev.status === "requires_action"))
       throw Object.assign(new Error("The current session is still working. Stop it first."), { status: 409 });
@@ -49,8 +57,9 @@ export class SessionManager {
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
     const options: SessionOptions = {
       cwd: join(this.cfg.runsDir, "work", id),
-      model: this.cfg.model,
-      permissionMode: this.cfg.permissionMode,
+      model: settings.model && settings.model !== "default" ? settings.model : this.cfg.model,
+      permissionMode: settings.permissionMode ?? this.cfg.permissionMode,
+      ...(settings.effort ? { effort: settings.effort } : {}),
       allowedTools: allowed,
       appendSystemPrompt: MARKER_INSTRUCTIONS,
       claudePath: this.cfg.claudePath,

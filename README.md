@@ -13,13 +13,15 @@ npm install
 npm run dev        # bridge on :8787 + web app on :5173 (open http://localhost:5173)
 ```
 
-The app opens on a recorded sample run. With the bridge running, type in the chat box to start a session; keep typing to continue it. When Claude needs permission, asks you a question, or wants a plan approved, a card appears in the chat and the session waits for you. **Stop** interrupts the current turn; **New session** ends it.
+The app opens on a recorded sample run. With the bridge running, type in the chat box to start a session; keep typing to continue it. While Claude works, **Enter** queues your message for when it finishes and **⌘↵** sends it now (stopping the current turn). Below the box you choose the permission mode (ask before acting, accept edits, plan first, auto), the model, and the effort for new sessions.
+
+When Claude needs permission, asks you a question, or wants a plan approved, a card appears in the chat, the step it is blocked on pulses on the canvas, and the session waits for you. **Stop** interrupts the current turn; **New session** ends it.
 
 Other entry points:
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev:fake` | Same as `dev`, but the bridge replays a recorded session (with a question) instead of calling Claude. No tokens spent. `--scenario <file>` picks another recording. |
+| `npm run dev:fake` | Same as `dev`, but the bridge replays recordings from `fixtures/sessions` instead of calling Claude. No tokens spent. Start your message with a recording's name (`permission-queue: …`, `plan-approve: …`) to pick it; otherwise you get the question session. |
 | `npm run build && npm start` | Production: the bridge serves the built app and API on http://localhost:8787 |
 | `npm start -- "your question"` | Serve and start a session immediately |
 | `npm test` | Unit tests (Vitest) for every package |

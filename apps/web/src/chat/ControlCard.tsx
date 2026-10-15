@@ -1,23 +1,18 @@
-// A request the agent is blocked on: permission prompt, question, plan approval, MCP elicitation.
-// Deliberately plain for now; P3 gives each kind its own designed card and a gate on the canvas.
+// Requests the agent is blocked on: permission prompts, questions, plan approval, MCP elicitations.
+// Each kind has its own card. While pending in a live session the card is interactive; afterwards it keeps
+// a one-line record of what was decided.
 
-import type { Control, ControlResponse, Question } from "@argus/core";
+import { basename, type Control, type ControlResponse, domainOf, type Question, splitMcpName } from "@argus/core";
 import { useState } from "react";
 import { api } from "../engine/api.ts";
 import { set, useApp } from "../engine/store.ts";
+import { Markdown } from "./markdown.tsx";
 
-const KIND_LABEL = {
-  permission: "Permission",
-  question: "Question",
-  plan: "Plan",
-  elicitation: "Input requested",
-  dialog: "Dialog",
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const clipLines = (s: string, n: number) => {
+  const lines = s.split("\n");
+  return lines.length > n ? `${lines.slice(0, n).join("\n")}\n… ${lines.length - n} more lines` : s;
 };
-
-function summarizeInput(input: Record<string, unknown>): string {
-  const s = JSON.stringify(input, null, 2);
-  return s.length > 600 ? `${s.slice(0, 599)}…` : s;
-}
 
 function outcome(c: Control): string {
   if (c.status === "cancelled") return "Withdrawn";
@@ -33,13 +28,36 @@ function outcome(c: Control): string {
           ? "Denied and stopped"
           : "Denied";
     case "question":
-      return "answers" in r ? `Answered: ${Object.values(r.answers).join(" · ")}` : "Dismissed";
+      return "answers" in r ? `Answered: ${Object.values(r.answers).join(" · ")}` : "Skipped";
     case "plan":
-      return r.approve ? "Plan approved" : "Sent back for changes";
+      return r.approve
+        ? r.mode === "acceptEdits"
+          ? "Approved, edits auto-accepted"
+          : "Plan approved"
+        : "Sent back for changes";
     case "elicitation":
       return r.action === "accept" ? "Provided" : r.action === "decline" ? "Declined" : "Cancelled";
     case "dialog":
       return r.behavior === "completed" ? "Done" : "Cancelled";
+  }
+}
+
+/** Where an MCP server's definition came from, in words. Trust follows the source, never the name. */
+function trustLabel(source: string): string {
+  switch (source) {
+    case "sdk":
+      return "built into Argus";
+    case "claudeai":
+      return "claude.ai connector";
+    case "plugin":
+      return "from a plugin";
+    case "user":
+      return "your Claude Code settings";
+    case "project":
+    case "local":
+      return "this project's settings";
+    default:
+      return source ? `configured (${source})` : "configured";
   }
 }
 
@@ -60,48 +78,149 @@ export function ControlCard({ control: c }: { control: Control }) {
       setBusy(false);
     }
   };
-
-  const title =
-    c.kind === "permission"
-      ? String(c.meta.title ?? `Claude wants to use ${c.tool}`)
-      : c.kind === "elicitation"
-        ? `${String(c.meta.serverName ?? "An MCP server")} needs input`
-        : KIND_LABEL[c.kind];
+  const props = { c, live, busy, answer };
 
   return (
     <div className={`control ${c.kind} ${c.status}`} data-control={c.id}>
-      <div className="control-head">
-        <span className="control-kind">{KIND_LABEL[c.kind]}</span>
-        <span className="control-title">{title}</span>
-      </div>
-      {c.kind === "permission" && <PermissionBody c={c} live={live} busy={busy} answer={answer} />}
-      {c.kind === "question" && <QuestionBody c={c} live={live} busy={busy} answer={answer} />}
-      {c.kind === "plan" && <PlanBody c={c} live={live} busy={busy} answer={answer} />}
-      {c.kind === "elicitation" && <ElicitationBody c={c} live={live} busy={busy} answer={answer} />}
-      {!live && c.status !== "pending" && <div className="control-outcome">{outcome(c)}</div>}
-      {!live && c.status === "pending" && <div className="control-outcome">Waiting for an answer</div>}
+      {c.kind === "permission" && <PermissionCard {...props} />}
+      {c.kind === "question" && <QuestionCard {...props} />}
+      {c.kind === "plan" && <PlanCard {...props} />}
+      {c.kind === "elicitation" && <ElicitationCard {...props} />}
+      {!live && <div className="control-outcome">{c.status === "pending" ? "Waiting for an answer" : outcome(c)}</div>}
     </div>
   );
 }
 
-interface BodyProps {
+interface CardProps {
   c: Control;
   live: boolean;
   busy: boolean;
   answer: (r: ControlResponse) => void;
 }
 
-function PermissionBody({ c, live, busy, answer }: BodyProps) {
-  const reason = c.meta.decisionReason ?? c.meta.description;
+function Head({ kind, title, badge }: { kind: string; title: string; badge?: string }) {
+  return (
+    <div className="control-head">
+      <span className="control-kind">{kind}</span>
+      <span className="control-title">{title}</span>
+      {badge && <span className="control-badge">{badge}</span>}
+    </div>
+  );
+}
+
+// ---------- permission ----------
+
+function describePermission(tool: string, input: Record<string, unknown>): { title: string; preview: React.ReactNode } {
+  const mcp = splitMcpName(tool);
+  if (mcp)
+    return {
+      title: `Use ${mcp.tool.replace(/[_-]+/g, " ")} on ${mcp.server.replace(/^claude[._ ]?ai[._ ]/i, "")}`,
+      preview: <KeyValues input={input} />,
+    };
+  switch (tool) {
+    case "Bash":
+      return {
+        title: str(input.description) || "Run a command",
+        preview: <pre className="control-code">$ {str(input.command)}</pre>,
+      };
+    case "Write":
+      return {
+        title: `Write ${basename(input.file_path)}`,
+        preview: (
+          <>
+            <div className="control-path">{str(input.file_path)}</div>
+            <pre className="control-code">{clipLines(str(input.content), 16)}</pre>
+          </>
+        ),
+      };
+    case "Edit":
+    case "MultiEdit": {
+      const edits =
+        tool === "MultiEdit" && Array.isArray(input.edits) ? (input.edits as Record<string, unknown>[]) : [input];
+      return {
+        title: `Edit ${basename(input.file_path)}`,
+        preview: (
+          <>
+            <div className="control-path">{str(input.file_path)}</div>
+            {edits.slice(0, 3).map((e, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: edits are positional
+              <pre key={i} className="control-diff">
+                {clipLines(str(e.old_string), 10)
+                  .split("\n")
+                  .map((l, j) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
+                    <span key={`o${j}`} className="del">
+                      − {l}
+                      {"\n"}
+                    </span>
+                  ))}
+                {clipLines(str(e.new_string), 10)
+                  .split("\n")
+                  .map((l, j) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
+                    <span key={`n${j}`} className="add">
+                      + {l}
+                      {"\n"}
+                    </span>
+                  ))}
+              </pre>
+            ))}
+          </>
+        ),
+      };
+    }
+    case "WebFetch":
+      return {
+        title: `Open ${domainOf(str(input.url))}`,
+        preview: <div className="control-path">{str(input.url)}</div>,
+      };
+    case "Skill":
+      return { title: `Run the ${str(input.skill)} skill`, preview: null };
+    case "Agent":
+    case "Task":
+      return {
+        title: `Start a sub-agent: ${str(input.description)}`,
+        preview: <Markdown text={clipLines(str(input.prompt), 12)} className="control-md" />,
+      };
+    default:
+      return { title: `Use ${tool}`, preview: <KeyValues input={input} /> };
+  }
+}
+
+function KeyValues({ input }: { input: Record<string, unknown> }) {
+  const rows = Object.entries(input).slice(0, 8);
+  if (!rows.length) return null;
+  return (
+    <dl className="control-kv">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{typeof v === "string" ? clipLines(v, 6) : JSON.stringify(v)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PermissionCard({ c, live, busy, answer }: CardProps) {
+  const [denying, setDenying] = useState(false);
+  const [reason, setReason] = useState("");
+  const { title, preview } = describePermission(c.tool, c.input);
+  const server = c.meta.mcpServer as { name?: string; source?: string } | undefined;
+  const why = str(c.meta.decisionReason);
+  const blocked = str(c.meta.blockedPath);
+  const defaultNo = !!c.meta.defaultToNo;
   return (
     <>
-      {reason ? <p className="control-note">{String(reason)}</p> : null}
-      <pre className="control-input">{summarizeInput(c.input)}</pre>
-      {live && (
+      <Head kind="Permission" title={title} badge={server ? trustLabel(str(server.source)) : undefined} />
+      {preview}
+      {blocked && <p className="control-note">Outside the work folder: {blocked}</p>}
+      {why && <p className="control-note">Why it's asking: {why}</p>}
+      {live && !denying && (
         <div className="control-actions">
           <button
             type="button"
-            className="primary"
+            className={defaultNo ? "" : "primary"}
             disabled={busy}
             onClick={() => answer({ kind: "permission", behavior: "allow" })}
           >
@@ -112,77 +231,153 @@ function PermissionBody({ c, live, busy, answer }: BodyProps) {
               type="button"
               disabled={busy}
               onClick={() => answer({ kind: "permission", behavior: "allow", always: true })}
+              title="Don't ask again for this in this session"
             >
               Always allow
             </button>
           ) : null}
-          <button type="button" disabled={busy} onClick={() => answer({ kind: "permission", behavior: "deny" })}>
-            Deny
+          <button type="button" className={defaultNo ? "primary" : ""} disabled={busy} onClick={() => setDenying(true)}>
+            Deny…
           </button>
+        </div>
+      )}
+      {live && denying && (
+        <div className="control-deny">
+          <input
+            type="text"
+            placeholder="Tell Claude why, or what to do instead (optional)"
+            aria-label="Reason for denying"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <div className="control-actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => answer({ kind: "permission", behavior: "deny", message: reason.trim() || undefined })}
+            >
+              Deny
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                answer({ kind: "permission", behavior: "deny", message: reason.trim() || undefined, interrupt: true })
+              }
+            >
+              Deny and stop
+            </button>
+            <button type="button" className="linkbtn" onClick={() => setDenying(false)}>
+              Back
+            </button>
+          </div>
         </div>
       )}
     </>
   );
 }
 
-function QuestionBody({ c, live, busy, answer }: BodyProps) {
+// ---------- question ----------
+
+function QuestionCard({ c, live, busy, answer }: CardProps) {
   const questions = (Array.isArray(c.input.questions) ? c.input.questions : []) as Question[];
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
-  const toggle = (q: Question, label: string) =>
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [focus, setFocus] = useState<Record<string, string>>({});
+  const toggle = (q: Question, label: string) => {
+    setFocus((f) => ({ ...f, [q.question]: label }));
     setPicked((p) => {
       const cur = p[q.question] ?? [];
       const next = q.multiSelect ? (cur.includes(label) ? cur.filter((l) => l !== label) : [...cur, label]) : [label];
       return { ...p, [q.question]: next };
     });
+  };
   const answers = Object.fromEntries(
-    questions.map((q) => [
-      q.question,
-      [...(picked[q.question] ?? []), ...(other[q.question]?.trim() ? [other[q.question]?.trim()] : [])].join(", "),
-    ]),
+    questions.map((q) => {
+      const typed = other[q.question]?.trim();
+      return [q.question, [...(picked[q.question] ?? []), ...(typed ? [typed] : [])].join(", ")];
+    }),
+  );
+  const annotations = Object.fromEntries(
+    Object.entries(notes)
+      .filter(([, v]) => v.trim())
+      .map(([k, v]) => [k, { notes: v.trim() }]),
   );
   const complete = questions.every((q) => answers[q.question]);
+  const given = c.response?.kind === "question" && "answers" in c.response ? c.response.answers : null;
+
   return (
     <>
-      {questions.map((q) => (
-        <fieldset key={q.question} className="control-q">
-          <legend>
-            {q.header && <span className="chip">{q.header}</span>} {q.question}
-          </legend>
-          <div className="control-options" hidden={!live}>
-            {q.options.map((o) => (
-              <button
-                key={o.label}
-                type="button"
-                className={(picked[q.question] ?? []).includes(o.label) ? "on" : ""}
-                aria-pressed={(picked[q.question] ?? []).includes(o.label)}
-                disabled={!live || busy}
-                onClick={() => toggle(q, o.label)}
-                title={o.description}
-              >
-                <b>{o.label}</b>
-                {o.description && <span>{o.description}</span>}
-              </button>
-            ))}
-          </div>
-          {live && (
-            <input
-              type="text"
-              placeholder="Other…"
-              aria-label={`Other answer to: ${q.question}`}
-              value={other[q.question] ?? ""}
-              onChange={(e) => setOther((o) => ({ ...o, [q.question]: e.target.value }))}
-            />
-          )}
-        </fieldset>
-      ))}
+      <Head kind="Question" title={questions.length > 1 ? `${questions.length} questions` : "Claude has a question"} />
+      {questions.map((q, qi) => {
+        const preview = q.options.find((o) => o.label === focus[q.question])?.preview;
+        return (
+          <fieldset key={q.question} className="control-q">
+            <legend>
+              {q.header && <span className="chip">{q.header}</span>} {questions.length > 1 && `${qi + 1}. `}
+              {q.question}
+            </legend>
+            {live ? (
+              <>
+                <div className="control-options">
+                  {q.options.map((o) => {
+                    const on = (picked[q.question] ?? []).includes(o.label);
+                    return (
+                      <button
+                        key={o.label}
+                        type="button"
+                        className={`${on ? "on" : ""}${q.multiSelect ? " multi" : ""}`}
+                        aria-pressed={on}
+                        disabled={busy}
+                        onClick={() => toggle(q, o.label)}
+                        onFocus={() => setFocus((f) => ({ ...f, [q.question]: o.label }))}
+                        onMouseEnter={() => o.preview && setFocus((f) => ({ ...f, [q.question]: o.label }))}
+                      >
+                        <b>{o.label}</b>
+                        {o.description && <span>{o.description}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                {preview && <pre className="control-preview">{preview}</pre>}
+                <input
+                  type="text"
+                  placeholder={q.multiSelect ? "Something else (added to your picks)" : "Something else…"}
+                  aria-label={`Other answer to: ${q.question}`}
+                  value={other[q.question] ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setOther((o) => ({ ...o, [q.question]: v }));
+                    if (v && !q.multiSelect) setPicked((p) => ({ ...p, [q.question]: [] }));
+                  }}
+                />
+                <details className="control-note-box">
+                  <summary>Add a note</summary>
+                  <textarea
+                    rows={2}
+                    aria-label={`Note for: ${q.question}`}
+                    value={notes[q.question] ?? ""}
+                    onChange={(e) => setNotes((n) => ({ ...n, [q.question]: e.target.value }))}
+                  />
+                </details>
+              </>
+            ) : (
+              given && <div className="control-given">{given[q.question] || "No answer"}</div>
+            )}
+          </fieldset>
+        );
+      })}
       {live && (
         <div className="control-actions">
           <button
             type="button"
             className="primary"
             disabled={busy || !complete}
-            onClick={() => answer({ kind: "question", answers })}
+            onClick={() =>
+              answer({ kind: "question", answers, ...(Object.keys(annotations).length ? { annotations } : {}) })
+            }
           >
             Answer
           </button>
@@ -195,16 +390,44 @@ function QuestionBody({ c, live, busy, answer }: BodyProps) {
   );
 }
 
-function PlanBody({ c, live, busy, answer }: BodyProps) {
+// ---------- plan ----------
+
+function PlanCard({ c, live, busy, answer }: CardProps) {
+  const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const plan = str(c.input.plan);
   return (
     <>
-      <pre className="control-plan">{String(c.input.plan ?? "")}</pre>
-      {live && (
-        <>
-          <input
-            type="text"
-            placeholder="What should change? (optional)"
+      <Head kind="Plan" title="Claude's plan, for your approval" />
+      <Markdown text={plan} className="control-md control-plan" />
+      {live && !revising && (
+        <div className="control-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => answer({ kind: "plan", approve: true, mode: "default" })}
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => answer({ kind: "plan", approve: true, mode: "acceptEdits" })}
+            title="Approve, and let file edits go ahead without asking"
+          >
+            Approve, auto-accept edits
+          </button>
+          <button type="button" disabled={busy} onClick={() => setRevising(true)}>
+            Keep planning…
+          </button>
+        </div>
+      )}
+      {live && revising && (
+        <div className="control-deny">
+          <textarea
+            rows={3}
+            placeholder="What should change?"
             aria-label="Plan feedback"
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
@@ -214,35 +437,27 @@ function PlanBody({ c, live, busy, answer }: BodyProps) {
               type="button"
               className="primary"
               disabled={busy}
-              onClick={() => answer({ kind: "plan", approve: true, mode: "default" })}
-            >
-              Approve
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => answer({ kind: "plan", approve: true, mode: "acceptEdits" })}
-            >
-              Approve, auto-accept edits
-            </button>
-            <button
-              type="button"
-              disabled={busy}
               onClick={() => answer({ kind: "plan", approve: false, feedback: feedback.trim() || undefined })}
             >
-              Keep planning
+              Send back
+            </button>
+            <button type="button" className="linkbtn" onClick={() => setRevising(false)}>
+              Back
             </button>
           </div>
-        </>
+        </div>
       )}
     </>
   );
 }
 
-function ElicitationBody({ c, live, busy, answer }: BodyProps) {
+// ---------- MCP elicitation (forms arrive in P5) ----------
+
+function ElicitationCard({ c, live, busy, answer }: CardProps) {
   const url = typeof c.meta.url === "string" && /^https?:\/\//.test(c.meta.url) ? c.meta.url : null;
   return (
     <>
+      <Head kind="Input requested" title={`${str(c.meta.serverName) || "An MCP server"} needs input`} />
       {c.meta.message ? <p className="control-note">{String(c.meta.message)}</p> : null}
       {url && (
         <a href={url} target="_blank" rel="noopener noreferrer" className="control-link">

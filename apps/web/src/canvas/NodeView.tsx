@@ -24,7 +24,7 @@ function classFor(n: SceneNode): string {
     case "source":
       return `source ${n.status}`;
     case "call":
-      return `call k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}`;
+      return `call${n.waiting ? " gate" : ""} k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}`;
     case "turn":
       return `turnhead${n.current ? " current" : ""}`;
     case "figure":
@@ -52,6 +52,19 @@ export const CALL_GLYPH: Record<CallKind, GlyphName> = {
 
 const connectorName = (server: string) => server.replace(/^claude[._ ]?ai[._ ]/i, "").replace(/[_-]+/g, " ");
 
+/** Plan text for a small card: markdown markers dropped, lines kept. */
+const plainPlan = (md: string) =>
+  md
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/^\s*[-*•]\s+/, "• ")
+        .replace(/\*\*|`/g, ""),
+    )
+    .filter((l) => l.trim())
+    .join("\n");
+
 function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
   const x = n.extra;
   const status =
@@ -62,22 +75,23 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
           ? `running · ${n.elapsedS}s`
           : "running…"
       : n.out || n.detail;
-  const badge =
-    n.permission === "denied" ? (
-      <span className="tag no">denied</span>
-    ) : n.kind === "effect" ? (
-      <span className="tag">changes files</span>
-    ) : n.kind === "integration" && n.server ? (
-      <span className="tag" title={n.server}>
-        {connectorName(n.server)}
-      </span>
-    ) : n.kind === "skill" ? (
-      <span className="tag">skill</span>
-    ) : n.kind === "agent" ? (
-      <span className="tag">sub-agent</span>
-    ) : n.permission === "allowed" ? (
-      <span className="tag yes">approved</span>
-    ) : null;
+  const badge = n.waiting ? (
+    <span className="tag wait">waiting for you</span>
+  ) : n.permission === "denied" ? (
+    <span className="tag no">denied</span>
+  ) : n.kind === "effect" ? (
+    <span className="tag">changes files</span>
+  ) : n.kind === "integration" && n.server ? (
+    <span className="tag" title={n.server}>
+      {connectorName(n.server)}
+    </span>
+  ) : n.kind === "skill" ? (
+    <span className="tag">skill</span>
+  ) : n.kind === "agent" ? (
+    <span className="tag">sub-agent</span>
+  ) : n.permission === "allowed" ? (
+    <span className="tag yes">approved</span>
+  ) : null;
   return (
     <>
       <div className="top">
@@ -114,7 +128,9 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
             </div>
           </div>
         ))}
-      {x?.type === "plan" && <div className={`plantext${x.approved === false ? " rejected" : ""}`}>{x.plan}</div>}
+      {x?.type === "plan" && (
+        <div className={`plantext${x.approved === false ? " rejected" : ""}`}>{plainPlan(x.plan)}</div>
+      )}
       {x?.type === "command" && <code className="cmd">{x.command}</code>}
       {x?.type === "diff" && n.status !== "pending" ? (
         <div className="out">

@@ -12,19 +12,54 @@ const strip = (ev: AgentEvent): AgentEvent => {
   return rest as AgentEvent;
 };
 
-export function fakeRuntime(recording: AgentEvent[], { speed = 2 }: { speed?: number } = {}): Runtime {
+interface Recording {
+  turns: AgentEvent[][];
+  controls: Map<string, ArgusControlRequest>;
+  /** whether the recorded user said no, by tool_use id */
+  deniedInRecording: Set<string>;
+}
+
+function prepare(recording: AgentEvent[]): Recording {
   const controls = new Map<string, ArgusControlRequest>();
+  const toolOf = new Map<string, string>();
+  const deniedInRecording = new Set<string>();
   const turns: AgentEvent[][] = [[]];
   for (const ev of recording) {
     if (isArgus(ev)) {
-      if (ev.subtype === "control_request" && ev.tool_use_id) controls.set(ev.tool_use_id, ev);
+      if (ev.subtype === "control_request" && ev.tool_use_id) {
+        controls.set(ev.tool_use_id, ev);
+        toolOf.set(ev.id, ev.tool_use_id);
+      }
+      if (ev.subtype === "control_response" && toolOf.has(ev.id)) {
+        const r = ev.response;
+        const no =
+          (r.kind === "permission" && r.behavior === "deny") ||
+          (r.kind === "question" && "dismissed" in r) ||
+          (r.kind === "plan" && !r.approve);
+        if (no) deniedInRecording.add(toolOf.get(ev.id) as string);
+      }
       continue;
     }
     if (ev.type === "stream_event") continue;
     turns.at(-1)?.push(ev);
     if (ev.type === "result") turns.push([]);
   }
-  const recorded = turns.filter((t) => t.length);
+  return { turns: turns.filter((t) => t.length), controls, deniedInRecording };
+}
+
+/**
+ * `recordings` is one recording, or several by name. With several, a session plays the one whose name
+ * appears in its first message ("plan-approve: add a changelog"), else the first.
+ */
+export function fakeRuntime(
+  recordings: AgentEvent[] | Record<string, AgentEvent[]>,
+  { speed = 2 }: { speed?: number } = {},
+): Runtime {
+  const byName = new Map(
+    Object.entries(Array.isArray(recordings) ? { default: recordings } : recordings).map(([k, v]) => [k, prepare(v)]),
+  );
+  const pick = (text: string): Recording =>
+    byName.get([...byName.keys()].find((k) => text.includes(k)) ?? "") ?? (byName.values().next().value as Recording);
 
   return {
     name: "fake",
@@ -41,12 +76,15 @@ export function fakeRuntime(recording: AgentEvent[], { speed = 2 }: { speed?: nu
           });
         });
 
+      let rec: Recording | null = null;
+
       async function* play(): AsyncGenerator<AgentEvent> {
         let i = 0;
-        for await (const _msg of input as AsyncIterable<SDKUserMessage>) {
+        for await (const msg of input as AsyncIterable<SDKUserMessage>) {
           abort = new AbortController();
           interrupted = false;
-          const turn = recorded[i++] ?? synthetic();
+          rec ??= pick(typeof msg.message.content === "string" ? msg.message.content : "");
+          const turn = rec.turns[i++] ?? synthetic();
           let last = turn[0]?._t ?? 0;
           let skipToResult = false;
           for (const ev of turn) {
@@ -56,16 +94,15 @@ export function fakeRuntime(recording: AgentEvent[], { speed = 2 }: { speed?: nu
             await sleep((t - last) / speed);
             last = t;
             if (interrupted) break;
+            // like the SDK: the call arrives first, then the agent waits on the user for it
+            yield strip(ev);
             if (ev.type === "assistant") {
               const denied = await askFor(ev);
               if (denied) {
-                yield strip(ev);
                 yield denied;
                 skipToResult = true;
-                continue;
               }
             }
-            yield strip(ev);
           }
           if (interrupted)
             yield {
@@ -77,13 +114,17 @@ export function fakeRuntime(recording: AgentEvent[], { speed = 2 }: { speed?: nu
         }
       }
 
-      /** Re-asks any recorded control for this message's tool calls. Returns a denial tool_result, or null. */
+      /**
+       * Re-asks any recorded control for this message's tool calls. The recording carries on if the user
+       * answers the way the recorded user did; if they say no where the recording said yes, the turn is cut
+       * short with a denial tool_result.
+       */
       async function askFor(ev: AgentEvent): Promise<AgentEvent | null> {
         const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
         if (!Array.isArray(blocks)) return null;
         for (const b of blocks) {
           if (b.type !== "tool_use") continue;
-          const req = controls.get(String(b.id));
+          const req = rec?.controls.get(String(b.id));
           if (!req) continue;
           const res = await canUseTool(
             String(b.name),
@@ -96,7 +137,7 @@ export function fakeRuntime(recording: AgentEvent[], { speed = 2 }: { speed?: nu
               ...(req.meta ?? {}),
             } as Parameters<typeof canUseTool>[2],
           );
-          if (res?.behavior === "deny")
+          if (res?.behavior === "deny" && !rec?.deniedInRecording.has(String(b.id)))
             return {
               type: "user",
               parent_tool_use_id: null,
@@ -117,6 +158,7 @@ export function fakeRuntime(recording: AgentEvent[], { speed = 2 }: { speed?: nu
         },
         setPermissionMode: async () => {},
         setModel: async () => {},
+        supportedModels: async () => FAKE_MODELS,
         close: () => {
           interrupted = true;
           abort.abort();
@@ -125,6 +167,13 @@ export function fakeRuntime(recording: AgentEvent[], { speed = 2 }: { speed?: nu
     },
   };
 }
+
+const FAKE_MODELS = [
+  { value: "default", displayName: "Default", description: "The recording's own model" },
+  { value: "opus", displayName: "Opus" },
+  { value: "sonnet", displayName: "Sonnet" },
+  { value: "haiku", displayName: "Haiku" },
+];
 
 function synthetic(): AgentEvent[] {
   return [

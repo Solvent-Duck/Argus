@@ -122,6 +122,8 @@ export type SceneNode = Base &
         server?: string;
         extra?: CallExtra;
         permission?: Work["permission"];
+        /** control id the agent is waiting on for this call */
+        waiting?: string;
         elapsedS?: number;
       }
     | { type: "figure"; label: string; value: string; trace: FigureTrace }
@@ -502,6 +504,7 @@ export class SceneBuilder {
                 ...(w.server ? { server: w.server } : {}),
                 ...(w.extra ? { extra: w.extra } : {}),
                 ...(w.permission ? { permission: w.permission } : {}),
+                ...(w.waiting ? { waiting: w.waiting } : {}),
                 ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
               },
               { x, y, w: WIDTH.call, h },

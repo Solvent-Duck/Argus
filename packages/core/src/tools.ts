@@ -205,7 +205,7 @@ const BUILTINS: Record<string, Descriptor> = {
   Write: {
     role: "call",
     kind: "effect",
-    label: (i) => `Wrote ${basename(i.file_path)}`,
+    label: (i) => `Write ${basename(i.file_path)}`,
     detail: (i) => str(i.file_path),
     extra: (i) => ({
       type: "diff",
@@ -228,7 +228,7 @@ const BUILTINS: Record<string, Descriptor> = {
   Edit: {
     role: "call",
     kind: "effect",
-    label: (i) => `Edited ${basename(i.file_path)}`,
+    label: (i) => `Edit ${basename(i.file_path)}`,
     detail: (i) => str(i.file_path),
     result: (r, i) => {
       const { added, removed } = patchStats(obj(r.structured).structuredPatch);
@@ -238,7 +238,7 @@ const BUILTINS: Record<string, Descriptor> = {
   NotebookEdit: {
     role: "call",
     kind: "effect",
-    label: (i) => `Edited ${basename(i.notebook_path)}`,
+    label: (i) => `Edit ${basename(i.notebook_path)}`,
     detail: (i) => str(i.notebook_path),
   },
   TodoWrite: {

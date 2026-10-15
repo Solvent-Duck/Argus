@@ -14,6 +14,7 @@ export const sdkRuntime: Runtime = {
         model: o.model,
         permissionMode: o.permissionMode,
         allowedTools: o.allowedTools,
+        ...(o.effort ? { effort: o.effort } : {}),
         systemPrompt: o.appendSystemPrompt
           ? { type: "preset", preset: "claude_code", append: o.appendSystemPrompt }
           : { type: "preset", preset: "claude_code" },
@@ -34,6 +35,12 @@ export const sdkRuntime: Runtime = {
       },
       setPermissionMode: (mode) => q.setPermissionMode(mode),
       setModel: (model) => q.setModel(model),
+      supportedModels: async () =>
+        (await q.supportedModels()).map((m) => ({
+          value: m.value,
+          displayName: m.displayName,
+          description: m.description,
+        })),
       close: () => q.close(),
     };
   },

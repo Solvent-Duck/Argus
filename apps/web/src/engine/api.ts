@@ -1,6 +1,6 @@
 // Bridge API client. Every write carries the per-process token from /api/token.
 
-import type { ControlResponse, Priority } from "@argus/core";
+import type { ControlResponse, EffortName, PermissionModeName, Priority } from "@argus/core";
 
 let token: Promise<string> | null = null;
 
@@ -25,10 +25,28 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+export interface SessionSettings {
+  permissionMode?: PermissionModeName;
+  model?: string;
+  effort?: EffortName;
+}
+export interface ModelChoice {
+  value: string;
+  displayName: string;
+  description?: string;
+}
+
 export const api = {
-  startSession: (prompt: string) => post<{ id: string }>("/api/sessions", { prompt }),
+  startSession: (prompt: string, settings: SessionSettings = {}) =>
+    post<{ id: string }>("/api/sessions", { prompt, ...settings }),
   send: (id: string, text: string, priority: Priority = "next") =>
-    post<{ turn: number }>(`/api/sessions/${id}/messages`, { text, priority }),
+    post<{ turn: number } | { queued: string }>(`/api/sessions/${id}/messages`, { text, priority }),
+  cancelQueued: (id: string, queueId: string) => post(`/api/sessions/${id}/queue/${queueId}/cancel`),
+  settings: (id: string, settings: Omit<SessionSettings, "effort">) => post(`/api/sessions/${id}/settings`, settings),
+  models: async (id: string): Promise<ModelChoice[]> => {
+    const r = await fetch(`/api/sessions/${id}/models`);
+    return r.ok ? r.json() : [];
+  },
   interrupt: (id: string) => post(`/api/sessions/${id}/interrupt`),
   close: (id: string) => post(`/api/sessions/${id}/close`),
   respond: (id: string, controlId: string, response: ControlResponse) =>

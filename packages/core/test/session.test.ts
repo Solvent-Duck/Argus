@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { apply, buildScene, freshState, parseJsonl, Timeline, upgradeEvent } from "../src/index.ts";
-import { questionSession } from "./fixture.ts";
+import { loadSession, questionSession } from "./fixture.ts";
 
 describe("v2 session recording", () => {
   const S = freshState();
@@ -64,5 +64,31 @@ describe("protocol", () => {
     expect(tl.append({ type: "argus", subtype: "turn", turn: 1, text: "a", seq: 1, _t: 0 })).toBe(true);
     expect(tl.append({ type: "argus", subtype: "turn", turn: 1, text: "a", seq: 1, _t: 0 })).toBe(false);
     expect(tl.state.turns).toBe(1);
+  });
+});
+
+describe("recorded control flows", () => {
+  it("permission-queue: one write allowed, the other denied, a queued follow-up as turn 2", () => {
+    const S = freshState();
+    for (const ev of loadSession("permission-queue")) apply(S, ev);
+    const perms = [...S.controls.values()].filter((c) => c.kind === "permission");
+    expect(perms.map((c) => c.response?.kind === "permission" && c.response.behavior)).toEqual([
+      "allow",
+      "deny",
+      "deny",
+    ]);
+    const writes = S.work.filter((w) => w.tool === "Write");
+    expect(writes.map((w) => w.permission)).toEqual(["allowed", "denied", "denied"]);
+    expect(writes.every((w) => !w.waiting)).toBe(true);
+    expect(S.turns).toBe(2);
+    expect(S.chat.some((m) => m.kind === "queued")).toBe(false);
+  });
+
+  it("plan-approve: the plan is approved and the mode switches to accept edits", () => {
+    const S = freshState();
+    for (const ev of loadSession("plan-approve")) apply(S, ev);
+    const plan = S.work.find((w) => w.kind === "plan" && w.tool === "ExitPlanMode");
+    expect(plan?.extra).toMatchObject({ type: "plan", approved: true });
+    expect(S.capabilities?.permissionMode).toBe("acceptEdits");
   });
 });

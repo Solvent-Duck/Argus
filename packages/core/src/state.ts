@@ -87,6 +87,8 @@ export interface Work {
   extra?: CallExtra;
   /** set when the call needed the user's permission */
   permission?: "pending" | "allowed" | "denied";
+  /** id of the control request the agent is blocked on for this call, while unanswered */
+  waiting?: string;
   /** seconds elapsed, from tool_progress, while running */
   elapsedS?: number;
 }
@@ -106,6 +108,7 @@ export interface Thought {
 }
 export type ChatItem =
   | { kind: "user"; text: string; turn: number }
+  | { kind: "queued"; id: string; text: string }
   | { kind: "text" | "answer"; text: string }
   | { kind: "control"; id: string };
 export interface Control {
@@ -125,6 +128,8 @@ export interface Capabilities {
   skills: string[];
   commands: string[];
   permissionMode: string;
+  model: string;
+  effort: string;
 }
 export interface Todo {
   text: string;
@@ -237,7 +242,11 @@ export function apply(S: RunState, ev: AgentEvent): void {
       mcpServers: Array.isArray(init.mcp_servers) ? init.mcp_servers : [],
       skills: Array.isArray(init.skills) ? init.skills : [],
       commands: Array.isArray(init.slash_commands) ? init.slash_commands : [],
-      permissionMode: typeof init.permissionMode === "string" ? init.permissionMode : "",
+      // settings changed from the UI win over the init that follows them
+      permissionMode:
+        S.capabilities?.permissionMode || (typeof init.permissionMode === "string" ? init.permissionMode : ""),
+      model: typeof init.model === "string" ? init.model : "",
+      effort: S.capabilities?.effort ?? "",
     };
     return;
   }
@@ -262,6 +271,11 @@ export function apply(S: RunState, ev: AgentEvent): void {
     else if (result) S.chat.push({ kind: "answer", text: stripMarkers(result) });
     registerFigures(S, result, t);
     S.cursor = "chat";
+    return;
+  }
+  if (ev.type === "system" && ev.subtype === "status") {
+    const mode = (ev as { permissionMode?: unknown }).permissionMode;
+    if (typeof mode === "string" && S.capabilities) S.capabilities = { ...S.capabilities, permissionMode: mode };
     return;
   }
   if (ev.type === "tool_progress") {
@@ -297,11 +311,35 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
     case "turn":
       S.turns++;
       S.prompt = ev.text;
+      if (ev.queued) S.chat = S.chat.filter((m) => !(m.kind === "queued" && m.id === ev.queued));
       S.chat.push({ kind: "user", text: ev.text, turn: S.turns });
       S.phase = "gather";
       S.startedAt = t;
       S.endedAt = null;
       S.error = null;
+      return;
+    case "queued":
+      S.chat.push({ kind: "queued", id: ev.id, text: ev.text });
+      return;
+    case "dequeued":
+      S.chat = S.chat.filter((m) => !(m.kind === "queued" && m.id === ev.id));
+      return;
+    case "settings":
+      S.capabilities = {
+        ...(S.capabilities ?? {
+          tools: [],
+          mcpServers: [],
+          skills: [],
+          commands: [],
+          permissionMode: "",
+          model: "",
+          effort: "",
+        }),
+        ...(ev.permissionMode ? { permissionMode: ev.permissionMode } : {}),
+        ...(ev.model ? { model: ev.model } : {}),
+        ...(ev.effort ? { effort: ev.effort } : {}),
+      };
+      if (ev.model) S.model = ev.model;
       return;
     case "session":
       S.session = { id: ev.id, status: ev.state };
@@ -322,6 +360,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       S.chat.push({ kind: "control", id: ev.id });
       linkControl(S, ev.tool_use_id, (w) => {
         if (ev.kind === "permission") w.permission = "pending";
+        w.waiting = ev.id;
       });
       return;
     case "control_response": {
@@ -331,6 +370,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         c.response = ev.response;
         const r = ev.response;
         linkControl(S, c.toolUseId, (w) => {
+          delete w.waiting;
           if (r.kind === "permission") w.permission = r.behavior === "allow" ? "allowed" : "denied";
           else if (r.kind === "question" && "answers" in r && w.extra?.type === "questions")
             w.extra = { ...w.extra, answers: r.answers };
@@ -344,6 +384,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       if (c && c.status === "pending") {
         c.status = "cancelled";
         linkControl(S, c.toolUseId, (w) => {
+          delete w.waiting;
           if (w.permission === "pending") w.permission = "denied";
         });
       }

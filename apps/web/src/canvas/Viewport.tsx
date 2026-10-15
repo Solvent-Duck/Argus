@@ -1,6 +1,7 @@
 import type { Bounds } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { currentScene, play } from "../engine/player.ts";
+import { revealControl } from "../chat/reveal.ts";
+import { currentScene, play, timeline } from "../engine/player.ts";
 import { get, set, setHighlight, useApp } from "../engine/store.ts";
 import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
@@ -139,12 +140,15 @@ export function Viewport() {
     }
     const n = nodeAt(e.target);
     set({ selected: n && n.type !== "colhead" ? n.id : null });
+    // a card the agent is blocked on: take the user to its question or approval in the chat
+    if (n?.type === "call" && n.waiting) revealControl(n.waiting);
   };
   const onDoubleClick = (e: React.MouseEvent) => {
     if (nodeAt(e.target)) zoomToSelection();
   };
 
   const showCta = !playing && mode !== "live" && total > 0 && vt >= total;
+  const waiting = mode === "live" ? [...timeline.state.controls.values()].filter((c) => c.status === "pending") : [];
 
   return (
     <section
@@ -172,6 +176,14 @@ export function Viewport() {
       />
       <Legend />
       <Inspector />
+      {waiting.length > 0 && (
+        <div className="waiting-banner" role="status">
+          {waiting.length === 1 ? "Claude is waiting for you" : `Claude is waiting on ${waiting.length} answers`}
+          <button type="button" onClick={() => revealControl(waiting[0]?.id ?? "")}>
+            Review
+          </button>
+        </div>
+      )}
       {showCta && (
         <button id="playcta" type="button" onClick={play}>
           <Glyph name="replay" />

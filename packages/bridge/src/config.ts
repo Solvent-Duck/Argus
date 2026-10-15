@@ -8,7 +8,7 @@ export interface Config {
   port: number;
   host: string;
   runtime: "sdk" | "fake";
-  /** fake runtime: the recording to replay, and how much faster than recorded */
+  /** fake runtime: a recording or a folder of them to replay, and how much faster than recorded */
   scenario: string;
   fakeSpeed: number;
   model: string | undefined;
@@ -54,9 +54,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     port: Number(opt("--port", env.PORT || "8787")),
     host: opt("--host", "127.0.0.1"),
     runtime: fake ? "fake" : "sdk",
-    scenario: resolve(
-      opt("--scenario", env.ARGUS_SCENARIO || join(REPO_ROOT, "fixtures/sessions/question-multiturn.jsonl")),
-    ),
+    scenario: resolve(opt("--scenario", env.ARGUS_SCENARIO || join(REPO_ROOT, "fixtures/sessions"))),
     fakeSpeed: Number(opt("--speed", env.ARGUS_FAKE_SPEED || "2")),
     model: opt("--model", env.ARGUS_MODEL || "") || undefined,
     permissionMode: mode,
