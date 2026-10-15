@@ -104,10 +104,21 @@ interface Base extends Rect {
   turn?: number;
   /** "main", or the sub-agent call it ran inside */
   scope?: string;
+  /** tokens this step consumed: what a result added to the context, or a thought's output */
+  tokens?: number;
 }
 export type SceneNode = Base &
   (
-    | { type: "goal"; prompt: string; phase: Phase; model: string; elapsedMs: number | null; turns: number }
+    | {
+        type: "goal";
+        prompt: string;
+        phase: Phase;
+        model: string;
+        elapsedMs: number | null;
+        turns: number;
+        /** output tokens over the run, and the latest context size */
+        usage: { output: number; context: number };
+      }
     | { type: "colhead"; label: string }
     | { type: "turn"; n: number; text: string; current: boolean }
     | { type: "query"; label: string; status: Status; tool: string }
@@ -171,7 +182,37 @@ export interface Scene {
   bands: { turn: number; y: number; h: number }[];
   /** x origin and column count of each lane, widest band wins */
   lanes: Record<LaneName, { x: number; cols: number }>;
+  /** the area of active work: the cursor's lane, near the cursor, within its turn. The whole run when idle. */
+  focus: Bounds;
 }
+
+/** Figure values are 24px mono: about 14 characters fit a line of the card. Long values wrap, up to 3 lines. */
+const FIGURE_CHARS_PER_LINE = 14;
+const FIGURE_LINE = 27;
+export const FIGURE_MAX_LINES = 3;
+
+/** How many lines a figure's value wraps to, breaking at spaces the way the browser does. */
+export function figureLines(value: string): number {
+  let lines = 1;
+  let len = 0;
+  for (const word of value.trim().split(/\s+/)) {
+    // a word longer than a line still takes whole lines of its own
+    const w = word.length;
+    if (len === 0) len = w;
+    else if (len + 1 + w <= FIGURE_CHARS_PER_LINE) len += 1 + w;
+    else {
+      lines++;
+      len = w;
+    }
+    while (len > FIGURE_CHARS_PER_LINE) {
+      lines++;
+      len -= FIGURE_CHARS_PER_LINE;
+    }
+  }
+  return Math.min(lines, FIGURE_MAX_LINES);
+}
+
+export const figureHeight = (value: string): number => 76 + (figureLines(value) - 1) * FIGURE_LINE;
 
 /** Card height by kind, so layout and DOM agree; the renderer sets it explicitly and clips overflow. */
 export function callHeight(w: Pick<Work, "kind" | "extra">): number {
@@ -345,6 +386,7 @@ export class SceneBuilder {
       model: S.model,
       elapsedMs: S.phase === "done" && S.endedAt != null ? S.endedAt - S.startedAt : null,
       turns: S.turns,
+      usage: { output: S.tokens.output, context: S.tokens.context },
     });
     for (const [id, lane, label] of HEADS)
       if (lanes[lane].cols)
@@ -353,15 +395,17 @@ export class SceneBuilder {
     const byId = new Map(nodes.map((n) => [n.id, n]));
     this.addThoughts(S, vt, nodes, byId);
     const bounds = contentBounds(nodes, S);
+    const cursor = cursorPos(S, byId, bounds);
     return {
       nodes,
       edges: buildEdges(S, byId),
       byId,
       index: new SpatialIndex(nodes.filter((n) => n.type !== "thought")),
-      cursor: cursorPos(S, byId, bounds),
+      cursor,
       bounds,
       bands,
       lanes,
+      focus: focusBounds(S, cursor, bounds, bands, lanes),
     };
   }
 
@@ -489,6 +533,7 @@ export class SceneBuilder {
                   urls: [],
                   results: q.results.length,
                   read: read.length,
+                  ...(q.tokens ? { tokens: q.tokens } : {}),
                   summary: q.summary,
                 },
                 { x: x + 12, y: y + 37, w: 200, h: 12 },
@@ -517,6 +562,7 @@ export class SceneBuilder {
               title: s.title,
               status: s.status,
               origin: originBadge(s.domain, s.origin),
+              ...(s.tokens ? { tokens: s.tokens } : {}),
             },
             { x, y, w: WIDTH.src, h: 54 },
           );
@@ -571,6 +617,7 @@ export class SceneBuilder {
                 ...(w.permission ? { permission: w.permission } : {}),
                 ...(w.waiting ? { waiting: w.waiting } : {}),
                 ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
+                ...(w.tokens ? { tokens: w.tokens } : {}),
               },
               { x, y, w: WIDTH.call, h },
             ),
@@ -582,7 +629,7 @@ export class SceneBuilder {
     const results: (Unit & { t: number })[] = [
       ...items.figures.map((f) => ({
         t: f.t,
-        h: 76,
+        h: figureHeight(f.value),
         emit: (x: number, y: number) => {
           const trace = figureTrace(S, f);
           add(
@@ -595,7 +642,7 @@ export class SceneBuilder {
               value: f.value,
               trace,
             },
-            { x, y, w: WIDTH.figure, h: 76 },
+            { x, y, w: WIDTH.figure, h: figureHeight(f.value) },
           );
         },
       })),
@@ -649,6 +696,7 @@ export class SceneBuilder {
         urls: [],
         text: th.text,
         fresh,
+        ...(th.tokens ? { tokens: th.tokens } : {}),
         x: fresh ? bx : mx,
         y: fresh ? by : my,
         w: 0,
@@ -717,6 +765,52 @@ function buildEdges(S: RunState, byId: Map<string, SceneNode>): SceneEdge[] {
       );
     }
   return E;
+}
+
+/** Smallest focus area, so focusing zooms in a little rather than onto a single card. */
+export const FOCUS_MIN = { w: 960, h: 560 };
+const FOCUS_REACH = 280;
+
+/**
+ * Where the work is happening: the lane the cursor is in (all its columns), a window around the cursor within its
+ * turn, padded to at least FOCUS_MIN. Before anything happens, or while the cursor rests on the goal, the whole run.
+ */
+export function focusBounds(
+  S: RunState,
+  cursor: Scene["cursor"],
+  bounds: Bounds,
+  bands: Scene["bands"],
+  lanes: Scene["lanes"],
+): Bounds {
+  if (!cursor.visible || S.cursor === "goal" || !bands.length) return bounds;
+  // the lane under the cursor; past the last lane (an answer being written) is the results lane
+  const used = LANE_ORDER.filter((l) => lanes[l].cols > 0);
+  let lane = used[0];
+  for (const l of used) if (cursor.x >= lanes[l].x) lane = l;
+  if (!lane) return bounds;
+  const { x, cols } = lanes[lane];
+  const x1 = lane === "results" ? bounds.x1 : x + (cols - 1) * LANE[lane].pitch + LANE[lane].width;
+  const band = bands.find((b) => cursor.y >= b.y && cursor.y <= b.y + b.h) ?? bands.at(-1);
+  const top = Math.max(band?.y ?? bounds.y0, cursor.y - FOCUS_REACH);
+  const bottom = Math.min(band ? band.y + band.h : bounds.y1, cursor.y + FOCUS_REACH);
+  return grow({ x0: x, y0: top, x1, y1: Math.max(bottom, top + 1) }, FOCUS_MIN, bounds);
+}
+
+/** Pads `b` around its centre to at least `min`, then keeps it inside `within` where it fits. */
+function grow(b: Bounds, min: { w: number; h: number }, within: Bounds): Bounds {
+  const pad = (lo: number, hi: number, size: number, wlo: number, whi: number): [number, number] => {
+    const extra = Math.max(0, size - (hi - lo)) / 2;
+    let a = lo - extra;
+    let z = hi + extra;
+    if (z - a <= whi - wlo) {
+      if (a < wlo) [a, z] = [wlo, z + (wlo - a)];
+      if (z > whi) [a, z] = [a - (z - whi), whi];
+    }
+    return [a, z];
+  };
+  const [x0, x1] = pad(b.x0, b.x1, min.w, within.x0, within.x1);
+  const [y0, y1] = pad(b.y0, b.y1, min.h, within.y0, within.y1);
+  return { x0, y0, x1, y1 };
 }
 
 function cursorPos(S: RunState, byId: Map<string, SceneNode>, bounds: Bounds): Scene["cursor"] {

@@ -11,12 +11,16 @@ const THEME_LABEL: Record<Theme, string> = {
 export function CanvasControls({
   zoom,
   follow,
+  focus,
   onFit,
+  onFocus,
   onZoom,
 }: {
   zoom: number;
   follow: boolean;
+  focus: boolean;
   onFit: () => void;
+  onFocus: () => void;
   onZoom: (factor: number) => void;
 }) {
   const legendOpen = useApp((s) => s.legendOpen);
@@ -29,9 +33,18 @@ export function CanvasControls({
           type="button"
           onClick={onFit}
           title="Fit the whole run and follow new work (Shift+1)"
-          aria-pressed={follow}
+          aria-pressed={follow && !focus}
         >
-          {follow ? "Following" : "Fit"}
+          {follow && !focus ? "Following" : "Fit"}
+        </button>
+        <button
+          className="chipbtn"
+          type="button"
+          onClick={onFocus}
+          title="Zoom in on what the agent is doing now and follow it (Shift+3)"
+          aria-pressed={follow && focus}
+        >
+          Focus
         </button>
         {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar */}
         <div className="zoomgroup" role="group" aria-label="Zoom">

@@ -11,6 +11,7 @@ import {
   type ControlKind,
   type ControlResponse,
   isMessage,
+  type MessageUsage,
   type SessionStatus,
   type Stance,
   type ToolUseBlock,
@@ -39,6 +40,8 @@ export interface Query {
   doneT: number | null;
   turn: number;
   scope: string;
+  /** tokens its results added to the agent's context */
+  tokens?: number;
 }
 export interface Source {
   id: string;
@@ -60,6 +63,8 @@ export interface Source {
   scope: string;
   /** every fetch of this source */
   toolIds: string[];
+  /** tokens its pages added to the agent's context, over every fetch */
+  tokens?: number;
 }
 export interface Axis {
   id: string;
@@ -93,6 +98,8 @@ export interface Work {
   waiting?: string;
   /** seconds elapsed, from tool_progress, while running */
   elapsedS?: number;
+  /** tokens its result added to the agent's context */
+  tokens?: number;
 }
 export interface Figure {
   id: string;
@@ -118,6 +125,9 @@ export interface Thought {
   text: string;
   anchor: string;
   t: number;
+  /** the model call it came from, and that call's output tokens once known */
+  msg?: string;
+  tokens?: number;
 }
 export type ChatItem = { t: number } & (
   | { kind: "user"; text: string; turn: number; attachments?: AttachmentRef[] }
@@ -195,6 +205,7 @@ export interface RunState {
   cursor: string;
   /** number of events applied */
   seq: number;
+  tokens: TokenUsage;
   /** per-turn revision counters (index = turn); the scene reuses a turn's nodes until its counter moves */
   bandRev: number[];
 }
@@ -230,8 +241,84 @@ export function freshState(): RunState {
     tools: new Map(),
     cursor: "goal",
     seq: 0,
+    tokens: freshTokens(),
     bandRev: [],
   };
+}
+
+// ---------- tokens ----------
+
+/**
+ * Token accounting. The SDK reports usage per model call, not per step, so steps get theirs by attribution:
+ * a tool result's tokens are what it added to the context, measured as the growth of the next call's context
+ * (less the previous call's own output) and split between the results that arrived in between by their size.
+ * Until that next call, and where a call's final output is unknown, a result is estimated at 4 characters a token.
+ */
+export interface TokenUsage {
+  /** output tokens over the run */
+  output: number;
+  /** context size of the latest main-thread call */
+  context: number;
+  /** per main-thread call: its context size and output, and whether the output is final */
+  calls: Map<string, { context: number; output: number; final: boolean }>;
+  last: string | null;
+  /** main-thread results since the last call, waiting for the next call to measure them */
+  pending: { toolUseId: string; est: number }[];
+  /** what each tool result is currently credited with */
+  byTool: Map<string, number>;
+  /** whether the recording carries final per-call output counts (argus/usage) */
+  exact: boolean;
+}
+
+function freshTokens(): TokenUsage {
+  return { output: 0, context: 0, calls: new Map(), last: null, pending: [], byTool: new Map(), exact: false };
+}
+
+export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
+
+/** Credits a tool result with `n` tokens, replacing what it had. */
+function creditTool(S: RunState, toolUseId: string, n: number): void {
+  const tool = S.tools.get(toolUseId);
+  if (!tool) return;
+  const delta = n - (S.tokens.byTool.get(toolUseId) ?? 0);
+  S.tokens.byTool.set(toolUseId, n);
+  const add = <T extends { tokens?: number; turn: number }>(x: T | undefined) => {
+    if (!x) return;
+    x.tokens = Math.max(0, (x.tokens ?? 0) + delta);
+    touch(S, x.turn);
+  };
+  if (tool.kind === "query") add(S.queries.find((q) => q.id === tool.ref));
+  else if (tool.kind === "source") add(tool.url !== undefined ? S.srcByUrl.get(tool.url) : undefined);
+  else if (tool.kind === "work") add(S.workById.get(tool.ref));
+}
+
+/** A new main-thread call: measure what the results since the last one added, and start tracking this one. */
+function onCall(S: RunState, id: string, usage: MessageUsage | undefined): void {
+  const T = S.tokens;
+  if (T.calls.has(id)) return;
+  const context =
+    (usage?.input_tokens ?? 0) + (usage?.cache_read_input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0);
+  const prev = T.last ? T.calls.get(T.last) : undefined;
+  if (prev?.final && context > 0 && T.pending.length) {
+    const added = context - prev.context - prev.output;
+    const est = T.pending.reduce((a, p) => a + p.est, 0);
+    if (added > 0 && est > 0) for (const p of T.pending) creditTool(S, p.toolUseId, Math.round((added * p.est) / est));
+  }
+  T.pending = [];
+  T.calls.set(id, { context, output: usage?.output_tokens ?? 0, final: false });
+  T.last = id;
+  if (context > 0) T.context = context;
+}
+
+function onUsage(S: RunState, message: string, output: number): void {
+  const T = S.tokens;
+  T.exact = true;
+  const call = T.calls.get(message);
+  const before = call?.final ? call.output : 0;
+  if (call) Object.assign(call, { output, final: true });
+  T.output += output - before;
+  for (const th of S.thoughts) if (th.msg === message) th.tokens = output;
+  touch(S, curTurn(S));
 }
 
 /** The turn new items belong to. Recordings without turn events count as turn 1. */
@@ -280,6 +367,8 @@ export function apply(S: RunState, ev: AgentEvent): void {
     const result = typeof re.result === "string" ? re.result : "";
     if (re.is_error) S.error = result || "The run ended with an error.";
     if (typeof re.total_cost_usd === "number") S.costUsd = re.total_cost_usd;
+    // recordings without per-call counts still get the turn's output total
+    if (!S.tokens.exact && typeof re.usage?.output_tokens === "number") S.tokens.output += re.usage.output_tokens;
     // the answer is the last thing the agent said in this turn
     let last: ChatItem | undefined;
     for (let i = S.chat.length - 1; i >= 0; i--) {
@@ -315,16 +404,32 @@ export function apply(S: RunState, ev: AgentEvent): void {
   const blocks = ev.message.content;
   if (!Array.isArray(blocks)) return;
   const scope = typeof ev.parent_tool_use_id === "string" && ev.parent_tool_use_id ? ev.parent_tool_use_id : "main";
+  const msg = ev.type === "assistant" && typeof ev.message.id === "string" ? ev.message.id : undefined;
+  if (msg && scope === "main") onCall(S, msg, ev.message.usage);
   for (const b of blocks as ContentBlock[]) {
     if (ev.type === "assistant") {
-      if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking)
-        S.thoughts.push({ id: `t${S.thoughts.length}`, text: b.thinking, anchor: S.cursor, t });
-      else if (b.type === "text" && typeof b.text === "string" && b.text) {
+      if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking) {
+        const final = msg ? S.tokens.calls.get(msg) : undefined;
+        S.thoughts.push({
+          id: `t${S.thoughts.length}`,
+          text: b.thinking,
+          anchor: S.cursor,
+          t,
+          ...(msg ? { msg } : {}),
+          ...(final?.final ? { tokens: final.output } : {}),
+        });
+      } else if (b.type === "text" && typeof b.text === "string" && b.text) {
         // a sub-agent's own narration is not part of the conversation
         if (scope === "main") onText(S, b.text, t);
       } else if (b.type === "tool_use") onToolUse(S, b as ToolUseBlock, t, scope);
     } else if (b.type === "tool_result") {
-      onToolResult(S, b as Extract<ContentBlock, { type: "tool_result" }>, t, ev.tool_use_result);
+      const r = b as Extract<ContentBlock, { type: "tool_result" }>;
+      onToolResult(S, r, t, ev.tool_use_result);
+      if (S.tools.has(r.tool_use_id)) {
+        const est = estimateTokens(textOf(r.content));
+        creditTool(S, r.tool_use_id, est);
+        if (scope === "main") S.tokens.pending.push({ toolUseId: r.tool_use_id, est });
+      }
     }
   }
 }
@@ -442,6 +547,9 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       return;
     }
     case "header":
+      return;
+    case "usage":
+      onUsage(S, ev.message, ev.output);
       return;
   }
 }

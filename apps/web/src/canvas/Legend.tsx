@@ -24,6 +24,7 @@ const KEYS: [string, string][] = [
   ["Pinch / ⌘ scroll", "Zoom"],
   ["⇧1", "Fit and follow"],
   ["⇧2", "Zoom to selection"],
+  ["⇧3", "Focus on active work"],
   ["⇧0", "Zoom to 100%"],
   ["K", "Play / pause"],
 ];

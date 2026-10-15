@@ -197,6 +197,17 @@ export interface ArgusConsultReply extends Stamped {
   text: string;
 }
 
+/**
+ * A model call's final output token count. The SDK only reports it in its partial-message stream, which the
+ * bridge does not record; this is the one number it keeps from it. `message` is the assistant message id.
+ */
+export interface ArgusUsage extends Stamped {
+  type: "argus";
+  subtype: "usage";
+  message: string;
+  output: number;
+}
+
 /** The agent single-agent recordings belong to. */
 export const DEFAULT_AGENT = "lead";
 export const DEFAULT_PROFILE: AgentProfile = {
@@ -220,7 +231,8 @@ export type ArgusEvent =
   | ArgusStance
   | ArgusRoster
   | ArgusConsult
-  | ArgusConsultReply;
+  | ArgusConsultReply
+  | ArgusUsage;
 
 // ---------- SDK messages (the subset the adapter reads; everything else passes through as OtherEvent) ----------
 
@@ -238,11 +250,17 @@ export interface SystemInitEvent extends Stamped {
 }
 export interface MessageEvent extends Stamped {
   type: "assistant" | "user";
-  message: { role?: string; content?: ContentBlock[] | string };
+  message: { role?: string; content?: ContentBlock[] | string; id?: string; usage?: MessageUsage };
   parent_tool_use_id?: string | null;
   tool_use_result?: unknown;
   isSynthetic?: boolean;
   session_id?: string;
+}
+export interface MessageUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
 }
 export interface ResultEvent extends Stamped {
   type: "result";
@@ -251,6 +269,7 @@ export interface ResultEvent extends Stamped {
   result?: string;
   total_cost_usd?: number;
   num_turns?: number;
+  usage?: MessageUsage;
 }
 /** Anything else the SDK emits (stream_event, rate_limit_event, system/task_*, ...). */
 export interface OtherEvent extends Stamped {

@@ -22,6 +22,8 @@ export const sdkRuntime: Runtime = {
           : { type: "preset", preset: "claude_code" },
         // Integrations come from the user's own Claude Code setup: MCP servers, connectors, skills, plugins.
         settingSources: ["user", "project", "local"],
+        // only for each call's final token count; the runner drops the deltas
+        includePartialMessages: true,
         // ...but not the CLI's output style: a terse style makes research answers thin
         settings: { outputStyle: "default" },
         canUseTool,

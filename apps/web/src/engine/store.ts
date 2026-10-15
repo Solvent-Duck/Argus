@@ -42,6 +42,8 @@ export interface AppState {
   session: LiveSession | null;
   /** camera follows the work until the user pans or zooms */
   follow: boolean;
+  /** while following, frame the active work (zoomed in a little) instead of the whole run */
+  focus: boolean;
   /** source URLs lit up across canvas and chat */
   highlight: ReadonlySet<string> | null;
   selected: string | null;
@@ -79,6 +81,7 @@ export const useApp = create<AppState>(() => ({
   bridge: null,
   session: null,
   follow: true,
+  focus: storedFocus(),
   highlight: null,
   selected: null,
   legendOpen: true,
@@ -90,6 +93,24 @@ export const useApp = create<AppState>(() => ({
 }));
 
 export const set = useApp.setState;
+
+function storedFocus(): boolean {
+  try {
+    return localStorage.getItem("argus.focus") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Follows the work, framing either the whole run or just the active part; remembered across visits. */
+export function setFollow(focus: boolean): void {
+  set({ follow: true, focus });
+  try {
+    localStorage.setItem("argus.focus", focus ? "1" : "0");
+  } catch {
+    /* still applies for this visit */
+  }
+}
 export const get = useApp.getState;
 
 export function setHighlight(urls: readonly string[] | null): void {

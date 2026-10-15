@@ -162,8 +162,15 @@ export class AgentRunner {
 
   private async pump(): Promise<void> {
     try {
+      // the message each scope (main, or a sub-agent's tool_use id) is streaming, for its final usage
+      const streaming = new Map<string, string>();
       for await (const m of this.handle.messages) {
-        if (m.type === "stream_event") continue; // partial deltas: not used yet
+        if (m.type === "stream_event") {
+          // partial deltas are not recorded; only each call's final output token count
+          const usage = finalUsage(m, streaming);
+          if (usage) this.emit(usage);
+          continue;
+        }
         if (m.type === "system" && m.subtype === "init" && typeof m.session_id === "string")
           this.sdkSessionId = m.session_id;
         this.emit(m);
@@ -200,4 +207,17 @@ export class AgentRunner {
     this.emit({ type: "argus", subtype: "session", id: this.id, state: s });
     for (const fn of this.statusListeners) fn(s);
   }
+}
+
+/** Reads a model call's final output tokens out of the partial-message stream. */
+export function finalUsage(m: AgentEvent, streaming: Map<string, string>): AgentEvent | null {
+  const raw = m as { event?: { type?: string; message?: { id?: string }; usage?: { output_tokens?: number } } };
+  const scope = String((m as { parent_tool_use_id?: unknown }).parent_tool_use_id ?? "main");
+  const e = raw.event;
+  if (e?.type === "message_start" && e.message?.id) streaming.set(scope, e.message.id);
+  else if (e?.type === "message_delta" && typeof e.usage?.output_tokens === "number") {
+    const message = streaming.get(scope);
+    if (message) return { type: "argus", subtype: "usage", message, output: e.usage.output_tokens };
+  }
+  return null;
 }
