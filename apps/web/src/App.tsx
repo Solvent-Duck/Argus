@@ -6,6 +6,7 @@ import { seek, timeline, togglePlay } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { useApp } from "./engine/store.ts";
 import { Strip } from "./timeline/Strip.tsx";
+import { TipLayer } from "./visuals/tip.tsx";
 
 export function App() {
   const theme = useApp((s) => s.theme);
@@ -73,6 +74,7 @@ export function App() {
       <Viewport />
       <Strip />
       <ChatPanel />
+      <TipLayer />
       {dragging && (
         <div className="dropzone" aria-hidden="true">
           Drop a <code>.jsonl</code> run to replay it

@@ -1,0 +1,336 @@
+/* Visual primitives the agent presents (metric, bar, donut, callout).
+   Series colours come from the validated dataviz palette; text always wears the app's text tokens. */
+
+:root {
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --viz-grid: #e4e7eb;
+  --viz-axis: #c3c9d0;
+  --viz-good: #006300;
+  --viz-bad: #d03b3b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
+    --series-4: #c98500;
+    --series-5: #d55181;
+    --series-6: #008300;
+    --viz-grid: #2a2f36;
+    --viz-axis: #3a4048;
+    --viz-good: #0ca30c;
+    --viz-bad: #e0524f;
+  }
+}
+:root[data-theme="dark"] {
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #008300;
+  --viz-grid: #2a2f36;
+  --viz-axis: #3a4048;
+  --viz-good: #0ca30c;
+  --viz-bad: #e0524f;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* shell: a fixed-size card whose rows are placed from core's `visualRows` */
+.artifact.vis-node {
+  padding: 0;
+  display: block;
+  gap: 0;
+}
+.vis {
+  position: relative;
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.vis > * {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.vis-title {
+  padding: 9px 14px 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 15px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.vis-tag {
+  margin-right: 7px;
+  font: 500 9.5px / 1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  vertical-align: 1px;
+}
+.vis-note {
+  padding: 0 14px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-trace {
+  padding: 0 14px;
+  font: 400 10px / 24px var(--font-mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-trace.untraced {
+  color: var(--no);
+}
+.vis-trace.seen {
+  color: var(--mixed);
+}
+
+/* metric */
+.vis-value {
+  padding: 0 14px;
+  font: 600 28px / 44px var(--font-ui);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-delta {
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.vis-delta.good {
+  color: var(--viz-good);
+}
+.vis-delta.bad {
+  color: var(--viz-bad);
+}
+.vis-spark {
+  position: absolute;
+  right: auto;
+  overflow: visible;
+}
+.vis-spark .line {
+  fill: none;
+  stroke: var(--faint);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vis-spark .end {
+  fill: var(--series-1);
+  stroke: var(--card);
+  stroke-width: 2;
+}
+
+/* callout */
+.vis-callout {
+  padding: 0 14px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.vis-callout > div {
+  white-space: nowrap;
+}
+.vis.callout::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--agent);
+}
+.vis.callout.decision::before {
+  background: var(--ink);
+}
+.vis.callout.caveat::before {
+  background: var(--mixed);
+}
+
+/* charts */
+.vis-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: auto;
+  overflow: visible;
+}
+.vis-svg text {
+  font-family: var(--font-ui);
+  fill: var(--muted);
+  font-size: 10.5px;
+}
+.vis-svg .val {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.vis-svg .cat {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.vis-svg .halo {
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.vis-svg .grid {
+  stroke: var(--viz-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.vis-svg .axis {
+  stroke: var(--viz-axis);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.vis-svg .hit {
+  fill: transparent;
+  outline: none;
+}
+.vis-svg .hit:focus-visible {
+  stroke: var(--agent);
+  stroke-width: 1.5;
+}
+.vis-svg .grp {
+  transition: opacity 0.12s;
+}
+.vis-svg .slice {
+  outline: none;
+  transition: opacity 0.12s;
+}
+.vis-svg .donut-total {
+  fill: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.vis-svg .donut-cap {
+  font-size: 10px;
+}
+
+.vis-legend {
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+}
+.vis-legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-legend i,
+.vis-donut-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+.vis-donut-legend {
+  position: absolute;
+  right: auto;
+}
+.vis-donut-legend .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  transition: opacity 0.12s;
+}
+.vis-donut-legend .name {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-donut-legend .pct {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* the one tooltip */
+.viz-tip {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  min-width: 120px;
+  max-width: 230px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.viz-tip-title {
+  margin-bottom: 4px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.viz-tip-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 20px;
+}
+.viz-tip-row .key {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  flex: none;
+  align-self: center;
+}
+.viz-tip-row .key.none {
+  background: none;
+}
+.viz-tip-row b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.viz-tip-row span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

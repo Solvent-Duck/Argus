@@ -112,7 +112,7 @@ packages/bridge/src/
     permission.ts     canUseTool -> permission | question | plan_approval requests
     elicitation.ts    onElicitation / onUserDialog -> requests
   mcp/
-    argus-server.ts   in-process MCP server: declare_claim, cite_figure (research lens)
+    argus-server.ts   in-process MCP server: present_metric/bar/donut/callout (shipped), declare_claim, cite_figure (research lens)
     config.ts         merges settingSources + argus.config.json; validates; never takes stdio commands from HTTP without confirmation
   attachments.ts      upload storage, hashing, content-block construction
   recorder.ts         JSONL v2 writer (header, seq, _t)

@@ -1,6 +1,12 @@
 // The seam between a session and whatever produces agent messages: the real Agent SDK, or the fake runtime.
 
-import type { CanUseTool, OnElicitation, PermissionMode, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  McpServerConfig,
+  OnElicitation,
+  PermissionMode,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent } from "@argus/core";
 
 export interface SessionOptions {
@@ -9,6 +15,8 @@ export interface SessionOptions {
   permissionMode: PermissionMode;
   allowedTools: string[];
   appendSystemPrompt?: string;
+  /** in-process servers for this session, by name */
+  mcpServers?: Record<string, McpServerConfig>;
   claudePath?: string;
 }
 

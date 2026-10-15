@@ -3,8 +3,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ArgusSessionState } from "@argus/core";
-import { MARKER_INSTRUCTIONS } from "@argus/core";
+import { MARKER_INSTRUCTIONS, VISUAL_INSTRUCTIONS, VISUAL_KINDS, visualToolName } from "@argus/core";
 import type { Config } from "../config.ts";
+import { ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
 import { StanceScorer } from "../stance.ts";
 import { AgentSession } from "./session.ts";
 import type { Runtime, SessionOptions } from "./types.ts";
@@ -44,7 +45,7 @@ export class SessionManager {
     prev?.close();
 
     const id = this.uniqueId();
-    const allowed = [...READ_ONLY_TOOLS];
+    const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName)];
     if (this.cfg.allowCode) allowed.push("Bash(python3:*)");
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
     const options: SessionOptions = {
@@ -52,7 +53,8 @@ export class SessionManager {
       model: this.cfg.model,
       permissionMode: this.cfg.permissionMode,
       allowedTools: allowed,
-      appendSystemPrompt: MARKER_INSTRUCTIONS,
+      appendSystemPrompt: `${MARKER_INSTRUCTIONS}\n\n${VISUAL_INSTRUCTIONS}`,
+      mcpServers: { [ARGUS_SERVER]: createArgusServer() },
       claudePath: this.cfg.claudePath,
     };
     const s = new AgentSession(id, this.cfg.runsDir, this.runtime, options);

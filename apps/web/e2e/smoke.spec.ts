@@ -9,6 +9,15 @@ test("opens on the finished sample run", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Replay this run" })).toBeVisible();
 });
 
+test("shows the visuals the agent presented, with a tooltip on hover", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".node.vis-node")).toHaveCount(4);
+  await expect(page.locator(".vis-trace.untraced")).toHaveCount(0); // every sample visual cites a source
+  await page.locator(".vis.bar .hit").nth(1).hover();
+  await expect(page.locator(".viz-tip")).toContainText("2026");
+  await expect(page.locator(".viz-tip")).toContainText("96");
+});
+
 test("hovering a cited sentence lights up its sources", async ({ page }) => {
   await page.goto("/");
   await page.locator(".sent.linked").first().hover();

@@ -1,5 +1,6 @@
 import type { SceneNode } from "@argus/core";
 import { memo, useLayoutEffect, useRef } from "react";
+import { VisualNode } from "../visuals/VisualNode.tsx";
 import { Glyph } from "./glyphs.tsx";
 
 export interface Point {
@@ -27,6 +28,8 @@ function classFor(n: SceneNode): string {
       return `${n.kind} ${n.status}`;
     case "figure":
       return `artifact ${n.trace.level === "untraced" ? "untraced" : n.trace.level === "seen" ? "seen" : ""}`;
+    case "visual":
+      return `artifact vis-node ${n.visual.kind} ${n.trace.summary?.level ?? ""}`;
     default:
       return n.type;
   }
@@ -159,6 +162,8 @@ function Body({ n }: { n: SceneNode }) {
           <div className="trace">{n.trace.text}</div>
         </>
       );
+    case "visual":
+      return <VisualNode n={n} />;
     case "thought":
       return n.fresh ? (
         <div className="bubble">{n.text.length > 170 ? `${n.text.slice(0, 169).trimEnd()}…` : n.text}</div>
@@ -203,7 +208,7 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const sized = n.type === "dot" || n.type === "query";
+  const sized = n.type === "dot" || n.type === "query" || n.type === "visual";
   return (
     <div
       ref={ref}

@@ -14,6 +14,7 @@ export const sdkRuntime: Runtime = {
         model: o.model,
         permissionMode: o.permissionMode,
         allowedTools: o.allowedTools,
+        mcpServers: o.mcpServers,
         systemPrompt: o.appendSystemPrompt
           ? { type: "preset", preset: "claude_code", append: o.appendSystemPrompt }
           : { type: "preset", preset: "claude_code" },

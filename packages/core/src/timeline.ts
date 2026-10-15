@@ -5,6 +5,7 @@
 import type { AgentEvent } from "./events.ts";
 import { normalizeTimes } from "./jsonl.ts";
 import { apply, freshState, type RunState } from "./state.ts";
+import { visualKindOfTool } from "./visual.ts";
 
 const CHECKPOINT_EVERY = 64;
 
@@ -122,6 +123,7 @@ export function tickKind(ev: AgentEvent): TickKind | null {
   if (!b) return null;
   if (b.type === "thinking") return "thought";
   if (b.type === "text") return /\[\[axis:/.test(b.text ?? "") ? "choice" : "artifact";
-  if (b.type === "tool_use") return TOOL_TICK[b.name ?? ""] ?? "transform";
+  if (b.type === "tool_use")
+    return visualKindOfTool(b.name ?? "") ? "artifact" : (TOOL_TICK[b.name ?? ""] ?? "transform");
   return null;
 }

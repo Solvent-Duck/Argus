@@ -11,9 +11,13 @@ import {
   type StanceTally,
   type Status,
   stanceTally,
+  type VisualTrace,
+  visualTrace,
   type WorkKind,
 } from "./state.ts";
 import { domainOf } from "./text.ts";
+import type { Visual } from "./visual.ts";
+import { visualSize } from "./visual-layout.ts";
 
 export interface Rect {
   x: number;
@@ -23,7 +27,7 @@ export interface Rect {
 }
 
 /** Column x positions and card widths. Exposed so renderers and tests agree. */
-export const COL = { a: 0, b: 420, c: 750, d: 1080 } as const;
+export const COL = { a: 0, b: 420, c: 750, d: 1080, e: 1370 } as const;
 export const WIDTH = { pill: 214, src: 236, axis: 262, work: 236 } as const;
 /** How long a thought stays as a bubble before collapsing to a mark. */
 export const THOUGHT_BUBBLE_MS = 3600;
@@ -47,6 +51,7 @@ export type SceneNode = Base &
     | { type: "choice"; text: string; tally: StanceTally }
     | { type: "work"; kind: WorkKind; label: string; out: string; detail: string; status: Status }
     | { type: "figure"; label: string; value: string; trace: FigureTrace }
+    | { type: "visual"; visual: Visual; trace: VisualTrace; rev: number }
     | { type: "thought"; text: string; fresh: boolean }
   );
 export type SceneNodeType = SceneNode["type"];
@@ -72,7 +77,7 @@ export interface Scene {
 export function layout(S: RunState): Map<string, Rect> {
   const P = new Map<string, Rect>();
   const put = (id: string, x: number, y: number, w: number, h: number) => P.set(id, { x, y, w, h });
-  put("goal", 0, -170, 1300, 56);
+  put("goal", 0, -170, S.visuals.length ? COL.e + Math.max(...S.visuals.map((x) => visualSize(x.visual).w)) : 1300, 56);
 
   // column A: searches. A finished search folds once a later claim has been declared.
   let y = 0;
@@ -120,11 +125,20 @@ export function layout(S: RunState): Map<string, Rect> {
     y += 90;
   }
 
+  // column E: visuals the agent presented, in arrival order
+  y = 0;
+  for (const sv of S.visuals) {
+    const { w, h } = visualSize(sv.visual);
+    put(sv.id, COL.e, y, w, h);
+    y += h + 16;
+  }
+
   for (const [id, x] of [
     ["h:a", COL.a],
     ["h:b", COL.b],
     ["h:c", COL.c],
     ["h:d", COL.d],
+    ["h:e", COL.e],
   ] as const)
     put(id, x, -40, 200, 12);
   return P;
@@ -171,6 +185,7 @@ const HEADS = {
   "h:b": "Read",
   "h:c": "Claims weighed",
   "h:d": "Work and results",
+  "h:e": "Findings",
 } as const;
 
 /** Builds the full scene for state `S` at virtual time `vt` (thought bubbles depend on time). */
@@ -196,6 +211,7 @@ export function buildScene(S: RunState, vt: number): Scene {
     "h:b": S.sources.length,
     "h:c": S.axes.length,
     "h:d": S.work.length + S.figures.length,
+    "h:e": S.visuals.length,
   };
   for (const id of Object.keys(HEADS) as (keyof typeof HEADS)[])
     if (has[id]) add({ id, type: "colhead", urls: [], label: HEADS[id] });
@@ -263,6 +279,19 @@ export function buildScene(S: RunState, vt: number): Scene {
     });
   }
 
+  for (const sv of S.visuals) {
+    const trace = visualTrace(S, sv);
+    add({
+      id: sv.id,
+      type: "visual",
+      from: trace.refs.find((r) => r.trace.target)?.trace.target ?? "cursor",
+      urls: trace.refs.map((r) => r.ref).filter((r) => !r.startsWith("tool:")),
+      visual: sv.visual,
+      trace,
+      rev: sv.rev,
+    });
+  }
+
   // thoughts: a bubble while fresh, then a small mark beside what the agent was doing
   const perAnchor = new Map<string, number>();
   S.thoughts.forEach((th, i) => {
@@ -319,6 +348,16 @@ function buildEdges(S: RunState, P: Map<string, Rect>): SceneEdge[] {
     else if (S.srcByUrl.get(f.ref)?.read)
       push(`e:fig:${f.id}`, "figure", edgePath(P.get(`s:${f.ref}`), P.get(f.id)), [f.ref]);
   }
+  for (const sv of S.visuals)
+    for (const { ref, trace } of visualTrace(S, sv).refs) {
+      if (!trace.target || (trace.level !== "read" && trace.level !== "computed")) continue;
+      push(
+        `e:vis:${sv.id}:${ref}`,
+        "figure",
+        edgePath(P.get(trace.target), P.get(sv.id)),
+        ref.startsWith("tool:") ? [] : [ref],
+      );
+    }
   return E;
 }
 

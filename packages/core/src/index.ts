@@ -5,3 +5,5 @@ export * from "./scene.ts";
 export * from "./state.ts";
 export * from "./text.ts";
 export * from "./timeline.ts";
+export * from "./visual.ts";
+export * from "./visual-layout.ts";
