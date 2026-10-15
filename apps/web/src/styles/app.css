@@ -2017,7 +2017,8 @@ a.cite:hover {
   font-size: 14px;
   line-height: 1;
 }
-.attach-btn {
+.attach-btn,
+.mic-btn {
   height: 40px;
   width: 40px;
   border-radius: 10px;
@@ -2028,9 +2029,25 @@ a.cite:hover {
   place-items: center;
   flex: none;
 }
-.attach-btn .glyph {
+.attach-btn .glyph,
+.mic-btn .glyph {
   width: 15px;
   height: 15px;
+}
+.mic-btn.listening {
+  color: var(--no);
+  border-color: var(--no);
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-btn.listening {
+    animation: none;
+  }
 }
 .attachment {
   box-sizing: border-box;

@@ -10,6 +10,7 @@ import { get, set, useApp } from "../engine/store.ts";
 import { Avatar } from "./AgentBar.tsx";
 import { agentStatus, MODES, saveDraft, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
+import { mergeDictation, type Transcriber, webSpeechTranscriber } from "./dictation.ts";
 
 interface Pending {
   key: string;
@@ -49,6 +50,28 @@ export function Composer() {
   const [files, setFiles] = useState<Pending[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const incoming = useApp((s) => s.incomingFiles);
+  const [listening, setListening] = useState(false);
+  const voice = useRef<Transcriber | null>(null);
+  const canDictate = useRef(webSpeechTranscriber() !== null).current;
+
+  const toggleDictation = () => {
+    if (voice.current) return voice.current.stop();
+    const t = webSpeechTranscriber();
+    if (!t) return;
+    const base = textRef.current?.value ?? "";
+    voice.current = t;
+    setListening(true);
+    t.start({
+      onResult: (final, interim) => setQ(mergeDictation(base, final, interim)),
+      onEnd: () => {
+        voice.current = null;
+        setListening(false);
+      },
+      onError: (message) => set({ notice: message }),
+    });
+    textRef.current?.focus();
+  };
+  useEffect(() => () => voice.current?.stop(), []);
 
   const addFiles = (list: Iterable<File>) => {
     if (!get().bridge) return set({ notice: "Start the local bridge to attach files." });
@@ -146,6 +169,7 @@ export function Composer() {
     e?.preventDefault();
     const text = q.trim();
     if (!text || !canType || uploading) return;
+    voice.current?.stop();
     setSending(true);
     const ids = files.map((f) => f.ref.id);
     try {
@@ -174,6 +198,7 @@ export function Composer() {
       return;
     }
     if (e.key === "Escape" && mention !== null) return setMention(null);
+    if (e.key === "Escape" && listening) return voice.current?.stop();
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void submit(busy && (e.metaKey || e.ctrlKey));
@@ -261,6 +286,18 @@ export function Composer() {
               }}
             />
           </>
+        )}
+        {canDictate && canType && (
+          <button
+            type="button"
+            className={`mic-btn${listening ? " listening" : ""}`}
+            aria-label={listening ? "Stop dictating" : "Dictate"}
+            aria-pressed={listening}
+            title={listening ? "Stop dictating (Esc)" : "Dictate with your voice"}
+            onClick={toggleDictation}
+          >
+            <Glyph name="mic" />
+          </button>
         )}
         {busy && (
           <button
