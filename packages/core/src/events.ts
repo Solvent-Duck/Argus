@@ -31,12 +31,19 @@ export type Priority = "now" | "next" | "later";
 export type PermissionModeName = "default" | "acceptEdits" | "plan" | "auto" | "dontAsk" | "bypassPermissions";
 export type SessionStatus = "starting" | "running" | "idle" | "requires_action" | "closed";
 
+/** image and pdf go to the model as content blocks; text and file are read by the agent from its work folder */
+export type AttachmentKind = "image" | "pdf" | "text" | "file";
 export interface AttachmentRef {
   id: string;
   name: string;
   mime: string;
   bytes: number;
+  kind?: AttachmentKind;
+  /** where it sits in the session's work folder, e.g. `attachments/data.csv` */
+  path?: string;
   sha256?: string;
+  /** base64 bytes, only in recordings exported with embedded attachments */
+  data?: string;
 }
 
 export interface ArgusHeader extends Stamped {
@@ -64,6 +71,7 @@ export interface ArgusQueued extends Stamped {
   subtype: "queued";
   id: string;
   text: string;
+  attachments?: AttachmentRef[];
 }
 /** A queued message withdrawn before it was sent. */
 export interface ArgusDequeued extends Stamped {

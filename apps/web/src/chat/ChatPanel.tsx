@@ -5,6 +5,7 @@ import { api } from "../engine/api.ts";
 import { timeline } from "../engine/player.ts";
 import { set, setHighlight, useApp } from "../engine/store.ts";
 import { type Paragraph, parseAnswer } from "./answer.ts";
+import { AttachmentChip } from "./attachments.tsx";
 import { Composer } from "./Composer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
 
@@ -114,6 +115,13 @@ export function ChatPanel() {
             // biome-ignore lint/suspicious/noArrayIndexKey: chat is append-only
             <div key={i} className="msg-user">
               {m.text}
+              {m.attachments && (
+                <span className="msg-files">
+                  {m.attachments.map((a) => (
+                    <AttachmentChip key={a.id} a={a} />
+                  ))}
+                </span>
+              )}
             </div>
           ) : m.kind === "text" ? (
             // biome-ignore lint/suspicious/noArrayIndexKey: chat is append-only
@@ -124,6 +132,13 @@ export function ChatPanel() {
           ) : m.kind === "queued" ? (
             <div key={m.id} className="msg-user queued">
               {m.text}
+              {m.attachments && (
+                <span className="msg-files">
+                  {m.attachments.map((a) => (
+                    <AttachmentChip key={a.id} a={a} />
+                  ))}
+                </span>
+              )}
               <span className="queued-meta">
                 Queued
                 {live && session && (

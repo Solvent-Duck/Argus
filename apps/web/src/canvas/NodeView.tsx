@@ -1,5 +1,6 @@
 import type { CallKind, SceneNode } from "@argus/core";
 import { memo, useLayoutEffect, useRef } from "react";
+import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
 import { VisualNode } from "../visuals/VisualNode.tsx";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
 
@@ -28,6 +29,8 @@ function classFor(n: SceneNode): string {
       return `call${n.waiting ? " gate" : ""} k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}`;
     case "turn":
       return `turnhead${n.current ? " current" : ""}`;
+    case "attachment":
+      return `attachment k-${n.kind}`;
     case "figure":
       return `artifact ${n.trace.level === "untraced" ? "untraced" : n.trace.level === "seen" ? "seen" : ""}`;
     case "visual":
@@ -151,6 +154,25 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
   );
 }
 
+function AttachmentBody({ n }: { n: Extract<SceneNode, { type: "attachment" }> }) {
+  const url = useAttachmentUrl({ id: n.attachmentId, mime: n.mime, data: n.data });
+  return (
+    <>
+      {n.kind === "image" && url && <img className="att-thumb" src={url} alt={n.name} draggable={false} />}
+      <div className="top">
+        <Glyph name="attach" />
+        <span className="lbl" title={n.name}>
+          {n.name}
+        </span>
+      </div>
+      <div className="out">
+        {n.kind === "pdf" ? "PDF" : n.kind === "image" ? "image" : n.kind === "text" ? "text" : "file"} ·{" "}
+        {formatBytes(n.bytes)}
+      </div>
+    </>
+  );
+}
+
 function Body({ n }: { n: SceneNode }) {
   switch (n.type) {
     case "goal": {
@@ -267,6 +289,8 @@ function Body({ n }: { n: SceneNode }) {
     }
     case "call":
       return <CallBody n={n} />;
+    case "attachment":
+      return <AttachmentBody n={n} />;
     case "figure":
       return (
         <>
@@ -324,7 +348,13 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const sized = n.type === "dot" || n.type === "query" || n.type === "call" || n.type === "turn" || n.type === "visual";
+  const sized =
+    n.type === "dot" ||
+    n.type === "query" ||
+    n.type === "call" ||
+    n.type === "turn" ||
+    n.type === "visual" ||
+    n.type === "attachment";
   return (
     <div
       ref={ref}

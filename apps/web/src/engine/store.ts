@@ -46,6 +46,8 @@ export interface AppState {
   legendOpen: boolean;
   theme: Theme;
   notice: string | null;
+  /** files dropped on the page (not a recording), for the composer to attach */
+  incomingFiles: File[] | null;
 }
 
 const storedTheme = (): Theme => {
@@ -75,6 +77,7 @@ export const useApp = create<AppState>(() => ({
   legendOpen: true,
   theme: storedTheme(),
   notice: null,
+  incomingFiles: null,
 }));
 
 export const set = useApp.setState;

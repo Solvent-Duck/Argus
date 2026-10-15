@@ -2,6 +2,7 @@ import { useApp } from "../engine/store.ts";
 import { Glyph, type GlyphName, KIND_COLOR } from "./glyphs.tsx";
 
 const ITEMS: [GlyphName, string][] = [
+  ["attach", "Attached file"],
   ["query", "Search"],
   ["source", "Source read"],
   ["extract", "Passage pulled"],

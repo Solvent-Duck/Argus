@@ -72,6 +72,8 @@ function glyphOf(n: SceneNode): GlyphName {
     case "figure":
     case "visual":
       return "artifact";
+    case "attachment":
+      return "attach";
     default:
       return "thought";
   }
@@ -114,6 +116,13 @@ function Facts({ n }: { n: SceneNode }) {
   } else if (n.type === "choice") {
     const c = n.tally.counts;
     rows.push(["Support", c.support], ["Mixed", c.mixed], ["Dispute", c.dispute], ["Independent", n.tally.independent]);
+  } else if (n.type === "attachment") {
+    rows.push(
+      ["File", n.name],
+      ["Kind", n.kind],
+      ["Size", `${(n.bytes / 1024).toFixed(1)} KB`],
+      ["In work folder", <code key="p">{n.path}</code>],
+    );
   } else if (n.type === "turn") {
     rows.push(["Asked", n.text]);
   }

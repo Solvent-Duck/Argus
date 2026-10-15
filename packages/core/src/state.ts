@@ -6,6 +6,7 @@
 import {
   type AgentEvent,
   type ArgusEvent,
+  type AttachmentRef,
   type ContentBlock,
   type ControlKind,
   type ControlResponse,
@@ -119,8 +120,8 @@ export interface Thought {
   t: number;
 }
 export type ChatItem =
-  | { kind: "user"; text: string; turn: number }
-  | { kind: "queued"; id: string; text: string }
+  | { kind: "user"; text: string; turn: number; attachments?: AttachmentRef[] }
+  | { kind: "queued"; id: string; text: string; attachments?: AttachmentRef[] }
   | { kind: "text" | "answer"; text: string }
   | { kind: "control"; id: string };
 export interface Control {
@@ -170,6 +171,8 @@ export interface RunState {
   session: { id: string; status: SessionStatus } | null;
   capabilities: Capabilities | null;
   controls: Map<string, Control>;
+  /** files the user attached, by turn */
+  attachments: (AttachmentRef & { turn: number; t: number })[];
   costUsd: number;
   queries: Query[];
   sources: Source[];
@@ -207,6 +210,7 @@ export function freshState(): RunState {
     session: null,
     capabilities: null,
     controls: new Map(),
+    attachments: [],
     costUsd: 0,
     queries: [],
     sources: [],
@@ -330,14 +334,28 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       S.turns++;
       S.prompt = ev.text;
       if (ev.queued) S.chat = S.chat.filter((m) => !(m.kind === "queued" && m.id === ev.queued));
-      S.chat.push({ kind: "user", text: ev.text, turn: S.turns });
+      S.chat.push({
+        kind: "user",
+        text: ev.text,
+        turn: S.turns,
+        ...(ev.attachments?.length ? { attachments: ev.attachments } : {}),
+      });
+      for (const a of ev.attachments ?? []) {
+        S.attachments.push({ ...a, turn: S.turns, t }); // data is present only in exported recordings, and capped at 1 MB
+        touch(S, S.turns);
+      }
       S.phase = "gather";
       S.startedAt = t;
       S.endedAt = null;
       S.error = null;
       return;
     case "queued":
-      S.chat.push({ kind: "queued", id: ev.id, text: ev.text });
+      S.chat.push({
+        kind: "queued",
+        id: ev.id,
+        text: ev.text,
+        ...(ev.attachments?.length ? { attachments: ev.attachments } : {}),
+      });
       return;
     case "dequeued":
       S.chat = S.chat.filter((m) => !(m.kind === "queued" && m.id === ev.id));

@@ -1,6 +1,6 @@
 // Bridge API client. Every write carries the per-process token from /api/token.
 
-import type { ControlResponse, EffortName, PermissionModeName, Priority } from "@argus/core";
+import type { AttachmentRef, ControlResponse, EffortName, PermissionModeName, Priority } from "@argus/core";
 
 let token: Promise<string> | null = null;
 
@@ -37,10 +37,24 @@ export interface ModelChoice {
 }
 
 export const api = {
-  startSession: (prompt: string, settings: SessionSettings = {}) =>
-    post<{ id: string }>("/api/sessions", { prompt, ...settings }),
-  send: (id: string, text: string, priority: Priority = "next") =>
-    post<{ turn: number } | { queued: string }>(`/api/sessions/${id}/messages`, { text, priority }),
+  startSession: (prompt: string, settings: SessionSettings = {}, attachments: string[] = []) =>
+    post<{ id: string }>("/api/sessions", { prompt, ...settings, ...(attachments.length ? { attachments } : {}) }),
+  send: (id: string, text: string, priority: Priority = "next", attachments: string[] = []) =>
+    post<{ turn: number } | { queued: string }>(`/api/sessions/${id}/messages`, {
+      text,
+      priority,
+      ...(attachments.length ? { attachments } : {}),
+    }),
+  /** Stages a file on the bridge; the returned id goes with the next message. */
+  upload: async (file: File): Promise<AttachmentRef> => {
+    const r = await fetch("/api/attachments", {
+      method: "POST",
+      headers: { "x-argus-token": await getToken(), "x-filename": encodeURIComponent(file.name) },
+      body: file,
+    });
+    if (!r.ok) throw new Error((await r.text()) || `${r.status}`);
+    return r.json() as Promise<AttachmentRef>;
+  },
   cancelQueued: (id: string, queueId: string) => post(`/api/sessions/${id}/queue/${queueId}/cancel`),
   settings: (id: string, settings: Omit<SessionSettings, "effort">) => post(`/api/sessions/${id}/settings`, settings),
   models: async (id: string): Promise<ModelChoice[]> => {

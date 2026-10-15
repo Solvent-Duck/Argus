@@ -116,6 +116,16 @@ export function Strip() {
             </option>
           ))}
         </select>
+        {runId.startsWith("rec:") && (
+          <a
+            className="chipbtn download"
+            href={`/api/recordings/${encodeURIComponent(runId.slice(4))}?embed=1`}
+            download={runId.slice(4)}
+            title="Download this recording, with attachments under 1 MB embedded"
+          >
+            Download
+          </a>
+        )}
         <span className={`live${live ? " on" : ""}`}>
           <i />
           {live ? "Live" : "Replay"}

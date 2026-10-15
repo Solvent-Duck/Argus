@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { ArgusSessionState } from "@argus/core";
 import { MARKER_INSTRUCTIONS, VISUAL_INSTRUCTIONS, VISUAL_KINDS, visualToolName } from "@argus/core";
+import type { StoredAttachment } from "../attachments.ts";
 import type { Config } from "../config.ts";
 import { ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
 import { StanceScorer } from "../stance.ts";
@@ -46,7 +47,7 @@ export class SessionManager {
   }
 
   /** Starts a new session with its first turn. An idle active session is closed; a busy one blocks. */
-  create(prompt: string, settings: SessionSettings = {}): AgentSession {
+  create(prompt: string, settings: SessionSettings = {}, attachments: StoredAttachment[] = []): AgentSession {
     const prev = this.active;
     if (prev && (prev.status === "running" || prev.status === "requires_action"))
       throw Object.assign(new Error("The current session is still working. Stop it first."), { status: 409 });
@@ -76,7 +77,7 @@ export class SessionManager {
     }
     s.onStatus((state) => this.announce({ type: "argus", subtype: "session", id, state }));
     this.announce({ type: "argus", subtype: "session", id, state: s.status });
-    s.send(prompt);
+    s.send(prompt, "next", attachments);
     console.log(`session ${id}: ${prompt}`);
     return s;
   }

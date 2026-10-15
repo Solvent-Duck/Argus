@@ -7,7 +7,7 @@
 // Renderers (DOM today, possibly WebGL later) consume `Scene` and never touch RunState.
 
 import type { Bounds } from "./camera.ts";
-import type { Stance } from "./events.ts";
+import type { AttachmentKind, Stance } from "./events.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
   type FigureTrace,
@@ -40,14 +40,15 @@ export const TURN_HEAD = 44;
 /** How long a thought stays as a bubble before collapsing to a mark. */
 export const THOUGHT_BUBBLE_MS = 3600;
 
-export type LaneName = "search" | "read" | "weigh" | "act" | "results";
-export const LANE_ORDER: readonly LaneName[] = ["search", "read", "weigh", "act", "results"];
+export type LaneName = "inputs" | "search" | "read" | "weigh" | "act" | "results";
+export const LANE_ORDER: readonly LaneName[] = ["inputs", "search", "read", "weigh", "act", "results"];
 /**
  * Lanes wrap into up to `maxCols` columns of even height, in reading order (down, then across), so a busy
  * turn grows wider before it grows taller. Results stay one linear column.
  * `width` is the footprint of one column; `pitch` is the distance between its columns.
  */
 export const LANE: Record<LaneName, { width: number; pitch: number; maxCols: number }> = {
+  inputs: { width: 200, pitch: 220, maxCols: 1 },
   search: { width: 320, pitch: 336, maxCols: 3 },
   read: { width: WIDTH.src, pitch: 262, maxCols: 3 },
   weigh: { width: WIDTH.axis, pitch: 292, maxCols: 3 },
@@ -131,6 +132,18 @@ export type SceneNode = Base &
         elapsedS?: number;
       }
     | { type: "figure"; label: string; value: string; trace: FigureTrace }
+    | {
+        type: "attachment";
+        attachmentId: string;
+        name: string;
+        kind: AttachmentKind;
+        bytes: number;
+        /** path in the session's work folder, e.g. attachments/data.csv */
+        path: string;
+        /** base64 bytes, when the recording embeds them */
+        data?: string;
+        mime: string;
+      }
     | { type: "visual"; visual: Visual; trace: VisualTrace; rev: number }
     | { type: "thought"; text: string; fresh: boolean }
   );
@@ -206,9 +219,11 @@ interface BandItems {
   work: RunState["work"];
   figures: RunState["figures"];
   visuals: RunState["visuals"];
+  attachments: RunState["attachments"];
 }
 
 const HEADS = [
+  ["h:inputs", "inputs", "Inputs"],
   ["h:search", "search", "Searches"],
   ["h:read", "read", "Read"],
   ["h:weigh", "weigh", "Claims weighed"],
@@ -230,7 +245,7 @@ interface Unit {
   h: number;
   emit: (x: number, y: number) => void;
 }
-const UNIT_GAP: Record<LaneName, number> = { search: 0, read: 12, weigh: 20, act: 14, results: 14 };
+const UNIT_GAP: Record<LaneName, number> = { inputs: 12, search: 0, read: 12, weigh: 20, act: 14, results: 14 };
 
 export class SceneBuilder {
   private cache = new Map<number, { key: string; plan: BandPlan; originsKey: string; nodes: SceneNode[] }>();
@@ -247,7 +262,7 @@ export class SceneBuilder {
     const bucket = (t: number) => {
       let b = buckets.get(t);
       if (!b) {
-        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [] };
+        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [], attachments: [] };
         buckets.set(t, b);
       }
       return b;
@@ -258,6 +273,7 @@ export class SceneBuilder {
     for (const w of S.work) bucket(w.turn).work.push(w);
     for (const f of S.figures) bucket(f.turn).figures.push(f);
     for (const v of S.visuals) bucket(v.turn).visuals.push(v);
+    for (const a of S.attachments) bucket(a.turn).attachments.push(a);
     const turns = [
       ...new Set([...buckets.keys(), ...(multi ? Array.from({ length: S.turns }, (_, i) => i + 1) : [])]),
     ].sort((a, b) => a - b);
@@ -270,7 +286,15 @@ export class SceneBuilder {
     }[] = [];
     let y = 0;
     for (const turn of turns) {
-      const items = buckets.get(turn) ?? { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [] };
+      const items = buckets.get(turn) ?? {
+        queries: [],
+        sources: [],
+        axes: [],
+        work: [],
+        figures: [],
+        visuals: [],
+        attachments: [],
+      };
       const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}`;
       let entry = this.cache.get(turn);
       if (!entry || entry.key !== key) {
@@ -342,7 +366,7 @@ export class SceneBuilder {
 
   private planBand(S: RunState, turn: number, items: BandItems, y0: number, multi: boolean): BandPlan {
     const placed: BandPlan["placed"] = [];
-    const cols: BandPlan["cols"] = { search: 0, read: 0, weigh: 0, act: 0, results: 0 };
+    const cols: BandPlan["cols"] = { inputs: 0, search: 0, read: 0, weigh: 0, act: 0, results: 0 };
     let lane: LaneName | null = null;
     const add = (n: Unplaced, r: Rect) => placed.push({ lane, node: { ...r, turn, ...n } as SceneNode });
     let top = y0;
@@ -387,6 +411,33 @@ export class SceneBuilder {
       });
       cols[name] = col + 1;
     };
+
+    // inputs: files the user attached to this turn
+    flow(
+      "inputs",
+      items.attachments.map((a) => {
+        const h = a.kind === "image" ? 118 : 46;
+        return {
+          h,
+          emit: (x: number, y: number) =>
+            add(
+              {
+                id: `att:${a.id}`,
+                type: "attachment",
+                urls: [],
+                attachmentId: a.id,
+                name: a.name,
+                kind: a.kind ?? "file",
+                bytes: a.bytes,
+                path: a.path ?? "",
+                mime: a.mime,
+                ...(a.data ? { data: a.data } : {}),
+              },
+              { x, y, w: LANE.inputs.width, h },
+            ),
+        };
+      }),
+    );
 
     // gather: searches, each with its result dots. A finished search folds once a later claim is declared.
     flow(
@@ -634,6 +685,13 @@ function buildEdges(S: RunState, byId: Map<string, SceneNode>): SceneEdge[] {
   const push = (id: string, kind: EdgeKind, d: string | null, urls: string[]) => {
     if (d) E.push({ id, kind, d, urls });
   };
+  // an attached file feeds every place the agent read it
+  for (const a of S.attachments) {
+    if (!a.path) continue;
+    for (const s of S.sources)
+      if (s.url.startsWith("file:") && s.url.endsWith(`/${a.path}`))
+        push(`e:att:${a.id}:${s.id}`, "feed", edgePath(byId.get(`att:${a.id}`), byId.get(s.id)), [s.url]);
+  }
   for (const s of S.sources) {
     if (s.fromDot) push(`e:feed:${s.id}`, "feed", edgePath(byId.get(s.fromDot), byId.get(s.id)), [s.url]);
     for (const a of S.axes) {

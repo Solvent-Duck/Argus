@@ -19,4 +19,10 @@ describe("parseAnswer", () => {
     const [p] = parseAnswer("A [x](javascript:alert(1)) link.");
     expect(p?.[0]?.urls).toEqual([]);
   });
+
+  it("keeps list lines on their own lines", () => {
+    expect(parseAnswer("1) BLUE HERON\n2) Red\n3) 405")).toHaveLength(3);
+    expect(parseAnswer("Intro line\n- first\n- second")).toHaveLength(3);
+    expect(parseAnswer("A sentence that wraps\nonto a second line.")).toHaveLength(1);
+  });
 });

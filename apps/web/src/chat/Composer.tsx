@@ -1,12 +1,20 @@
 // The message box. Starts a session, continues one, queues follow-ups while Claude works or sends one
 // right away (stopping the current turn), and sets the permission mode, model and effort.
 
-import type { EffortName, PermissionModeName } from "@argus/core";
-import { type FormEvent, type KeyboardEvent, useEffect, useState } from "react";
+import type { AttachmentRef, EffortName, PermissionModeName } from "@argus/core";
+import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { api, type ModelChoice, type SessionSettings } from "../engine/api.ts";
 import { timeline } from "../engine/player.ts";
-import { set, useApp } from "../engine/store.ts";
+import { get, set, useApp } from "../engine/store.ts";
+import { AttachmentChip } from "./attachments.tsx";
+
+interface Pending {
+  key: string;
+  ref: AttachmentRef;
+  uploading: boolean;
+}
+let pendingKey = 0;
 
 export const MODES: { value: PermissionModeName; label: string; hint: string }[] = [
   { value: "default", label: "Ask before acting", hint: "Claude asks before anything beyond searching and reading" },
@@ -55,6 +63,39 @@ export function Composer() {
   const [sending, setSending] = useState(false);
   const [draft, setDraft] = useState<SessionSettings>(loadDraft);
   const [models, setModels] = useState<ModelChoice[]>(STATIC_MODELS);
+  const [files, setFiles] = useState<Pending[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const incoming = useApp((s) => s.incomingFiles);
+
+  const addFiles = (list: Iterable<File>) => {
+    if (!get().bridge) return set({ notice: "Start the local bridge to attach files." });
+    for (const file of list) {
+      const key = `p${++pendingKey}`;
+      const placeholder: AttachmentRef = { id: key, name: file.name, mime: file.type, bytes: file.size };
+      setFiles((fs) => [...fs, { key, ref: placeholder, uploading: true }]);
+      api
+        .upload(file)
+        .then((ref) => setFiles((fs) => fs.map((f) => (f.key === key ? { key, ref, uploading: false } : f))))
+        .catch((err) => {
+          setFiles((fs) => fs.filter((f) => f.key !== key));
+          set({ notice: `Could not attach ${file.name}: ${(err as Error).message}` });
+        });
+    }
+  };
+  // files dropped anywhere on the page land here
+  // biome-ignore lint/correctness/useExhaustiveDependencies: addFiles is stable enough; run once per drop
+  useEffect(() => {
+    if (!incoming?.length) return;
+    set({ incomingFiles: null });
+    addFiles(incoming);
+  }, [incoming]);
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = [...e.clipboardData.files];
+    if (!pasted.length) return;
+    e.preventDefault();
+    addFiles(pasted);
+  };
+  const uploading = files.some((f) => f.uploading);
 
   // Attached to an open session: messages continue it. Otherwise the composer starts a new one.
   const live = mode === "live" && !!session && session.status !== "closed";
@@ -95,12 +136,14 @@ export function Composer() {
   const submit = async (now = false, e?: FormEvent) => {
     e?.preventDefault();
     const text = q.trim();
-    if (!text || !canType) return;
+    if (!text || !canType || uploading) return;
     setSending(true);
+    const ids = files.map((f) => f.ref.id);
     try {
-      if (live && session) await api.send(session.id, text, now ? "now" : "next");
-      else await api.startSession(text, cleanDraft(draft));
+      if (live && session) await api.send(session.id, text, now ? "now" : "next", ids);
+      else await api.startSession(text, cleanDraft(draft), ids);
       setQ("");
+      setFiles([]);
     } catch (err) {
       set({ notice: `The bridge could not send that: ${(err as Error).message}` });
     } finally {
@@ -127,6 +170,18 @@ export function Composer() {
 
   return (
     <form id="ask" onSubmit={(e) => void submit(false, e)}>
+      {files.length > 0 && (
+        <div className="composer-files">
+          {files.map((f) => (
+            <AttachmentChip
+              key={f.key}
+              a={f.ref}
+              busy={f.uploading}
+              onRemove={() => setFiles((fs) => fs.filter((x) => x.key !== f.key))}
+            />
+          ))}
+        </div>
+      )}
       <div className="composer-main">
         <textarea
           id="q"
@@ -145,7 +200,32 @@ export function Composer() {
           }
           disabled={!canType}
           aria-label="Question"
+          onPaste={onPaste}
         />
+        {bridge && (
+          <>
+            <button
+              type="button"
+              className="attach-btn"
+              aria-label="Attach files"
+              title="Attach files (or drop them anywhere, or paste)"
+              onClick={() => fileInput.current?.click()}
+            >
+              <Glyph name="attach" />
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              aria-label="Choose files to attach"
+              onChange={(e) => {
+                if (e.target.files) addFiles([...e.target.files]);
+                e.target.value = "";
+              }}
+            />
+          </>
+        )}
         {busy && (
           <button
             id="stop"
@@ -158,7 +238,12 @@ export function Composer() {
           </button>
         )}
         <div className="send-group">
-          <button id="send" type="submit" disabled={!canType || !q.trim()}>
+          <button
+            id="send"
+            type="submit"
+            disabled={!canType || !q.trim() || uploading}
+            title={uploading ? "Waiting for uploads" : undefined}
+          >
             {busy ? "Queue" : live ? "Send" : "Ask"}
           </button>
           {busy && (

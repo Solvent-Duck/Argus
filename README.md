@@ -15,6 +15,8 @@ npm run dev        # bridge on :8787 + web app on :5173 (open http://localhost:5
 
 The app opens on a recorded sample run. With the bridge running, type in the chat box to start a session; keep typing to continue it. While Claude works, **Enter** queues your message for when it finishes and **⌘↵** sends it now (stopping the current turn). Below the box you choose the permission mode (ask before acting, accept edits, plan first, auto), the model, and the effort for new sessions.
 
+Attach files with the paperclip, by pasting, or by dropping them anywhere on the page (a dropped `.jsonl` replays instead). Images and PDFs go to Claude directly; text, CSV, code and Office files are saved in the session's work folder for Claude to read. Attachments appear in an Inputs lane at the start of their turn, linked to wherever Claude read them.
+
 When Claude needs permission, asks you a question, or wants a plan approved, a card appears in the chat, the step it is blocked on pulses on the canvas, and the session waits for you. **Stop** interrupts the current turn; **New session** ends it.
 
 Other entry points:
@@ -35,7 +37,7 @@ Bridge flags (after `npm start --`): `--model`, `--permission-mode` (`default`, 
 
 The run menu also has a generated **stress test** (10 turns, about 1.3k events) for checking the canvas at scale.
 
-Every session is recorded to `runs/` as JSONL (protocol v2, including your answers to its questions) and appears in the run menu. Drop any `.jsonl` file on the page to replay it, including older v1 recordings and raw `claude -p --output-format stream-json --verbose` output. To turn a recording into a test fixture, run `node scripts/scrub-recording.ts runs/<id>.jsonl fixtures/sessions/<name>.jsonl`, which strips your paths and integrations.
+Every session is recorded to `runs/` as JSONL (protocol v2, including your answers to its questions) and appears in the run menu. The **Download** button next to the run menu exports a recording with attachments under 1 MB embedded. Drop any `.jsonl` file on the page to replay it, including older v1 recordings and raw `claude -p --output-format stream-json --verbose` output. To turn a recording into a test fixture, run `node scripts/scrub-recording.ts runs/<id>.jsonl fixtures/sessions/<name>.jsonl`, which strips your paths and integrations.
 
 ## What you see
 

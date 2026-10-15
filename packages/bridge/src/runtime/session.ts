@@ -10,6 +10,7 @@ import {
   type Priority,
   type SessionStatus,
 } from "@argus/core";
+import { buildContent, type StoredAttachment } from "../attachments.ts";
 import { makeCanUseTool, makeOnElicitation } from "../control/callbacks.ts";
 import { PendingControls } from "../control/pending.ts";
 import { InputQueue } from "./input-queue.ts";
@@ -35,11 +36,13 @@ export class AgentSession {
   /** turns sent to the agent that have not finished yet (0 or 1: the bridge sends one turn at a time) */
   private busy = false;
   /** messages sent while busy, held until the current turn ends */
-  private queue: { id: string; text: string; priority: Priority }[] = [];
+  private queue: { id: string; text: string; priority: Priority; attachments: StoredAttachment[] }[] = [];
+  private cwd: string;
   private queued = 0;
 
   constructor(id: string, runsDir: string, runtime: Runtime, options: SessionOptions) {
     this.id = id;
+    this.cwd = options.cwd;
     mkdirSync(runsDir, { recursive: true });
     mkdirSync(options.cwd, { recursive: true });
     this.file = join(runsDir, `${id}.jsonl`);
@@ -90,19 +93,21 @@ export class AgentSession {
    * Sends a user turn. While the agent is busy, `next` holds it until the current turn ends, and `now` stops
    * the current turn and sends it first. The bridge sends one turn at a time, so turns never interleave.
    */
-  send(text: string, priority: Priority = "next"): { turn: number } | { queued: string } {
+  send(
+    text: string,
+    priority: Priority = "next",
+    attachments: StoredAttachment[] = [],
+  ): { turn: number } | { queued: string } {
     if (this.closed) throw Object.assign(new Error("This session has ended. Start a new one."), { status: 409 });
-    if (!this.busy) return { turn: this.dispatch(text, priority) };
+    if (!this.busy) return { turn: this.dispatch(text, priority, attachments) };
     const id = `q${++this.queued}`;
-    const item = { id, text, priority };
+    const item = { id, text, priority, attachments };
+    const refs = attachments.map(({ file, ...ref }) => ref);
+    this.emit({ type: "argus", subtype: "queued", id, text, ...(refs.length ? { attachments: refs } : {}) });
     if (priority === "now") {
       this.queue.unshift(item);
-      this.emit({ type: "argus", subtype: "queued", id, text });
       void this.interrupt();
-    } else {
-      this.queue.push(item);
-      this.emit({ type: "argus", subtype: "queued", id, text });
-    }
+    } else this.queue.push(item);
     return { queued: id };
   }
 
@@ -115,15 +120,24 @@ export class AgentSession {
     return true;
   }
 
-  private dispatch(text: string, priority: Priority, queued?: string): number {
+  private dispatch(text: string, priority: Priority, attachments: StoredAttachment[] = [], queued?: string): number {
     const turn = ++this.turns;
-    this.emit({ type: "argus", subtype: "turn", turn, text, priority, ...(queued ? { queued } : {}) });
+    const { content, refs } = buildContent(text, attachments, this.cwd);
+    this.emit({
+      type: "argus",
+      subtype: "turn",
+      turn,
+      text,
+      priority,
+      ...(refs.length ? { attachments: refs } : {}),
+      ...(queued ? { queued } : {}),
+    });
     this.input.push({
       type: "user",
       parent_tool_use_id: null,
       priority,
       origin: { kind: "human" },
-      message: { role: "user", content: text },
+      message: { role: "user", content: content as SDKUserMessage["message"]["content"] },
     });
     this.busy = true;
     this.refreshStatus();
@@ -184,7 +198,7 @@ export class AgentSession {
         if (m.type === "result") {
           this.busy = false;
           const next = this.queue.shift();
-          if (next && !this.closed) this.dispatch(next.text, next.priority, next.id);
+          if (next && !this.closed) this.dispatch(next.text, next.priority, next.attachments, next.id);
           else this.refreshStatus();
         }
       }

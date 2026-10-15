@@ -27,6 +27,8 @@ export const GLYPH = {
     '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4.2 4.3a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4"/><circle cx="6" cy="9.6" r=".5" fill="currentColor"/></svg>',
   plan: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4.5 3h6M4.5 6h6M4.5 9h4M1.8 3h.4M1.8 6h.4M1.8 9h.4"/></svg>',
   todo: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="1.5" width="9" height="9" rx="2"/><path d="M3.8 6.1 5.3 7.6 8.3 4.5"/></svg>',
+  attach:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 5.6 5.9 9.3a2.3 2.3 0 0 1-3.3-3.3l4-4a1.5 1.5 0 0 1 2.2 2.2l-4 4a.8.8 0 0 1-1.1-1.1l3.6-3.6"/></svg>',
   play: '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8v8.4L10 6z"/></svg>',
   pause:
     '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2.5" y="2" width="2.6" height="8" rx=".6"/><rect x="6.9" y="2" width="2.6" height="8" rx=".6"/></svg>',
@@ -66,4 +68,5 @@ export const KIND_COLOR: Record<string, string> = {
   question: "--gate",
   plan: "--gate",
   todo: "--muted",
+  attach: "--muted",
 };

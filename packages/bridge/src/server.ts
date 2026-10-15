@@ -3,15 +3,17 @@
 //   GET  /api/token                          per-process token required on every POST (same-origin pages only)
 //   GET  /api/events                         SSE: session lifecycle (which session is active, its status)
 //   GET  /api/sessions/:id/events            SSE: one session's events; resumes after Last-Event-ID
-//   POST /api/sessions                       {prompt, model?, permissionMode?, effort?}   start a session
-//   POST /api/sessions/:id/messages          {text, priority?}   send a turn
+//   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?}   start a session
+//   POST /api/sessions/:id/messages          {text, priority?, attachments?}   send a turn
 //   POST /api/sessions/:id/interrupt                             stop the current turn
 //   POST /api/sessions/:id/close                                 end the session
 //   POST /api/sessions/:id/controls/:cid     {response}          answer a permission prompt, question, plan...
 //   POST /api/sessions/:id/queue/:qid/cancel                     withdraw a held message
 //   POST /api/sessions/:id/settings          {permissionMode?, model?}
 //   GET  /api/sessions/:id/models                                models the session can switch to
-//   GET  /api/recordings, /api/recordings/:name                  recorded sessions
+//   POST /api/attachments                    raw file body, x-filename header    stage an upload
+//   GET  /api/attachments/:id                                    a staged upload (images and PDFs inline)
+//   GET  /api/recordings, /api/recordings/:name[?embed=1]        recorded sessions; embed inlines attachments under 1 MB
 //   GET  /*                                                      the built web app
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -20,6 +22,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, sep } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent } from "@argus/core";
+import { AttachmentStore } from "./attachments.ts";
 import type { Config } from "./config.ts";
 import { ControlResponseSchema } from "./control/schema.ts";
 import type { SessionManager, SessionSettings } from "./runtime/manager.ts";
@@ -64,12 +67,36 @@ class HttpError extends Error {
   }
 }
 
+const EMBED_LIMIT = 1024 * 1024;
+
+/** Inlines staged attachments under 1 MB into a recording's turn events, so it replays with them elsewhere. */
+export function embedAttachments(jsonl: string, store: AttachmentStore): string {
+  return jsonl
+    .split("\n")
+    .map((line) => {
+      if (!line.includes('"attachments"')) return line;
+      try {
+        const ev = JSON.parse(line);
+        if (ev.type !== "argus" || !Array.isArray(ev.attachments)) return line;
+        ev.attachments = ev.attachments.map((a: { id: string; bytes: number }) => {
+          const stored = a.bytes <= EMBED_LIMIT ? store.get(a.id) : null;
+          return stored ? { ...a, data: readFileSync(stored.file).toString("base64") } : a;
+        });
+        return JSON.stringify(ev);
+      } catch {
+        return line;
+      }
+    })
+    .join("\n");
+}
+
 export interface Bridge {
   server: Server;
   token: string;
 }
 
 export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
+  const attachments = new AttachmentStore(join(cfg.runsDir, "uploads"));
   const token = randomBytes(24).toString("base64url");
   const tokenBuf = Buffer.from(token);
   const lifecycleClients = new Set<ServerResponse>();
@@ -101,6 +128,11 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     // JSON only: cross-origin pages cannot send it without a preflight, which this server never answers.
     if (!String(req.headers["content-type"] ?? "").startsWith("application/json"))
       throw new HttpError(415, "Send JSON.");
+    checkToken(req);
+  }
+
+  /** The custom token header alone also forces a preflight, so raw uploads only need this. */
+  function checkToken(req: IncomingMessage): void {
     const given = Buffer.from(String(req.headers["x-argus-token"] ?? ""));
     if (given.length !== tokenBuf.length || !timingSafeEqual(given, tokenBuf))
       throw new HttpError(403, "Missing or invalid token.");
@@ -204,7 +236,11 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
       if (req.method === "POST" && path === "/api/sessions") {
         checkWrite(req);
         const body = await readJson(req);
-        const s = sessions.create(promptFrom(body, "prompt"), settingsFrom(body));
+        const s = sessions.create(
+          promptFrom(body, "prompt"),
+          settingsFrom(body),
+          attachments.resolve(body.attachments),
+        );
         return json(res, 200, { id: s.id });
       }
       if (m) {
@@ -224,7 +260,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           const body = await readJson(req);
           if (action === "messages") {
             const priority = body.priority === "now" ? "now" : "next";
-            return json(res, 200, s.send(promptFrom(body, "text"), priority));
+            return json(res, 200, s.send(promptFrom(body, "text"), priority, attachments.resolve(body.attachments)));
           }
           if (action === "interrupt") {
             await s.interrupt();
@@ -253,6 +289,26 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           }
         }
       }
+      if (req.method === "POST" && path === "/api/attachments") {
+        checkToken(req);
+        const raw = decodeURIComponent(String(req.headers["x-filename"] ?? ""));
+        if (!raw) throw new HttpError(400, "Name the file in an x-filename header.");
+        const { file, ...ref } = await attachments.save(req, raw);
+        return json(res, 200, ref);
+      }
+      if (req.method === "GET" && path.startsWith("/api/attachments/")) {
+        const a = attachments.get(path.slice("/api/attachments/".length));
+        if (!a) throw new HttpError(404, "No such attachment.");
+        const inline = a.kind === "image" || a.kind === "pdf";
+        res.writeHead(200, {
+          "content-type": inline ? a.mime : "application/octet-stream",
+          "content-disposition": `${inline ? "inline" : "attachment"}; filename="${a.name.replace(/"/g, "")}"`,
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "sandbox; default-src 'none'",
+          "cache-control": "private, max-age=3600",
+        });
+        return createReadStream(a.file).pipe(res);
+      }
       if (req.method === "GET" && path === "/api/recordings") {
         const list = existsSync(cfg.runsDir)
           ? readdirSync(cfg.runsDir)
@@ -267,7 +323,8 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
         const file = join(cfg.runsDir, name);
         if (!safeRunName(name) || !existsSync(file)) throw new HttpError(404, "No such recording.");
         res.writeHead(200, { "content-type": MIME[".jsonl"] as string });
-        return res.end(readFileSync(file));
+        const text = readFileSync(file, "utf8");
+        return res.end(url.searchParams.get("embed") === "1" ? embedAttachments(text, attachments) : text);
       }
       if (req.method === "GET" && !path.startsWith("/api/") && serveStatic(path, res)) return;
       throw new HttpError(404, "Not found.");
