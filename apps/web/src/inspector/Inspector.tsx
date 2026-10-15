@@ -70,6 +70,7 @@ function glyphOf(n: SceneNode): GlyphName {
     case "choice":
       return "choice";
     case "figure":
+    case "visual":
       return "artifact";
     default:
       return "thought";

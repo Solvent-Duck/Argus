@@ -3,6 +3,7 @@
 import type {
   CanUseTool,
   EffortLevel,
+  McpServerConfig,
   OnElicitation,
   PermissionMode,
   SDKUserMessage,
@@ -16,6 +17,8 @@ export interface SessionOptions {
   allowedTools: string[];
   appendSystemPrompt?: string;
   effort?: EffortLevel;
+  /** in-process servers for this session, by name */
+  mcpServers?: Record<string, McpServerConfig>;
   claudePath?: string;
 }
 

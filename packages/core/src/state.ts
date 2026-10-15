@@ -16,6 +16,7 @@ import {
 } from "./events.ts";
 import { axesIn, clip, domainOf, figuresIn, stripMarkers, textOf } from "./text.ts";
 import { type CallExtra, type CallKind, describeResult, describeTool, liteInput, type ToolInfo } from "./tools.ts";
+import { parseVisual, refsOf, type Visual, visualKindOfTool } from "./visual.ts";
 
 export type Phase = "gather" | "weigh" | "conclude" | "done";
 export type Status = "idle" | "pending" | "done" | "failed";
@@ -100,6 +101,17 @@ export interface Figure {
   t: number;
   turn: number;
 }
+/** A visual the agent put on the canvas with a `present_*` tool. Revising an id replaces `visual` and bumps `rev`. */
+export interface ShownVisual {
+  /** node id, `v:<visual id>` */
+  id: string;
+  visual: Visual;
+  /** when it first appeared */
+  t: number;
+  rev: number;
+  /** the turn it first appeared in; revisions stay in that band */
+  turn: number;
+}
 export interface Thought {
   id: string;
   text: string;
@@ -136,7 +148,7 @@ export interface Todo {
   status: string;
 }
 interface ToolRef {
-  kind: "query" | "source" | "work";
+  kind: "query" | "source" | "work" | "visual";
   ref: string;
   url?: string;
   name: string;
@@ -168,6 +180,9 @@ export interface RunState {
   work: Work[];
   workById: Map<string, Work>;
   figures: Figure[];
+  visuals: ShownVisual[];
+  /** validated visuals waiting for their tool_result: only a call that succeeded reaches the canvas */
+  pendingVisuals: Map<string, Visual>;
   thoughts: Thought[];
   chat: ChatItem[];
   todos: Todo[];
@@ -202,6 +217,8 @@ export function freshState(): RunState {
     work: [],
     workById: new Map(),
     figures: [],
+    visuals: [],
+    pendingVisuals: new Map(),
     thoughts: [],
     chat: [],
     todos: [],
@@ -220,10 +237,11 @@ export function touch(S: RunState, turn: number): void {
   S.bandRev[turn] = (S.bandRev[turn] ?? 0) + 1;
 }
 
-/** Research items (claims, figures) read across turns, so a source change touches their bands too. */
+/** Items that cite sources across turns (claims, figures, visuals), so a source change touches their bands too. */
 function touchResearch(S: RunState): void {
   for (const a of S.axes) touch(S, a.turn);
   for (const f of S.figures) touch(S, f.turn);
+  for (const v of S.visuals) touch(S, v.turn);
 }
 
 export function apply(S: RunState, ev: AgentEvent): void {
@@ -441,6 +459,21 @@ function registerFigures(S: RunState, text: string, t: number): void {
   }
 }
 
+function showVisual(S: RunState, v: Visual, t: number, turn: number): void {
+  const id = `v:${v.id}`;
+  const prev = S.visuals.find((x) => x.id === id);
+  if (prev) {
+    prev.visual = v;
+    prev.rev++;
+    touch(S, prev.turn);
+  } else {
+    S.visuals.push({ id, visual: v, t, rev: 0, turn });
+    touch(S, turn);
+  }
+  S.cursor = id;
+  if (S.phase !== "done") S.phase = "conclude";
+}
+
 function ensureSource(S: RunState, url: string, title: string | null, fromDot: string | undefined): Source {
   let s = S.srcByUrl.get(url);
   if (!s) {
@@ -474,6 +507,14 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
   const turn = curTurn(S);
   const ref = { name, input: liteInput(input), info, turn };
   touch(S, turn);
+  // visuals the agent presents with mcp__argus__present_*: validated now, shown once the call succeeds
+  const visualKind = visualKindOfTool(name);
+  if (visualKind) {
+    const parsed = parseVisual({ ...input, kind: visualKind });
+    if (parsed.ok) S.pendingVisuals.set(b.id, parsed.visual);
+    S.tools.set(b.id, { kind: "visual", ref: b.id, ...ref });
+    return;
+  }
   if (info.role === "search") {
     const q: Query = {
       id: `q:${b.id}`,
@@ -571,6 +612,10 @@ function onToolResult(
     const dotTurn = s.fromDot ? S.queries.find((q) => q.results.some((x) => x.id === s.fromDot))?.turn : undefined;
     if (dotTurn) touch(S, dotTurn);
     touchResearch(S);
+  } else if (tool.kind === "visual") {
+    const v = S.pendingVisuals.get(tool.ref);
+    S.pendingVisuals.delete(tool.ref);
+    if (v && !failed) showVisual(S, v, t, tool.turn);
   } else {
     const w = S.workById.get(tool.ref);
     if (!w) return;
@@ -630,14 +675,44 @@ export interface FigureTrace {
 
 /** Where a key figure came from. The one place the canvas checks accuracy. */
 export function figureTrace(S: RunState, f: Figure): FigureTrace {
-  if (f.ref.startsWith("tool:")) {
-    const w = S.workById.get(`w:${f.ref.slice(5)}`);
+  return traceRef(S, f.ref);
+}
+
+/** Where a source reference (a URL, or `tool:<id>`) leads on the canvas. */
+export function traceRef(S: RunState, ref: string): FigureTrace {
+  if (ref.startsWith("tool:")) {
+    const w = S.workById.get(`w:${ref.slice(5)}`);
     return w
       ? { level: "computed", text: `computed · ${clip(w.label, 30)}`, target: w.id }
       : { level: "untraced", text: "untraced · no matching step", target: undefined };
   }
-  const s = S.srcByUrl.get(f.ref);
+  const s = S.srcByUrl.get(ref);
   if (s?.read) return { level: "read", text: `from ${s.domain}`, target: s.id };
   if (s) return { level: "seen", text: `seen in search, not read · ${s.domain}`, target: s.fromDot };
-  return { level: "untraced", text: `untraced · ${domainOf(f.ref)}`, target: undefined };
+  return { level: "untraced", text: `untraced · ${domainOf(ref)}`, target: undefined };
+}
+
+export interface VisualTrace {
+  /** each reference the visual cites, checked against what the agent actually did */
+  refs: { ref: string; trace: FigureTrace }[];
+  /** the weakest link, or null when the visual cites nothing and is not data (a callout) */
+  summary: FigureTrace | null;
+}
+
+const STRENGTH: Record<TraceLevel, number> = { untraced: 0, seen: 1, read: 2, computed: 2 };
+
+/** A visual is only as well sourced as its weakest reference. One that cites nothing is untraced, unless it is a callout. */
+export function visualTrace(S: RunState, sv: ShownVisual): VisualTrace {
+  const refs = refsOf(sv.visual).map((ref) => ({ ref, trace: traceRef(S, ref) }));
+  if (!refs.length)
+    return {
+      refs,
+      summary:
+        sv.visual.kind === "callout"
+          ? null
+          : { level: "untraced", text: "untraced · no source given", target: undefined },
+    };
+  const weakest = refs.reduce((a, b) => (STRENGTH[b.trace.level] < STRENGTH[a.trace.level] ? b : a));
+  const text = refs.length > 1 ? `${refs.length} sources · weakest: ${weakest.trace.text}` : weakest.trace.text;
+  return { refs, summary: { ...weakest.trace, text } };
 }

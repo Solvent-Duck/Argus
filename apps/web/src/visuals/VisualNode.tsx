@@ -1,0 +1,41 @@
+// Draws one `visual` scene node. The shell (title, note, provenance row) is shared; the body is per kind.
+// Positions come from core's `visualRows` so the node is exactly as tall as its content.
+
+import { type SceneNode, visualRows, visualSize } from "@argus/core";
+import { BarChart } from "./BarChart.tsx";
+import { Callout, toneLabel } from "./Callout.tsx";
+import { Donut } from "./Donut.tsx";
+import { Metric } from "./Metric.tsx";
+import { ScreenReaderTable } from "./Table.tsx";
+
+export type VisualSceneNode = Extract<SceneNode, { type: "visual" }>;
+
+export function VisualNode({ n }: { n: VisualSceneNode }) {
+  const v = n.visual;
+  const { w, h } = visualSize(v);
+  const rows = visualRows(v);
+  const summary = n.trace.summary;
+  return (
+    <div className={`vis ${v.kind}${v.kind === "callout" ? ` ${v.tone}` : ""}`} style={{ width: w, height: h }}>
+      <div className="vis-title" style={{ top: rows.title.y, height: rows.title.h }} title={v.title}>
+        {v.kind === "callout" && <span className="vis-tag">{toneLabel(v)}</span>}
+        <span className="vis-headline">{v.title}</span>
+      </div>
+      {v.kind === "metric" && <Metric v={v} w={w} rows={rows} />}
+      {v.kind === "bar" && <BarChart v={v} w={w} h={h} rows={rows} />}
+      {v.kind === "donut" && <Donut v={v} w={w} rows={rows} />}
+      {v.kind === "callout" && <Callout v={v} rows={rows} />}
+      {v.note && rows.note && (
+        <div className="vis-note" style={{ top: rows.note.y, height: rows.note.h }}>
+          {v.note}
+        </div>
+      )}
+      {summary && (
+        <div className={`vis-trace ${summary.level}`} style={{ top: rows.footer.y, height: rows.footer.h }}>
+          {summary.text}
+        </div>
+      )}
+      <ScreenReaderTable v={v} />
+    </div>
+  );
+}

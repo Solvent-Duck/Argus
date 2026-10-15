@@ -8,3 +8,5 @@ export * from "./synthetic.ts";
 export * from "./text.ts";
 export * from "./timeline.ts";
 export * from "./tools.ts";
+export * from "./visual.ts";
+export * from "./visual-layout.ts";

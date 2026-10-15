@@ -17,10 +17,14 @@ import {
   type StanceTally,
   type Status,
   stanceTally,
+  type VisualTrace,
+  visualTrace,
   type Work,
 } from "./state.ts";
 import { domainOf } from "./text.ts";
 import type { CallExtra, CallKind } from "./tools.ts";
+import type { Visual } from "./visual.ts";
+import { visualSize } from "./visual-layout.ts";
 
 export interface Rect {
   x: number;
@@ -127,6 +131,7 @@ export type SceneNode = Base &
         elapsedS?: number;
       }
     | { type: "figure"; label: string; value: string; trace: FigureTrace }
+    | { type: "visual"; visual: Visual; trace: VisualTrace; rev: number }
     | { type: "thought"; text: string; fresh: boolean }
   );
 export type SceneNodeType = SceneNode["type"];
@@ -200,6 +205,7 @@ interface BandItems {
   axes: RunState["axes"];
   work: RunState["work"];
   figures: RunState["figures"];
+  visuals: RunState["visuals"];
 }
 
 const HEADS = [
@@ -214,6 +220,8 @@ const HEADS = [
 interface BandPlan {
   placed: { lane: LaneName | null; node: SceneNode }[];
   cols: Record<LaneName, number>;
+  /** widest card in the results lane */
+  widest: number;
   h: number;
 }
 
@@ -239,7 +247,7 @@ export class SceneBuilder {
     const bucket = (t: number) => {
       let b = buckets.get(t);
       if (!b) {
-        b = { queries: [], sources: [], axes: [], work: [], figures: [] };
+        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [] };
         buckets.set(t, b);
       }
       return b;
@@ -249,6 +257,7 @@ export class SceneBuilder {
     for (const a of S.axes) bucket(a.turn).axes.push(a);
     for (const w of S.work) bucket(w.turn).work.push(w);
     for (const f of S.figures) bucket(f.turn).figures.push(f);
+    for (const v of S.visuals) bucket(v.turn).visuals.push(v);
     const turns = [
       ...new Set([...buckets.keys(), ...(multi ? Array.from({ length: S.turns }, (_, i) => i + 1) : [])]),
     ].sort((a, b) => a - b);
@@ -261,7 +270,7 @@ export class SceneBuilder {
     }[] = [];
     let y = 0;
     for (const turn of turns) {
-      const items = buckets.get(turn) ?? { queries: [], sources: [], axes: [], work: [], figures: [] };
+      const items = buckets.get(turn) ?? { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [] };
       const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}`;
       let entry = this.cache.get(turn);
       if (!entry || entry.key !== key) {
@@ -278,7 +287,9 @@ export class SceneBuilder {
     for (const lane of LANE_ORDER) {
       const cols = Math.max(0, ...plans.map((p) => p.entry.plan.cols[lane]));
       lanes[lane] = { x, cols };
-      if (cols) x += (cols - 1) * LANE[lane].pitch + LANE[lane].width + LANE_GAP;
+      const width =
+        lane === "results" ? Math.max(LANE.results.width, ...plans.map((p) => p.entry.plan.widest)) : LANE[lane].width;
+      if (cols) x += (cols - 1) * LANE[lane].pitch + width + LANE_GAP;
     }
     const originsKey = LANE_ORDER.map((l) => lanes[l].x).join(",");
 
@@ -351,6 +362,8 @@ export class SceneBuilder {
       top = y0 + TURN_HEAD;
     }
     let bottom = top;
+    /** widest card in the results lane (visuals vary in width) */
+    let widest = 0;
 
     /** Lays a lane's units into balanced columns and records how many it used. */
     const flow = (name: LaneName, units: Unit[]) => {
@@ -513,12 +526,12 @@ export class SceneBuilder {
       }),
     );
 
-    // results: key figures, one linear column
-    flow(
-      "results",
-      items.figures.map((f) => ({
+    // results: key figures and presented visuals, one linear column in arrival order
+    const results: (Unit & { t: number })[] = [
+      ...items.figures.map((f) => ({
+        t: f.t,
         h: 76,
-        emit: (x, y) => {
+        emit: (x: number, y: number) => {
           const trace = figureTrace(S, f);
           add(
             {
@@ -534,9 +547,33 @@ export class SceneBuilder {
           );
         },
       })),
-    );
+      ...items.visuals.map((sv) => {
+        const size = visualSize(sv.visual);
+        widest = Math.max(widest, size.w);
+        return {
+          t: sv.t,
+          h: size.h,
+          emit: (x: number, y: number) => {
+            const trace = visualTrace(S, sv);
+            add(
+              {
+                id: sv.id,
+                type: "visual",
+                from: trace.refs.find((r) => r.trace.target)?.trace.target ?? "cursor",
+                urls: trace.refs.map((r) => r.ref).filter((r) => !r.startsWith("tool:")),
+                visual: sv.visual,
+                trace,
+                rev: sv.rev,
+              },
+              { x, y, ...size },
+            );
+          },
+        };
+      }),
+    ].sort((a, b) => a.t - b.t);
+    flow("results", results);
 
-    return { placed, cols, h: Math.max(bottom - y0, multi ? TURN_HEAD : 0) };
+    return { placed, cols, widest, h: Math.max(bottom - y0, multi ? TURN_HEAD : 0) };
   }
 
   /** Thoughts: a bubble while fresh, then a small mark beside what the agent was doing. */
@@ -610,6 +647,16 @@ function buildEdges(S: RunState, byId: Map<string, SceneNode>): SceneEdge[] {
     else if (S.srcByUrl.get(f.ref)?.read)
       push(`e:fig:${f.id}`, "figure", edgePath(byId.get(`s:${f.ref}`), byId.get(f.id)), [f.ref]);
   }
+  for (const sv of S.visuals)
+    for (const { ref, trace } of visualTrace(S, sv).refs) {
+      if (!trace.target || (trace.level !== "read" && trace.level !== "computed")) continue;
+      push(
+        `e:vis:${sv.id}:${ref}`,
+        "figure",
+        edgePath(byId.get(trace.target), byId.get(sv.id)),
+        ref.startsWith("tool:") ? [] : [ref],
+      );
+    }
   return E;
 }
 

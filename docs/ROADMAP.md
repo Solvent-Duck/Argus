@@ -17,6 +17,22 @@ Parity with the mockup, rebuilt so it can grow.
 - [x] Fake Claude binary for offline live-mode development
 - [x] Unit tests (core, bridge, answer parsing), Playwright smoke tests, Biome, CI
 
+## Visual primitives
+
+The agent presents its key results as charts through `present_*` tools; see [ARCHITECTURE.md](ARCHITECTURE.md#visuals).
+
+- [x] Zod schema, validation errors written for the agent, geometry and formatting in core
+- [x] `argus` in-process MCP server with one tool per kind: `metric`, `bar` (grouped, stacked, horizontal, vertical, negatives), `donut`, `callout`
+- [x] Adapter and scene: visuals appear on a successful call, revise by `id`, Findings column, source edges, provenance check
+- [x] Renderers following the dataviz guidance: validated palette in light and dark, hover tooltip with keyboard focus, legend, screen-reader table
+- [x] System-prompt nudge, bridge, render, escaping and e2e tests
+- [ ] More kinds: `line`, `heatmap`, `comparison` (options by criteria), `progress`/`share`, `table`
+- [ ] Visible table view toggle on each visual
+- [ ] Show a visual inline in the chat answer, anchored where the agent refers to it
+- [ ] Export a visual (and the whole canvas) as SVG/PNG; ties into the M2 export item
+- [ ] Level of detail: below ~50% zoom, draw a visual as a titled block
+- [ ] Small multiples when a chart needs more than 6 series, and a stricter all-pairs palette check for scatter-like kinds
+
 ## Next · Full Agent SDK support
 
 Multi-turn sessions, MCP and connectors, skills, subagents, permission prompts, mid-run questions, plan approval, elicitations and file uploads. Plan: [plans/agent-sdk.md](plans/agent-sdk.md). It pulls several M1 and M2 items forward (incremental scene, spatial index, inspector).
