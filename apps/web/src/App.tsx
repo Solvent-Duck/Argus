@@ -6,11 +6,13 @@ import { ChatPanel } from "./chat/ChatPanel.tsx";
 import { seek, togglePlay, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { set, useApp } from "./engine/store.ts";
+import { GlanceView } from "./glance/GlanceView.tsx";
 import { Strip } from "./timeline/Strip.tsx";
 import { TipLayer } from "./visuals/tip.tsx";
 
 export function App() {
   const theme = useApp((s) => s.theme);
+  const view = useApp((s) => s.view);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -83,8 +85,8 @@ export function App() {
   }, []);
 
   return (
-    <div id="app">
-      <Viewport />
+    <div id="app" data-view={view}>
+      {view === "glance" ? <GlanceView /> : <Viewport />}
       <Strip />
       <ChatPanel />
       <TipLayer />

@@ -3,8 +3,10 @@
 
 import {
   type AgentEvent,
+  buildStages,
   type Scene,
   SceneBuilder,
+  type StageScene,
   THOUGHT_BUBBLE_MS,
   type Timeline,
   WorkspaceTimeline,
@@ -150,4 +152,16 @@ export function currentScene(): Scene {
     cache = { rev, agent, bubble, scene: builderFor(agent).build(tl.state, workspace.vt) };
   }
   return cache.scene;
+}
+
+let stageCache: { rev: number; agent: string; second: number; stages: StageScene } | null = null;
+
+/** The selected agent's steps for the Glance view. Rebuilt when the run or agent changes, and once a second for fading thoughts. */
+export function currentStages(): StageScene {
+  const agent = get().agent;
+  const rev = workspace.rev;
+  const second = Math.floor(workspace.vt / 1000);
+  if (!stageCache || stageCache.rev !== rev || stageCache.agent !== agent || stageCache.second !== second)
+    stageCache = { rev, agent, second, stages: buildStages(agentView().state, workspace.vt) };
+  return stageCache.stages;
 }

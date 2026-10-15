@@ -6,6 +6,8 @@ import { create } from "zustand";
 
 export type Mode = "replay" | "live";
 export type Theme = "system" | "light" | "dark";
+/** "canvas" shows the whole run at once; "glance" shows it one step at a time */
+export type View = "canvas" | "glance";
 
 export interface RunOption {
   value: string;
@@ -56,6 +58,11 @@ export interface AppState {
   draft: AgentProfile[];
   /** the agent whose card is open in the chat panel */
   expandedAgent: string | null;
+  view: View;
+  /** a past step the Glance view is showing instead of the live one */
+  glancePinned: string | null;
+  /** on phones the chat is a bottom sheet: collapsed to a peek and the composer, or open over the view */
+  sheetOpen: boolean;
 }
 
 const storedTheme = (): Theme => {
@@ -90,9 +97,34 @@ export const useApp = create<AppState>(() => ({
   incomingFiles: null,
   draft: [{ ...DEFAULT_PROFILE }],
   expandedAgent: null,
+  view: storedView(),
+  glancePinned: null,
+  sheetOpen: false,
 }));
 
 export const set = useApp.setState;
+
+/** The remembered view, or Glance on small and touch screens. */
+function storedView(): View {
+  try {
+    const v = localStorage.getItem("argus.view");
+    if (v === "canvas" || v === "glance") return v;
+  } catch {
+    /* fall through to the screen's default */
+  }
+  return typeof matchMedia === "function" && matchMedia("(max-width: 820px), (pointer: coarse)").matches
+    ? "glance"
+    : "canvas";
+}
+
+export function setView(view: View): void {
+  set({ view, glancePinned: null });
+  try {
+    localStorage.setItem("argus.view", view);
+  } catch {
+    /* still applies for this visit */
+  }
+}
 
 function storedFocus(): boolean {
   try {

@@ -3,6 +3,7 @@ export * from "./events.ts";
 export * from "./jsonl.ts";
 export * from "./scene.ts";
 export * from "./spatial.ts";
+export * from "./stages.ts";
 export * from "./state.ts";
 export * from "./synthetic.ts";
 export * from "./text.ts";

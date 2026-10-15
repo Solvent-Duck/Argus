@@ -187,7 +187,9 @@ export function ChatPanel() {
   const session = useApp((s) => s.session);
   const highlight = useApp((s) => s.highlight);
   const notice = useApp((s) => s.notice);
+  const sheetOpen = useApp((s) => s.sheetOpen);
   const { agents: roster } = useRoster();
+  const drag = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: rev covers every change to the workspace
   const rows = useMemo(buildRows, [rev]);
@@ -214,145 +216,209 @@ export function ChatPanel() {
     const ans = answers[answers.length - 1];
     if (ans && !playing && mode !== "live") log.scrollTop = Math.max(0, ans.offsetTop - log.offsetTop - 80);
     else log.scrollTop = log.scrollHeight;
-  }, [rows]);
+  }, [rows, sheetOpen]);
+
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") set({ sheetOpen: false });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sheetOpen]);
 
   const controlOf = (agent: string, id: string): Control | undefined => workspace.peek(agent).state.controls.get(id);
 
+  const waiting = workspace.agentIds().some((id) => agentStatus(id).status === "requires_action");
+  const peek = waiting ? "Waiting for your answer" : working.length ? "Working…" : peekOf(rows);
+
   return (
-    <aside id="chat">
-      <header>
-        <h1>Chat</h1>
-        <span className="chatmeta">
-          {!bridge
-            ? "recorded run"
-            : live
-              ? STATUS_LABEL[session.status]
-              : bridge.runtime === "fake"
-                ? "fake runtime"
-                : "local bridge"}
-          {bridge && !(live && busy) && runId !== "new" && (
-            <button type="button" className="linkbtn" onClick={() => void newChat()}>
-              New chat
-            </button>
-          )}
-        </span>
-      </header>
-      <AgentBar />
-      <div id="log" ref={logRef} aria-live="polite" onMouseLeave={() => setHighlight(null)}>
-        {rows.map((r) => {
-          if (r.kind === "nested")
-            return (
-              <div key={r.key} className="row-agent">
-                {multi && <Speaker agent={r.agent} roster={roster} />}
-                <NestedThread agent={r.agent} work={r.work} roster={roster} />
-              </div>
-            );
-          const m = r.item;
-          if (m.kind === "user")
-            return (
-              <div key={r.key} className="msg-user">
-                {multi && <span className="msg-to">to {agentName(r.agent, roster)}</span>}
-                {m.text}
-                {m.attachments && (
-                  <span className="msg-files">
-                    {m.attachments.map((a) => (
-                      <AttachmentChip key={a.id} a={a} />
-                    ))}
-                  </span>
-                )}
-              </div>
-            );
-          if (m.kind === "queued")
-            return (
-              <div key={r.key} className="msg-user queued">
-                {multi && <span className="msg-to">to {agentName(r.agent, roster)}</span>}
-                {m.text}
-                {m.attachments && (
-                  <span className="msg-files">
-                    {m.attachments.map((a) => (
-                      <AttachmentChip key={a.id} a={a} />
-                    ))}
-                  </span>
-                )}
-                <span className="queued-meta">
-                  Queued
-                  {live && session && (
-                    <button
-                      type="button"
-                      className="linkbtn"
-                      onClick={() =>
-                        void api
-                          .cancelQueued(session.id, m.id)
-                          .catch((err) => set({ notice: `Could not withdraw it: ${(err as Error).message}` }))
-                      }
-                    >
-                      Cancel
-                    </button>
+    <>
+      {sheetOpen && <div className="sheet-backdrop" aria-hidden="true" onClick={() => set({ sheetOpen: false })} />}
+      <aside id="chat" data-sheet={sheetOpen ? "open" : "closed"}>
+        <header
+          // on phones, drag the header up to open the sheet and down to close it
+          onPointerDown={(e) => {
+            drag.current = e.clientY;
+          }}
+          onPointerUp={(e) => {
+            const from = drag.current;
+            drag.current = null;
+            if (from === null) return;
+            const dy = e.clientY - from;
+            if (dy < -30) set({ sheetOpen: true });
+            else if (dy > 30) set({ sheetOpen: false });
+          }}
+        >
+          <button
+            type="button"
+            className="sheet-handle"
+            aria-expanded={sheetOpen}
+            aria-controls="log"
+            aria-label={sheetOpen ? "Collapse the chat" : "Expand the chat"}
+            onClick={() => set({ sheetOpen: !sheetOpen })}
+          />
+          <h1>Chat</h1>
+          <span className="chatmeta">
+            {!bridge
+              ? "recorded run"
+              : live
+                ? STATUS_LABEL[session.status]
+                : bridge.runtime === "fake"
+                  ? "fake runtime"
+                  : "local bridge"}
+            {bridge && !(live && busy) && runId !== "new" && (
+              <button type="button" className="linkbtn" onClick={() => void newChat()}>
+                New chat
+              </button>
+            )}
+          </span>
+        </header>
+        {peek && (
+          <button
+            type="button"
+            className={`sheet-peek${waiting ? " waiting" : ""}`}
+            onClick={() => set({ sheetOpen: true })}
+          >
+            {peek}
+          </button>
+        )}
+        <AgentBar />
+        <div id="log" ref={logRef} aria-live="polite" onMouseLeave={() => setHighlight(null)}>
+          {rows.map((r) => {
+            if (r.kind === "nested")
+              return (
+                <div key={r.key} className="row-agent">
+                  {multi && <Speaker agent={r.agent} roster={roster} />}
+                  <NestedThread agent={r.agent} work={r.work} roster={roster} />
+                </div>
+              );
+            const m = r.item;
+            if (m.kind === "user")
+              return (
+                <div key={r.key} className="msg-user">
+                  {multi && <span className="msg-to">to {agentName(r.agent, roster)}</span>}
+                  {m.text}
+                  {m.attachments && (
+                    <span className="msg-files">
+                      {m.attachments.map((a) => (
+                        <AttachmentChip key={a.id} a={a} />
+                      ))}
+                    </span>
                   )}
-                </span>
-              </div>
-            );
-          if (m.kind === "text")
+                </div>
+              );
+            if (m.kind === "queued")
+              return (
+                <div key={r.key} className="msg-user queued">
+                  {multi && <span className="msg-to">to {agentName(r.agent, roster)}</span>}
+                  {m.text}
+                  {m.attachments && (
+                    <span className="msg-files">
+                      {m.attachments.map((a) => (
+                        <AttachmentChip key={a.id} a={a} />
+                      ))}
+                    </span>
+                  )}
+                  <span className="queued-meta">
+                    Queued
+                    {live && session && (
+                      <button
+                        type="button"
+                        className="linkbtn"
+                        onClick={() =>
+                          void api
+                            .cancelQueued(session.id, m.id)
+                            .catch((err) => set({ notice: `Could not withdraw it: ${(err as Error).message}` }))
+                        }
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </span>
+                </div>
+              );
+            if (m.kind === "text")
+              return (
+                <div key={r.key} className="msg-status">
+                  {multi ? (
+                    <Avatar
+                      agent={roster.find((a) => a.id === r.agent) ?? { name: r.agent, color: "#9aa3ae" }}
+                      size={14}
+                    />
+                  ) : (
+                    <Glyph name="thought" />
+                  )}
+                  <span>{m.text.length > 140 ? `${m.text.slice(0, 139).trimEnd()}…` : m.text}</span>
+                </div>
+              );
+            if (m.kind === "control") {
+              const c = controlOf(r.agent, m.id);
+              return c ? (
+                <div key={r.key} className="row-agent">
+                  {multi && <Speaker agent={r.agent} roster={roster} />}
+                  <ControlCard control={c} />
+                </div>
+              ) : null;
+            }
             return (
-              <div key={r.key} className="msg-status">
-                {multi ? (
-                  <Avatar
-                    agent={roster.find((a) => a.id === r.agent) ?? { name: r.agent, color: "#9aa3ae" }}
-                    size={14}
-                  />
-                ) : (
-                  <Glyph name="thought" />
-                )}
-                <span>{m.text.length > 140 ? `${m.text.slice(0, 139).trimEnd()}…` : m.text}</span>
-              </div>
-            );
-          if (m.kind === "control") {
-            const c = controlOf(r.agent, m.id);
-            return c ? (
               <div key={r.key} className="row-agent">
                 {multi && <Speaker agent={r.agent} roster={roster} />}
-                <ControlCard control={c} />
+                <Answer text={m.text} highlight={highlight} />
               </div>
-            ) : null;
-          }
-          return (
-            <div key={r.key} className="row-agent">
-              {multi && <Speaker agent={r.agent} roster={roster} />}
-              <Answer text={m.text} highlight={highlight} />
+            );
+          })}
+          {errors.map(({ id, e }) => (
+            <p key={id} className="note error">
+              {multi ? `${agentName(id, roster)}: ` : ""}
+              {e}
+            </p>
+          ))}
+          {working.map((id) => (
+            <div key={id} className="typing-row" role="status" aria-label={`${agentName(id, roster)} is working`}>
+              {multi && <span className="typing-who">{agentName(id, roster)}</span>}
+              <span className="typing">
+                <i />
+                <i />
+                <i />
+              </span>
             </div>
-          );
-        })}
-        {errors.map(({ id, e }) => (
-          <p key={id} className="note error">
-            {multi ? `${agentName(id, roster)}: ` : ""}
-            {e}
-          </p>
-        ))}
-        {working.map((id) => (
-          <div key={id} className="typing-row" role="status" aria-label={`${agentName(id, roster)} is working`}>
-            {multi && <span className="typing-who">{agentName(id, roster)}</span>}
-            <span className="typing">
-              <i />
-              <i />
-              <i />
-            </span>
-          </div>
-        ))}
-        {done && mode !== "live" && (
-          <p className="note">
-            Point at a sentence to see where it came from on the canvas. Point at a card to find the sentences it fed.
-          </p>
-        )}
-        {notice && (
-          <p className="note error" role="alert">
-            {notice}{" "}
-            <button type="button" className="linkbtn" onClick={() => set({ notice: null })}>
-              Dismiss
-            </button>
-          </p>
-        )}
-      </div>
-      <Composer />
-    </aside>
+          ))}
+          {done && mode !== "live" && (
+            <p className="note">
+              Point at a sentence to see where it came from on the canvas. Point at a card to find the sentences it fed.
+            </p>
+          )}
+          {notice && (
+            <p className="note error" role="alert">
+              {notice}{" "}
+              <button type="button" className="linkbtn" onClick={() => set({ notice: null })}>
+                Dismiss
+              </button>
+            </p>
+          )}
+        </div>
+        <Composer />
+      </aside>
+    </>
   );
+}
+
+/** One line for the collapsed sheet: the latest thing said in the thread. */
+function peekOf(rows: Row[]): string {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r?.kind !== "chat") continue;
+    const m = r.item;
+    if (m.kind !== "text" && m.kind !== "answer" && m.kind !== "user") continue;
+    const line =
+      m.text
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/[*_`#>]/g, "")
+        .split(/\n+/)
+        .map((l) => l.trim())
+        .find(Boolean) ?? "";
+    return m.kind === "user" ? `You: ${line}` : line;
+  }
+  return "";
 }

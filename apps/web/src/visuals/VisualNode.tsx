@@ -10,7 +10,7 @@ import { ScreenReaderTable } from "./Table.tsx";
 
 export type VisualSceneNode = Extract<SceneNode, { type: "visual" }>;
 
-export function VisualNode({ n }: { n: VisualSceneNode }) {
+export function VisualNode({ n }: { n: Pick<VisualSceneNode, "visual" | "trace"> }) {
   const v = n.visual;
   const { w, h } = visualSize(v);
   const rows = visualRows(v);

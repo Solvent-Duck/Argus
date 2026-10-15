@@ -1,4 +1,5 @@
 import { set, setTheme, type Theme, useApp } from "../engine/store.ts";
+import { ViewToggle } from "../glance/ViewToggle.tsx";
 import { Glyph } from "./glyphs.tsx";
 
 const NEXT_THEME: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
@@ -24,7 +25,6 @@ export function CanvasControls({
   onZoom: (factor: number) => void;
 }) {
   const legendOpen = useApp((s) => s.legendOpen);
-  const theme = useApp((s) => s.theme);
   return (
     <>
       <div id="tl-controls" className="overlay">
@@ -71,7 +71,7 @@ export function CanvasControls({
           </button>
         </div>
         <button
-          className="chipbtn"
+          className="chipbtn keybtn"
           type="button"
           aria-expanded={legendOpen}
           onClick={() => set({ legendOpen: !legendOpen })}
@@ -80,16 +80,24 @@ export function CanvasControls({
         </button>
       </div>
       <div id="tr-controls" className="overlay">
-        <button
-          className="chipbtn icon"
-          type="button"
-          onClick={() => setTheme(NEXT_THEME[theme])}
-          aria-label={THEME_LABEL[theme]}
-          title={THEME_LABEL[theme]}
-        >
-          <Glyph name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "auto"} />
-        </button>
+        <ViewToggle />
+        <ThemeButton />
       </div>
     </>
+  );
+}
+
+export function ThemeButton() {
+  const theme = useApp((s) => s.theme);
+  return (
+    <button
+      className="chipbtn icon"
+      type="button"
+      onClick={() => setTheme(NEXT_THEME[theme])}
+      aria-label={THEME_LABEL[theme]}
+      title={THEME_LABEL[theme]}
+    >
+      <Glyph name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "auto"} />
+    </button>
   );
 }
