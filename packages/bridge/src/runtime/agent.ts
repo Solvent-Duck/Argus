@@ -3,12 +3,12 @@
 
 import { mkdirSync } from "node:fs";
 import type { PermissionMode, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent, ControlResponse, Priority, SessionStatus } from "@argus/core";
+import type { AgentEvent, ControlResponse, Priority, SessionStatus, SystemInitEvent } from "@argus/core";
 import { buildContent, type StoredAttachment } from "../attachments.ts";
 import { makeCanUseTool, makeOnElicitation } from "../control/callbacks.ts";
 import { PendingControls } from "../control/pending.ts";
 import { InputQueue } from "./input-queue.ts";
-import type { Runtime, RuntimeHandle, SessionOptions } from "./types.ts";
+import type { LiveCapabilities, Runtime, RuntimeHandle, SessionOptions } from "./types.ts";
 
 export class AgentRunner {
   /** the agent's id in the workspace; prefixes its control and queue ids */
@@ -16,6 +16,8 @@ export class AgentRunner {
   status: SessionStatus = "starting";
   /** the SDK's own session id, from system/init; what `resume` takes */
   sdkSessionId: string | null = null;
+  /** the latest system/init: tools, servers, skills, commands, agents, plugins */
+  init: SystemInitEvent | null = null;
   private turns = 0;
   private sink: (ev: AgentEvent) => void;
   private input = new InputQueue<SDKUserMessage>();
@@ -155,6 +157,17 @@ export class AgentRunner {
     this.setStatus("closed");
   }
 
+  /** What the agent can use: the init message, plus live MCP tool lists, commands and agents when the runtime has them. */
+  async capabilities(): Promise<{ init: SystemInitEvent | null; live: LiveCapabilities | null }> {
+    let live: LiveCapabilities | null = null;
+    try {
+      live = (await this.handle.capabilities?.()) ?? null;
+    } catch {
+      live = null;
+    }
+    return { init: this.init, live };
+  }
+
   /** Hands an event to the workspace. Also used by side processes (stance scoring) to add this agent's events. */
   emit(ev: AgentEvent): void {
     this.sink(ev);
@@ -171,8 +184,10 @@ export class AgentRunner {
           if (usage) this.emit(usage);
           continue;
         }
-        if (m.type === "system" && m.subtype === "init" && typeof m.session_id === "string")
-          this.sdkSessionId = m.session_id;
+        if (m.type === "system" && m.subtype === "init") {
+          this.init = m as SystemInitEvent;
+          if (typeof m.session_id === "string") this.sdkSessionId = m.session_id;
+        }
         this.emit(m);
         if (m.type === "result") {
           this.busy = false;

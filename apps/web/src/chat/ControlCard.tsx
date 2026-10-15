@@ -8,13 +8,18 @@ import {
   type ControlResponse,
   DEFAULT_AGENT,
   domainOf,
+  parseToolkit,
   type Question,
+  SAVE_TOOLKIT_TOOL,
   splitMcpName,
 } from "@argus/core";
 import { useState } from "react";
+import { Glyph, toolkitGlyph } from "../canvas/glyphs.tsx";
 import { api } from "../engine/api.ts";
+import { agentView } from "../engine/player.ts";
 import { set, useApp } from "../engine/store.ts";
 import { agentName } from "./agents.ts";
+import { ElicitationForm } from "./ElicitationForm.tsx";
 import { Markdown } from "./markdown.tsx";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -121,7 +126,16 @@ function Head({ kind, title, badge }: { kind: string; title: string; badge?: str
 
 // ---------- permission ----------
 
-function describePermission(tool: string, input: Record<string, unknown>): { title: string; preview: React.ReactNode } {
+function describePermission(
+  tool: string,
+  input: Record<string, unknown>,
+  pending = true,
+): { title: string; preview: React.ReactNode } {
+  if (tool === SAVE_TOOLKIT_TOOL)
+    return {
+      title: "Save how the canvas draws these tools",
+      preview: <ToolkitDiff entries={input.entries} replace={!!input.replace} compare={pending} />,
+    };
   const mcp = splitMcpName(tool);
   if (mcp)
     return {
@@ -198,6 +212,57 @@ function describePermission(tool: string, input: Record<string, unknown>): { tit
   }
 }
 
+/**
+ * The entries `/setup` wants to save, each marked new, changed or unchanged against the toolkit in force. Once
+ * answered, the toolkit in force may already include them, so the entries are listed without the comparison.
+ */
+function ToolkitDiff({ entries, replace, compare }: { entries: unknown; replace: boolean; compare: boolean }) {
+  const current = agentView().state.toolkit;
+  const list = Array.isArray(entries) ? (entries as Record<string, unknown>[]) : [];
+  const parsed = parseToolkit(list);
+  const byMatch = new Map(current.map((e) => [e.match, JSON.stringify(e)]));
+  const dropped = replace && compare ? current.filter((e) => !list.some((x) => x.match === e.match)) : [];
+  return (
+    <div className="toolkit-diff">
+      {!parsed.ok && (
+        <p className="control-note">
+          Some entries are invalid and will be rejected:{"\n"}
+          {parsed.error}
+        </p>
+      )}
+      <ul>
+        {list.slice(0, 40).map((e, i) => {
+          const match = str(e.match);
+          const before = byMatch.get(match);
+          const state = !compare ? "listed" : !before ? "new" : before === JSON.stringify(e) ? "same" : "changed";
+          const glyph = toolkitGlyph(str(e.icon));
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: entries are positional and may repeat a match
+            <li key={i} className={`tk-${state}`}>
+              <span className="tk-state">
+                {state === "new" ? "+" : state === "changed" ? "~" : state === "same" ? "=" : "·"}
+              </span>
+              {glyph ? <Glyph name={glyph} /> : <span className="tk-noicon" />}
+              <code title={match}>{match}</code>
+              <span className="tk-kind">{str(e.kind)}</span>
+              {str(e.label) && <span className="tk-label">{str(e.label)}</span>}
+            </li>
+          );
+        })}
+        {dropped.map((e) => (
+          <li key={`x${e.match}`} className="tk-removed">
+            <span className="tk-state">−</span>
+            <span className="tk-noicon" />
+            <code>{e.match}</code>
+            <span className="tk-kind">removed</span>
+          </li>
+        ))}
+      </ul>
+      {list.length > 40 && <p className="control-note">…and {list.length - 40} more</p>}
+    </div>
+  );
+}
+
 function KeyValues({ input }: { input: Record<string, unknown> }) {
   const rows = Object.entries(input).slice(0, 8);
   if (!rows.length) return null;
@@ -216,7 +281,7 @@ function KeyValues({ input }: { input: Record<string, unknown> }) {
 function PermissionCard({ c, live, busy, answer }: CardProps) {
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState("");
-  const { title, preview } = describePermission(c.tool, c.input);
+  const { title, preview } = describePermission(c.tool, c.input, c.status === "pending");
   const server = c.meta.mcpServer as { name?: string; source?: string } | undefined;
   const why = str(c.meta.decisionReason);
   const blocked = str(c.meta.blockedPath);
@@ -465,35 +530,60 @@ function PlanCard({ c, live, busy, answer }: CardProps) {
   );
 }
 
-// ---------- MCP elicitation (forms arrive in P5) ----------
+// ---------- MCP elicitation ----------
 
+/**
+ * Form mode renders the server's schema as a form. URL mode shows where the server wants to send you (often a
+ * sign-in page): opening it accepts, and the server reports back with `elicitation_complete` when you are done.
+ */
 function ElicitationCard({ c, live, busy, answer }: CardProps) {
+  const server = str(c.meta.serverName) || "An MCP server";
+  const urlMode = c.meta.mode === "url";
   const url = typeof c.meta.url === "string" && /^https?:\/\//.test(c.meta.url) ? c.meta.url : null;
+  const r = c.response?.kind === "elicitation" ? c.response : null;
+  const decline = () => answer({ kind: "elicitation", action: "decline" });
   return (
     <>
-      <Head kind="Input requested" title={`${str(c.meta.serverName) || "An MCP server"} needs input`} />
+      <Head
+        kind={urlMode ? "Sign-in or link" : "Input requested"}
+        title={str(c.meta.title) || `${server} ${urlMode ? "wants you to open a link" : "needs input"}`}
+        badge={server}
+      />
       {c.meta.message ? <p className="control-note">{String(c.meta.message)}</p> : null}
-      {url && (
-        <a href={url} target="_blank" rel="noopener noreferrer" className="control-link">
-          Open {new URL(url).hostname}
-        </a>
-      )}
-      {live && (
+      {urlMode && url && <div className="control-path">{url}</div>}
+      {live && urlMode && (
         <div className="control-actions">
           {url && (
             <button
               type="button"
               className="primary"
               disabled={busy}
-              onClick={() => answer({ kind: "elicitation", action: "accept" })}
+              onClick={() => {
+                window.open(url, "_blank", "noopener,noreferrer");
+                answer({ kind: "elicitation", action: "accept" });
+              }}
             >
-              Done
+              Open {new URL(url).hostname}
             </button>
           )}
-          <button type="button" disabled={busy} onClick={() => answer({ kind: "elicitation", action: "decline" })}>
+          <button type="button" disabled={busy} onClick={decline}>
             Decline
           </button>
         </div>
+      )}
+      {live && !urlMode && (
+        <ElicitationForm
+          schema={c.meta.requestedSchema}
+          busy={busy}
+          onSubmit={(content) => answer({ kind: "elicitation", action: "accept", content })}
+          onDecline={decline}
+        />
+      )}
+      {!live && r?.action === "accept" && r.content && Object.keys(r.content).length > 0 && (
+        <KeyValues input={r.content} />
+      )}
+      {!live && urlMode && r?.action === "accept" && (
+        <p className="control-note">{c.meta.completed ? `${server} confirmed it's done.` : `Waiting for ${server}.`}</p>
       )}
     </>
   );

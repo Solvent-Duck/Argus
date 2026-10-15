@@ -109,7 +109,6 @@ export const figuresIn = (s: string): FigureMarker[] =>
     ref: (m[3] ?? "").trim(),
   }));
 
-/** The system-prompt addendum that asks the agent for the two markers. */
 /**
  * Argus runs Claude Code as a research agent, not a coding one. Without this it answers from the first few
  * search results, the way a coding agent treats a quick lookup.
@@ -122,8 +121,12 @@ export const RESEARCH_INSTRUCTIONS = [
   "Write the final answer in this order. First, one answer paragraph with no heading or title above it: the direct answer in 2 or 3 dense sentences, about 60 words at most, giving the conclusion, the numbers it rests on and the main caveat. It is shown on its own as the headline, ahead of any visuals, so it must stand alone. Then the fuller explanation in short sections with headings, citing sources inline, and list the sources at the end.",
 ].join(" ");
 
-export const MARKER_INSTRUCTIONS = [
-  "While you work, when you settle on a specific claim you will weigh sources against, write it on its own line as [[axis: <short claim>]].",
-  "In your final answer, after the paragraph that uses a key figure, add a line [[fig: <label> | <value> | <source url, or tool:<tool_use id> if you computed it>]].",
-  "Keep both rare: at most 4 axes and 6 figures. Do not mention these markers.",
+/**
+ * The research lens: claims and key figures are calls on the argus server, so they arrive structured.
+ * Older recordings used `[[axis:]]` and `[[fig:]]` text markers instead; the adapter still reads those.
+ */
+export const CLAIM_INSTRUCTIONS = [
+  "While you work, when you settle on a specific claim you will weigh sources against, call mcp__argus__declare_claim with it as one short sentence.",
+  "When your final answer rests on a key figure, call mcp__argus__cite_figure with its label, value and ref (the source URL, or tool:<tool_use id> if you computed it) before you write the answer.",
+  "Keep both rare: at most 4 claims and 6 figures. Do not mention these tools.",
 ].join(" ");

@@ -9,7 +9,7 @@
  │    │   PendingControls ──► argus/control_request ◄── POST …/controls/:cid
  │    └► SSE /api/sessions/:id/events (resumes after Last-Event-ID) ─┼──┐
  │ SessionManager ──► SSE /api/events (which session is active)  ────┼─┐│
- │ argus MCP server (in-process): present_metric/bar/donut/callout   │ ││
+ │ argus MCP server per agent: present_*, claims, /setup tools       │ ││
  │ StanceScorer (Claude API, structured output) ──► argus/stance     │ ││
  └───────────────────────────────────────────────────────────────────┘ ││
                                                                        ▼▼
@@ -54,7 +54,7 @@ All of it lives in `@argus/core`, which has no DOM dependency and is unit-tested
 
 Plain `node:http`, no framework. Node runs the TypeScript directly (type stripping), so source files use `.ts` import specifiers and erasable syntax only (no enums, parameter properties or namespaces).
 
-- **Runtimes** (`runtime/`). `Runtime` is the seam between a session and whatever produces agent messages. `sdk.ts` runs one Agent SDK `query()` per session with streaming input, the `claude_code` system prompt plus a research brief and the marker and visual instructions (`RESEARCH_INSTRUCTIONS`, `MARKER_INSTRUCTIONS`, `VISUAL_INSTRUCTIONS`), Opus by default, the default output style (the CLI's own is overridden), Claude Code's coding and admin tools disallowed (`OFF_TASK_TOOLS`), the per-session in-process `argus` MCP server (the `present_*` visual tools), and `settingSources: ["user", "project", "local"]` so the user's own MCP servers, connectors, skills and plugins load. `fake.ts` replays a recording turn by turn and re-asks its recorded controls through the real callbacks, so the whole UI can be exercised without calling Claude (`--fake`).
+- **Runtimes** (`runtime/`). `Runtime` is the seam between a session and whatever produces agent messages. `sdk.ts` runs one Agent SDK `query()` per session with streaming input, the `claude_code` system prompt plus a research brief and the claim and visual instructions (`RESEARCH_INSTRUCTIONS`, `CLAIM_INSTRUCTIONS`, `VISUAL_INSTRUCTIONS`), Opus by default, the default output style (the CLI's own is overridden), Claude Code's coding and admin tools disallowed (`OFF_TASK_TOOLS`), a per-agent in-process `argus` MCP server (the `present_*` visual tools, `declare_claim` and `cite_figure`, and the `/setup` tools), `settingSources: ["user", "project", "local"]` so the user's own MCP servers, connectors, skills and plugins load, and the Argus plugin (`/setup`). See [Integrations and `/setup`](#integrations-and-setup). `fake.ts` replays a recording turn by turn and re-asks its recorded controls through the real callbacks, so the whole UI can be exercised without calling Claude (`--fake`).
 - **Attachments** (`attachments.ts`). Uploads go to a staging folder (`runs/uploads`) through `POST /api/attachments` (token required; an extension allowlist; images up to 5 MB, PDFs 20 MB, other files 30 MB; names sanitized), so a first message can carry files before its session exists. When the message is sent, each file is copied into the session's work folder under `attachments/`; images and PDFs also go to the model as image and document blocks, and the message text lists every file by path, so the agent reads text and other files with `Read`. Turn events record the files' metadata, path and hash, not their bytes; `GET /api/recordings/:name?embed=1` exports a recording with files under 1 MB embedded. Staged files are served back with `nosniff` and a sandboxing CSP, and only images and PDFs inline.
 - **Turns and the queue.** The bridge sends one turn at a time. A message sent while the agent is busy is held (`argus/queued`) and goes out as the next turn when the current one ends (`argus/turn` with `queued`); it can be withdrawn (`argus/dequeued`). "Send now" puts it first and interrupts the current turn. Holding messages in the bridge, rather than handing them to the SDK early, keeps turn boundaries exact in the stream and on the canvas.
 - **Settings.** A session starts with the permission mode, model and effort chosen in the composer; mode and model can change mid-session (`setPermissionMode`, `setModel`). Every change is recorded as `argus/settings`. Effort is fixed at start.
@@ -90,9 +90,31 @@ tool_use present_bar {…}  ──►  argus MCP server (bridge/src/mcp/argus-se
 Two additions to its system prompt, both in core:
 
 - `VISUAL_INSTRUCTIONS`: the `present_*` tools exist, use them for the few results the answer rests on (at most five), give every number a `ref`, and still answer in words.
-- `MARKER_INSTRUCTIONS`, the two text markers:
+- `CLAIM_INSTRUCTIONS`, the research lens: call `mcp__argus__declare_claim` when it settles on a claim worth weighing sources against (at most four), and `mcp__argus__cite_figure` with a label, value and ref for each key figure the answer rests on (at most six).
 
-- `[[axis: <claim>]]` when it settles on a claim worth weighing sources against (at most four);
-- `[[fig: <label> | <value> | <source url or tool:<id>>]]` after a paragraph in the final answer that uses a key figure (at most six).
+Claims and figures arrive as structured tool calls; the adapter turns them into claim and figure nodes and draws no call card for them. Older recordings used `[[axis: …]]` and `[[fig: … | … | …]]` text markers instead; the adapter still reads those and strips them from reader-facing text.
 
-The canvas strips both from reader-facing text.
+## Integrations and `/setup`
+
+Every MCP tool, claude.ai connector and skill runs with no Argus-side setup and gets the default integration card. A **toolkit** tailors that: declarative entries that tell the tool registry how to draw a tool.
+
+```
+/setup ──► Skill argus:setup (packages/bridge/plugin)  ──► mcp__argus__list_capabilities
+                                                        ──► mcp__argus__save_toolkit ── canUseTool ── PermissionCard (review)
+                                                                    │ approved
+                                                                    ▼
+                                         ToolkitStore (~/.argus/toolkit.json + ./argus.toolkit.json, watched)
+                                                                    │ onChange
+                                                                    ▼
+                                         argus/toolkit (per agent) ──► apply: S.toolkit, redraw calls on the canvas
+```
+
+- **Entries** (`core/toolkit.ts`, Zod): `match` (exact name, `mcp__<server>__*` glob, or `skill:<name>`), `kind` (`integration`, `compute`, `effect`, `resource`, `meta`), `lane` (`gather` draws the call as a citable source; `act`, the default, as a call card), `icon` (one of `TOOLKIT_ICONS`; the web app has a glyph for each), `label` and `summary` templates over `{input.…}` and `{result.…}` paths, `links` (paths that hold URLs or files) and `readOnly`. Entries are data: templates and paths only, nothing is evaluated, and unknown icons, kinds and keys are rejected.
+- **Resolution** (`tools.ts`): built-ins first (Skill excepted, so a skill can have an entry), then the toolkit (an exact match beats the longest glob), then the default integration card for `mcp__*`, then a plain call card. MCP results that are JSON text are parsed for templates.
+- **Storage** (`bridge/toolkit.ts`). The user toolkit is `~/.argus/toolkit.json` (`ARGUS_TOOLKIT`; under `--fake` one beside the recordings, so a replayed `/setup` never touches it). An optional `argus.toolkit.json` in the working folder (`ARGUS_PROJECT_TOOLKIT`) wins per `match`. Saves merge by `match` (or replace all when asked) and are written atomically. Both files are watched.
+- **Streaming.** Each agent's stream gets `argus/toolkit` when its runner starts and whenever the toolkit changes, so a recording replays with the toolkit it was made with. On a new toolkit the adapter re-describes the integration calls already on the canvas (it keeps a clipped copy of their results for this); calls keep their lane.
+- **`/setup`.** The Argus plugin (`packages/bridge/plugin`, loaded through the SDK's `plugins` option) brings the `setup` skill, which answers to `/setup` (the SDK lists it as `argus:setup`). The skill tells the agent to list its capabilities, write entries for the tools in `uncovered`, and save them once. `list_capabilities` combines the agent's init message with live `mcpServerStatus()` (tools and annotations), `supportedCommands()` and `supportedAgents()`, the current toolkit and the entry rules. `save_toolkit` is left out of the allow-list, so the user sees a permission card listing each entry as new, changed or unchanged before anything is written.
+- **Argus server per agent.** Each agent gets its own `argus` MCP server (`serversFor` in the workspace options), wired to that agent's capabilities and the shared toolkit store (`ArgusHooks`). The fake runtime calls the same hooks for an approved, recorded `save_toolkit`, so `/setup` replays end to end.
+- **Capability rail** (`web/canvas/CapabilityRail.tsx`): a chip in the canvas's top-right controls with the server and skill count, a dot when a server needs sign-in or failed, and a count of tools on the default look. It opens a read-only panel: model, mode, effort, context, servers and connectors with status and source, skills, sub-agents, plugins, and "Run /setup" when the agent is idle. Integrations are configured in Claude Code, not here.
+- **Elicitations** (`web/chat/ElicitationForm.tsx`). Form mode renders the MCP spec's schema subset (strings with formats and enums, numbers and integers with bounds, booleans, multi-select enum arrays), validates it and answers with the content. URL mode shows the link; opening it accepts, and `system/elicitation_complete` marks it done. The fake runtime re-asks recorded elicitations through `onElicitation` at the point they happened.
+- **Composer.** Typing `/` lists slash commands and skills (from the agent's init, with `/setup` first); Tab or Enter completes. A sent message that starts with a command shows it as a chip.

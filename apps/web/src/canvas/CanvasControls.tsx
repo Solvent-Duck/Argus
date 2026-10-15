@@ -1,5 +1,6 @@
 import { set, setTheme, type Theme, useApp } from "../engine/store.ts";
 import { ViewToggle } from "../glance/ViewToggle.tsx";
+import { CapabilityRail } from "./CapabilityRail.tsx";
 import { Glyph } from "./glyphs.tsx";
 
 const NEXT_THEME: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
@@ -80,6 +81,7 @@ export function CanvasControls({
         </button>
       </div>
       <div id="tr-controls" className="overlay">
+        <CapabilityRail />
         <ViewToggle />
         <ThemeButton />
       </div>

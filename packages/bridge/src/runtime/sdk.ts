@@ -22,6 +22,8 @@ export const sdkRuntime: Runtime = {
           : { type: "preset", preset: "claude_code" },
         // Integrations come from the user's own Claude Code setup: MCP servers, connectors, skills, plugins.
         settingSources: ["user", "project", "local"],
+        // ...plus the Argus plugin, which brings the `setup` skill (`/setup`)
+        ...(o.plugins?.length ? { plugins: o.plugins.map((path) => ({ type: "local" as const, path })) } : {}),
         // only for each call's final token count; the runner drops the deltas
         includePartialMessages: true,
         // ...but not the CLI's output style: a terse style makes research answers thin
@@ -47,6 +49,32 @@ export const sdkRuntime: Runtime = {
           displayName: m.displayName,
           description: m.description,
         })),
+      capabilities: async () => {
+        const [servers, commands, agents] = await Promise.all([
+          q.mcpServerStatus(),
+          q.supportedCommands(),
+          q.supportedAgents(),
+        ]);
+        return {
+          mcpServers: servers.map((s) => ({
+            name: s.name,
+            status: s.status,
+            ...(s.source ? { source: s.source } : {}),
+            ...(s.error ? { error: s.error } : {}),
+            ...(s.tools
+              ? {
+                  tools: s.tools.map((t) => ({
+                    name: t.name,
+                    ...(t.description ? { description: t.description.slice(0, 300) } : {}),
+                    ...(t.annotations ? { annotations: t.annotations } : {}),
+                  })),
+                }
+              : {}),
+          })),
+          commands: commands.map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint })),
+          agents: agents.map((a) => ({ name: a.name, description: a.description })),
+        };
+      },
       close: () => q.close(),
     };
   },

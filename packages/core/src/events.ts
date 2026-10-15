@@ -27,6 +27,8 @@ interface Stamped {
   thread?: string;
 }
 
+import type { ToolkitEntry } from "./toolkit.ts";
+
 // ---------- Argus events ----------
 
 export const PROTOCOL_VERSION = 2;
@@ -208,6 +210,18 @@ export interface ArgusUsage extends Stamped {
   output: number;
 }
 
+/**
+ * The toolkit in force: how to draw MCP, connector and skill calls. Emitted when a session starts and whenever
+ * the toolkit files change (after `/setup` saves one), so recordings replay with the toolkit they were made with.
+ */
+export interface ArgusToolkit extends Stamped {
+  type: "argus";
+  subtype: "toolkit";
+  entries: ToolkitEntry[];
+  /** where it was loaded from, for display */
+  files?: string[];
+}
+
 /** The agent single-agent recordings belong to. */
 export const DEFAULT_AGENT = "lead";
 export const DEFAULT_PROFILE: AgentProfile = {
@@ -232,7 +246,8 @@ export type ArgusEvent =
   | ArgusRoster
   | ArgusConsult
   | ArgusConsultReply
-  | ArgusUsage;
+  | ArgusUsage
+  | ArgusToolkit;
 
 // ---------- SDK messages (the subset the adapter reads; everything else passes through as OtherEvent) ----------
 
@@ -247,6 +262,8 @@ export interface SystemInitEvent extends Stamped {
   mcp_servers?: { name: string; status: string; source?: string }[];
   skills?: string[];
   slash_commands?: string[];
+  agents?: string[];
+  plugins?: { name: string; path?: string }[];
 }
 export interface MessageEvent extends Stamped {
   type: "assistant" | "user";

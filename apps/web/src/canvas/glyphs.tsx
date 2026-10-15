@@ -1,5 +1,7 @@
 // One glyph per primitive. Shape, not colour, carries type.
 
+import { TOOLKIT_ICONS } from "@argus/core";
+
 export const GLYPH = {
   query:
     '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5" cy="5" r="3.3"/><path d="M7.5 7.5 10.5 10.5" stroke-linecap="round"/></svg>',
@@ -32,6 +34,28 @@ export const GLYPH = {
   mic: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="1" width="3.4" height="6" rx="1.7"/><path d="M2.5 5.8a3.5 3.5 0 0 0 7 0M6 9.3V11"/></svg>',
   consult:
     '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 2.5h6v4h-3l-2 1.6V6.5h-1z"/><path d="M7.5 4.5h3v4h-1v1.5L7.8 8.5H5.5V6.5"/></svg>',
+  // toolkit icons (core TOOLKIT_ICONS): what `/setup` may give an integration
+  ticket:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 3h9v1.8a1.2 1.2 0 0 0 0 2.4V9h-9V7.2a1.2 1.2 0 0 0 0-2.4z"/><path d="M7 3.5v5" stroke-dasharray="1 1"/></svg>',
+  mail: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="1.5" y="2.5" width="9" height="7" rx="1.2"/><path d="m2 3.2 4 3 4-3"/></svg>',
+  chat: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.8 2.2h8.4v5.6H5L2.8 9.8v-2h-1z"/></svg>',
+  calendar:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="1.5" y="2.5" width="9" height="8" rx="1.2"/><path d="M1.5 5h9M4 1.5v2M8 1.5v2"/></svg>',
+  doc: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2.5 1.5h4.5l2.5 2.5v6.5h-7z"/><path d="M4.3 6.2h3.4M4.3 8.2h3.4"/></svg>',
+  database:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><ellipse cx="6" cy="2.8" rx="4" ry="1.4"/><path d="M2 2.8v6.4c0 .8 1.8 1.4 4 1.4s4-.6 4-1.4V2.8M2 6c0 .8 1.8 1.4 4 1.4S10 6.8 10 6"/></svg>',
+  code: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3.5 1.5 6 4 8.5M8 3.5 10.5 6 8 8.5M6.8 2.2 5.2 9.8"/></svg>',
+  chart:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M1.5 10.5h9M3 8.5V6M6 8.5V2.5M9 8.5V4.5"/></svg>',
+  search:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5" cy="5" r="3.3"/><path d="M7.5 7.5 10.5 10.5" stroke-linecap="round"/></svg>',
+  link: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M5 7 7 5M4.2 5.6 3 6.8a1.7 1.7 0 0 0 2.4 2.4l1.2-1.2M7.8 6.4 9 5.2a1.7 1.7 0 0 0-2.4-2.4L5.4 4"/></svg>',
+  cloud:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3.4 9.2a2.2 2.2 0 0 1-.3-4.4 3 3 0 0 1 5.8.4 2 2 0 0 1-.3 4z"/></svg>',
+  user: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="6" cy="4" r="2.2"/><path d="M2 10.5a4 4 0 0 1 8 0"/></svg>',
+  bell: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3 8.5V5.5a3 3 0 0 1 6 0v3l1 1H2z"/><path d="M5 10.5h2" stroke-linecap="round"/></svg>',
+  slash:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 1.5 4 10.5"/></svg>',
   play: '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8v8.4L10 6z"/></svg>',
   pause:
     '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2.5" y="2" width="2.6" height="8" rx=".6"/><rect x="6.9" y="2" width="2.6" height="8" rx=".6"/></svg>',
@@ -43,6 +67,10 @@ export const GLYPH = {
   auto: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="5.2"/><path d="M7 1.8v10.4A5.2 5.2 0 0 0 7 1.8z" fill="currentColor"/></svg>',
 } as const;
 export type GlyphName = keyof typeof GLYPH;
+
+/** The glyph for a toolkit icon name, or undefined for one this build does not know. */
+export const toolkitGlyph = (icon: string | undefined): GlyphName | undefined =>
+  icon && icon in GLYPH && (TOOLKIT_ICONS as readonly string[]).includes(icon) ? (icon as GlyphName) : undefined;
 
 export function Glyph({ name, className }: { name: GlyphName; className?: string }) {
   return (

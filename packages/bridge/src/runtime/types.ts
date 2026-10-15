@@ -9,6 +9,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent } from "@argus/core";
+import type { ArgusHooks } from "../mcp/argus-server.ts";
 
 export interface SessionOptions {
   cwd: string;
@@ -21,6 +22,10 @@ export interface SessionOptions {
   effort?: EffortLevel;
   /** in-process servers for this session, by name */
   mcpServers?: Record<string, McpServerConfig>;
+  /** what the argus server's `/setup` tools reach; the fake runtime uses it to replay a saved toolkit */
+  argus?: ArgusHooks;
+  /** local plugin folders to load (the Argus plugin with the `setup` skill) */
+  plugins?: string[];
   claudePath?: string;
 }
 
@@ -37,7 +42,21 @@ export interface RuntimeHandle {
   setPermissionMode(mode: PermissionMode): Promise<void>;
   setModel(model?: string): Promise<void>;
   supportedModels(): Promise<ModelChoice[]>;
+  /** live capability details the init message does not carry: MCP tools with annotations, commands, agents */
+  capabilities?(): Promise<LiveCapabilities>;
   close(): void;
+}
+
+export interface LiveCapabilities {
+  mcpServers: {
+    name: string;
+    status: string;
+    source?: string;
+    error?: string;
+    tools?: { name: string; description?: string; annotations?: Record<string, unknown> }[];
+  }[];
+  commands: { name: string; description: string; argumentHint?: string }[];
+  agents: { name: string; description: string }[];
 }
 
 export interface ModelChoice {

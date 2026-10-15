@@ -11,6 +11,7 @@ import { Avatar } from "./AgentBar.tsx";
 import { agentStatus, MODES, saveDraft, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
 import { mergeDictation, type Transcriber, webSpeechTranscriber } from "./dictation.ts";
+import { matchSlash, type SlashCommand, slashCommands, slashQuery } from "./slash.ts";
 
 interface Pending {
   key: string;
@@ -45,6 +46,7 @@ export function Composer() {
   const agent = useApp((s) => s.agent);
   const team = useApp((s) => s.draft);
   const [mention, setMention] = useState<string | null>(null);
+  const [slash, setSlash] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [models, setModels] = useState<ModelChoice[]>(STATIC_MODELS);
   const [files, setFiles] = useState<Pending[]>([]);
@@ -150,6 +152,14 @@ export function Composer() {
     const caret = textRef.current?.selectionStart ?? value.length;
     const m = /(^|\s)@([\w-]*)$/.exec(value.slice(0, caret));
     setMention(m && roster.length > 1 ? (m[2] ?? "") : null);
+    setSlash(slashQuery(value, caret));
+  };
+  const commands = slash === null ? [] : matchSlash(slashCommands(caps), slash);
+  const pickCommand = (c: SlashCommand) => {
+    const caret = textRef.current?.selectionStart ?? q.length;
+    setQ(`/${c.name} ${q.slice(caret).trimStart()}`);
+    setSlash(null);
+    textRef.current?.focus();
   };
   const mentionable =
     mention === null
@@ -176,6 +186,7 @@ export function Composer() {
       if (live && session) await api.send(session.id, text, now ? "now" : "next", ids, agent);
       else await api.startSession(text, {}, ids, team, agent);
       setQ("");
+      setSlash(null);
       setFiles([]);
     } catch (err) {
       set({ notice: `The bridge could not send that: ${(err as Error).message}` });
@@ -192,6 +203,14 @@ export function Composer() {
     }
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter sends an exact command as typed; Tab always completes
+    const exact = commands.some((c) => c.name === slash);
+    if (commands.length && (e.key === "Tab" || (e.key === "Enter" && !exact))) {
+      e.preventDefault();
+      pickCommand(commands[0] as SlashCommand);
+      return;
+    }
+    if (e.key === "Escape" && slash !== null) return setSlash(null);
     if (mentionable.length && (e.key === "Enter" || e.key === "Tab")) {
       e.preventDefault();
       pickMention(mentionable[0] as { id: string; name: string });
@@ -223,6 +242,24 @@ export function Composer() {
         </div>
       )}
       <div className="composer-main">
+        {commands.length > 0 && (
+          <div className="mention-menu slash-menu" role="listbox" aria-label="Commands">
+            {commands.map((c, i) => (
+              <button
+                key={c.name}
+                type="button"
+                role="option"
+                aria-selected={i === 0}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pickCommand(c)}
+              >
+                <Glyph name={c.skill ? "skill" : "slash"} />
+                <b>/{c.name}</b>
+                <span className="muted">{c.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {mentionable.length > 0 && (
           <div className="mention-menu" role="listbox" aria-label="Agents">
             {mentionable.map((a) => (

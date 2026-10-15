@@ -6,8 +6,8 @@ import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk
 import {
   type AgentProfile,
   type ArgusSessionState,
+  CLAIM_INSTRUCTIONS,
   DEFAULT_PROFILE,
-  MARKER_INSTRUCTIONS,
   RESEARCH_INSTRUCTIONS,
   VISUAL_INSTRUCTIONS,
   VISUAL_KINDS,
@@ -15,8 +15,9 @@ import {
 } from "@argus/core";
 import type { StoredAttachment } from "../attachments.ts";
 import type { Config } from "../config.ts";
-import { ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
+import { ARGUS_READ_ONLY, ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
 import { StanceScorer } from "../stance.ts";
+import { ToolkitStore } from "../toolkit.ts";
 import { AgentLibrary, slugId } from "./library.ts";
 import type { Runtime } from "./types.ts";
 import { Workspace } from "./workspace.ts";
@@ -69,6 +70,8 @@ export class SessionManager {
   private lifecycle = new Set<(ev: ArgusSessionState) => void>();
   active: Workspace | null = null;
   readonly library: AgentLibrary;
+  /** how integration calls are drawn; shared by every session */
+  readonly toolkit: ToolkitStore;
   private cfg: Config;
   private runtime: Runtime;
 
@@ -76,6 +79,7 @@ export class SessionManager {
     this.cfg = cfg;
     this.runtime = runtime;
     this.library = new AgentLibrary(join(cfg.argusHome, "agents.json"));
+    this.toolkit = new ToolkitStore(cfg.toolkitFile, cfg.projectToolkit);
   }
 
   get runtimeName(): string {
@@ -113,7 +117,7 @@ export class SessionManager {
     });
 
     const id = this.uniqueId();
-    const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName)];
+    const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName), ...ARGUS_READ_ONLY];
     if (this.cfg.allowCode) allowed.push("Bash(python3:*)");
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
     const ws = new Workspace(
@@ -127,8 +131,11 @@ export class SessionManager {
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,
         disallowedTools: OFF_TASK_TOOLS,
-        appendSystemPrompt: [RESEARCH_INSTRUCTIONS, MARKER_INSTRUCTIONS, VISUAL_INSTRUCTIONS].join("\n\n"),
-        mcpServers: { [ARGUS_SERVER]: createArgusServer() },
+        appendSystemPrompt: [RESEARCH_INSTRUCTIONS, CLAIM_INSTRUCTIONS, VISUAL_INSTRUCTIONS].join("\n\n"),
+        // each agent gets its own argus server, wired to its own capabilities
+        serversFor: (hooks) => ({ [ARGUS_SERVER]: createArgusServer(hooks) }),
+        toolkit: this.toolkit,
+        plugins: [this.cfg.pluginDir],
         claudePath: this.cfg.claudePath,
       },
       roster,
@@ -154,6 +161,7 @@ export class SessionManager {
 
   closeAll(): void {
     for (const s of this.sessions.values()) s.close();
+    this.toolkit.close();
   }
 
   /** Copies library agents into a new roster. With none named, one general agent with the default id. */

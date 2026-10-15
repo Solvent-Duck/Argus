@@ -4,7 +4,7 @@ import { agentName } from "../chat/agents.ts";
 import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
 import { selectAgent } from "../engine/player.ts";
 import { VisualNode } from "../visuals/VisualNode.tsx";
-import { Glyph, type GlyphName } from "./glyphs.tsx";
+import { Glyph, type GlyphName, toolkitGlyph } from "./glyphs.tsx";
 
 export interface Point {
   x: number;
@@ -104,12 +104,13 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
     <span className="tag wait">waiting for you</span>
   ) : n.permission === "denied" ? (
     <span className="tag no">denied</span>
-  ) : n.kind === "effect" ? (
-    <span className="tag">changes files</span>
-  ) : n.kind === "integration" && n.server ? (
-    <span className="tag" title={n.server}>
+  ) : n.server && n.server !== "argus" ? (
+    // an MCP or connector call keeps its server's name whatever kind a toolkit gives it
+    <span className={`tag${n.kind === "effect" ? " fx" : ""}`} title={n.server}>
       {connectorName(n.server)}
     </span>
+  ) : n.kind === "effect" ? (
+    <span className="tag">changes files</span>
   ) : n.kind === "skill" ? (
     <span className="tag">skill</span>
   ) : n.kind === "agent" ? (
@@ -120,7 +121,7 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
   return (
     <>
       <div className="top">
-        <Glyph name={CALL_GLYPH[n.kind]} />
+        <Glyph name={toolkitGlyph(n.icon) ?? CALL_GLYPH[n.kind]} />
         <span className="lbl" title={n.label}>
           {n.label}
         </span>

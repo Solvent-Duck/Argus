@@ -1,10 +1,10 @@
 // Source scoring: a small model reads each fetched source and labels where it stands on
-// each claim the agent declared, plus the organisation the data really comes from.
+// each claim the agent declared (with declare_claim), plus the organisation the data really comes from.
 // That fills the tallies on claim cards. Runs beside the agent; never blocks it.
 
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { type AgentEvent, axesIn, type ContentBlock, type Stance, textOf } from "@argus/core";
+import { type AgentEvent, axesIn, CLAIM_TOOL, type ContentBlock, clip, type Stance, textOf } from "@argus/core";
 import { z } from "zod";
 
 const STANCES = ["support", "dispute", "mixed", "silent"] as const satisfies readonly Stance[];
@@ -58,6 +58,14 @@ export class StanceScorer {
             this.axes.push(a);
             this.schedule();
           }
+      }
+      // claims arrive as declare_claim calls; the text form is kept for older prompts. Same text as the canvas uses.
+      if (ev.type === "assistant" && b.type === "tool_use" && b.name === CLAIM_TOOL) {
+        const claim = clip(String((b.input as { claim?: unknown } | undefined)?.claim ?? "").trim(), 200);
+        if (claim && !this.axes.includes(claim)) {
+          this.axes.push(claim);
+          this.schedule();
+        }
       }
       if (ev.type === "assistant" && b.type === "tool_use" && (b.name === "WebFetch" || b.name === "Read")) {
         const input = (b.input ?? {}) as Record<string, unknown>;

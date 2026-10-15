@@ -1,11 +1,20 @@
 // A runtime that replays a recorded session instead of calling Claude, for UI work and tests.
 // Each user turn plays the next recorded turn (split at `result` messages) at the recorded pace.
 // Recorded control requests are re-asked through `canUseTool`, so permission prompts and questions
-// round-trip through the real UI. Denying one skips to the end of that turn.
+// round-trip through the real UI. Denying one skips to the end of that turn. Recorded MCP elicitations are
+// re-asked through `onElicitation` at the point they happened, and an approved `save_toolkit` call really saves,
+// so `/setup` replays end to end.
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { type AgentEvent, type ArgusControlRequest, type ContentBlock, isArgus } from "@argus/core";
-import type { Runtime } from "./types.ts";
+import {
+  type AgentEvent,
+  type ArgusControlRequest,
+  type ContentBlock,
+  isArgus,
+  SAVE_TOOLKIT_TOOL,
+  type SystemInitEvent,
+} from "@argus/core";
+import type { LiveCapabilities, Runtime } from "./types.ts";
 
 const strip = (ev: AgentEvent): AgentEvent => {
   const { _t, seq, ...rest } = ev;
@@ -38,6 +47,8 @@ function prepare(recording: AgentEvent[]): Recording {
           (r.kind === "plan" && !r.approve);
         if (no) deniedInRecording.add(toolOf.get(ev.id) as string);
       }
+      // elicitations have no tool call to hang off, so they replay in place
+      if (ev.subtype === "control_request" && ev.kind === "elicitation") turns.at(-1)?.push(ev);
       continue;
     }
     if (ev.type === "stream_event") continue;
@@ -63,7 +74,7 @@ export function fakeRuntime(
 
   return {
     name: "fake",
-    start({ input, canUseTool }) {
+    start({ input, canUseTool, onElicitation, options }) {
       let abort = new AbortController();
       let interrupted = false;
       const sleep = (ms: number) =>
@@ -77,6 +88,7 @@ export function fakeRuntime(
         });
 
       let rec: Recording | null = null;
+      let init: SystemInitEvent | null = null;
 
       async function* play(): AsyncGenerator<AgentEvent> {
         let i = 0;
@@ -101,6 +113,11 @@ export function fakeRuntime(
             await sleep((t - last) / speed);
             last = t;
             if (interrupted) break;
+            if (isArgus(ev)) {
+              if (ev.subtype === "control_request") await elicit(ev);
+              continue;
+            }
+            if (ev.type === "system" && ev.subtype === "init") init = ev as SystemInitEvent;
             // like the SDK: the call arrives first, then the agent waits on the user for it
             yield strip(ev);
             if (ev.type === "assistant") {
@@ -108,7 +125,7 @@ export function fakeRuntime(
               if (denied) {
                 yield denied;
                 skipToResult = true;
-              }
+              } else saveToolkits(ev);
             }
           }
           if (interrupted)
@@ -157,6 +174,37 @@ export function fakeRuntime(
         return null;
       }
 
+      async function elicit(req: ArgusControlRequest): Promise<void> {
+        const m = req.meta ?? {};
+        await onElicitation(
+          {
+            serverName: String(m.serverName ?? "server"),
+            message: String(m.message ?? ""),
+            ...(m.mode ? { mode: m.mode } : {}),
+            ...(m.url ? { url: m.url } : {}),
+            ...(m.elicitationId ? { elicitationId: m.elicitationId } : {}),
+            ...(m.requestedSchema ? { requestedSchema: m.requestedSchema } : {}),
+            ...(m.title ? { title: m.title } : {}),
+          } as Parameters<typeof onElicitation>[0],
+          { signal: abort.signal } as Parameters<typeof onElicitation>[1],
+        );
+      }
+
+      /** An approved save_toolkit call saves for real, like the argus server would. */
+      function saveToolkits(ev: AgentEvent): void {
+        const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
+        if (!Array.isArray(blocks)) return;
+        for (const b of blocks) {
+          if (b.type !== "tool_use" || b.name !== SAVE_TOOLKIT_TOOL) continue;
+          const i = (b.input ?? {}) as { entries?: unknown; replace?: boolean };
+          try {
+            options.argus?.saveToolkit?.(i.entries, !!i.replace);
+          } catch (err) {
+            console.warn(`fake runtime: recorded toolkit not saved: ${(err as Error).message}`);
+          }
+        }
+      }
+
       return {
         messages: play(),
         interrupt: async () => {
@@ -166,6 +214,16 @@ export function fakeRuntime(
         setPermissionMode: async () => {},
         setModel: async () => {},
         supportedModels: async () => FAKE_MODELS,
+        capabilities: async (): Promise<LiveCapabilities> => ({
+          mcpServers: (init?.mcp_servers ?? []).map((s) => ({
+            ...s,
+            tools: (init?.tools ?? [])
+              .filter((t) => t.startsWith(`mcp__${s.name}__`))
+              .map((t) => ({ name: t.slice(`mcp__${s.name}__`.length) })),
+          })),
+          commands: (init?.slash_commands ?? []).map((name) => ({ name, description: "" })),
+          agents: (init?.agents ?? []).map((name) => ({ name, description: "" })),
+        }),
         close: () => {
           interrupted = true;
           abort.abort();

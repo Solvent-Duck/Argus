@@ -37,6 +37,11 @@ The agent presents its key results as charts through `present_*` tools; see [ARC
 
 Multi-turn sessions, MCP and connectors, skills, subagents, permission prompts, mid-run questions, plan approval, elicitations and file uploads. Plan: [plans/agent-sdk.md](plans/agent-sdk.md). It pulls several M1 and M2 items forward (incremental scene, spatial index, inspector).
 
+- [x] P1–P4: runtime and protocol, model and layout v2, interactive control, files
+- [x] P5: integrations and `/setup`: toolkit schema and registry, `argus` server tools (`declare_claim`, `cite_figure`, `list_capabilities`, `save_toolkit`) replacing the text markers, the Argus plugin's `setup` skill, capability rail, elicitation forms, slash autocomplete
+- [ ] P6: subagents and background tasks
+- [ ] P7: sessions and polish
+
 ## Glance view
 
 A minimal, one-step-at-a-time alternative to the canvas for a quick read or a phone. Plan: [plans/glance.md](plans/glance.md).

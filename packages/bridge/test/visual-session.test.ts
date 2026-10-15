@@ -1,4 +1,4 @@
-import { MARKER_INSTRUCTIONS, VISUAL_INSTRUCTIONS, VISUAL_KINDS, visualToolName } from "@argus/core";
+import { CLAIM_INSTRUCTIONS, VISUAL_INSTRUCTIONS, VISUAL_KINDS, visualToolName } from "@argus/core";
 import { describe, expect, it } from "vitest";
 import { fakeRuntime } from "../src/runtime/fake.ts";
 import { SessionManager } from "../src/runtime/manager.ts";
@@ -23,7 +23,7 @@ describe("a new session", () => {
     const o = seen?.options;
     expect(o?.mcpServers?.argus).toMatchObject({ type: "sdk", name: "argus" });
     for (const k of VISUAL_KINDS) expect(o?.allowedTools).toContain(visualToolName(k));
-    expect(o?.appendSystemPrompt).toContain(MARKER_INSTRUCTIONS);
+    expect(o?.appendSystemPrompt).toContain(CLAIM_INSTRUCTIONS);
     expect(o?.appendSystemPrompt).toContain(VISUAL_INSTRUCTIONS);
   });
 

@@ -2,10 +2,12 @@
 // One descriptor per built-in tool decides its role (a search with result dots, a source that was read,
 // or a call card), its kind (which card and glyph), a label, a result summary, and any extra card data.
 // Results are read from the SDK's structured `tool_use_result` when present, falling back to the text.
-// MCP tools (including claude.ai connectors) and anything unknown get the default integration/call card.
+// Resolution order: built-ins, then toolkit entries (written by `/setup`), then the default integration card for MCP
+// tools (including claude.ai connectors), then a plain call card. Nothing is dropped.
 
 import type { Question } from "./events.ts";
 import { basename, clip, domainOf, type Link, parseLinks } from "./text.ts";
+import { entryLinks, findEntry, matchName, renderTemplate, type ToolkitEntry } from "./toolkit.ts";
 
 /** Which card a call gets. */
 export type CallKind =
@@ -44,6 +46,15 @@ export type CallExtra =
  */
 export const CONSULT_TOOL = "mcp__argus__consult_agent";
 
+/** Research lens: the agent declares a claim to weigh sources against (`{claim}`). Replaces `[[axis:]]`. */
+export const CLAIM_TOOL = "mcp__argus__declare_claim";
+/** Research lens: the agent cites a key figure in its answer (`{label, value, ref}`). Replaces `[[fig:]]`. */
+export const FIGURE_TOOL = "mcp__argus__cite_figure";
+/** `/setup`: what the agent can use and which tools the toolkit does not cover yet. */
+export const CAPABILITIES_TOOL = "mcp__argus__list_capabilities";
+/** `/setup`: validates and saves toolkit entries (`{entries}`), after the user approves. */
+export const SAVE_TOOLKIT_TOOL = "mcp__argus__save_toolkit";
+
 export interface ToolInfo {
   role: ToolRole;
   kind: CallKind;
@@ -54,6 +65,10 @@ export interface ToolInfo {
   /** for reads: what was read (a URL, `file:<path>`, or `mcp:<server>/<uri>`) */
   target?: string;
   extra?: CallExtra;
+  /** icon name from a toolkit entry */
+  icon?: string;
+  /** URLs and `file:` paths the call points at, from a toolkit entry */
+  urls?: string[];
 }
 
 export interface ResultInfo {
@@ -61,6 +76,8 @@ export interface ResultInfo {
   extra?: CallExtra;
   /** for searches: the results to draw as dots */
   links?: Link[];
+  /** URLs and `file:` paths the result points at, from a toolkit entry */
+  urls?: string[];
 }
 
 type Input = Record<string, unknown>;
@@ -337,6 +354,26 @@ BUILTINS[CONSULT_TOOL] = {
     extra: { type: "consult", to: str(i.agent), question: clip(str(i.question), 400), reply: clip(r.text, 600) },
   }),
 };
+BUILTINS[CLAIM_TOOL] = { role: "call", kind: "meta", label: (i) => `Claim: ${str(i.claim)}` };
+BUILTINS[FIGURE_TOOL] = { role: "call", kind: "meta", label: (i) => `Figure: ${str(i.label)}` };
+BUILTINS[CAPABILITIES_TOOL] = {
+  role: "call",
+  kind: "meta",
+  label: () => "Checked its tools",
+  result: (r) => {
+    const n = arr(obj(parseJson(r.text)).uncovered).length;
+    return { summary: n ? `${n} without a look yet` : "everything has a look" };
+  },
+};
+BUILTINS[SAVE_TOOLKIT_TOOL] = {
+  role: "call",
+  kind: "effect",
+  label: (i) => {
+    const n = arr(i.entries).length;
+    return `Save toolkit · ${n} entr${n === 1 ? "y" : "ies"}`;
+  },
+  result: (r) => ({ summary: clip(firstLine(r.text), 90) }),
+};
 BUILTINS.Task = BUILTINS.Agent as Descriptor;
 BUILTINS.MultiEdit = BUILTINS.Edit as Descriptor;
 BUILTINS.ReadMcpResource = BUILTINS.ReadMcpResourceTool as Descriptor;
@@ -347,7 +384,36 @@ for (const n of ["BashOutput", "KillShell", "KillBash", "TaskStop", "Monitor"])
 /** Built-in tool names with a dedicated descriptor. */
 export const BUILTIN_TOOLS = Object.keys(BUILTINS);
 
-export function describeTool(name: string, input: Input): ToolInfo {
+/** The toolkit entry that draws a call, if any. Built-ins other than Skill keep their own descriptor. */
+export function toolkitEntryFor(
+  name: string,
+  input: Input,
+  toolkit: readonly ToolkitEntry[] | undefined,
+): ToolkitEntry | undefined {
+  if (!toolkit?.length || (BUILTINS[name] && name !== "Skill")) return undefined;
+  return findEntry(toolkit, matchName(name, input));
+}
+
+function fromEntry(e: ToolkitEntry, name: string, input: Input): ToolInfo {
+  const mcp = splitMcpName(name);
+  const fallback = name === "Skill" ? str(input.skill) || "Skill" : humanize(mcp?.tool ?? name);
+  const label = (e.label && renderTemplate(e.label, { input })) || fallback;
+  const urls = entryLinks(e, { input });
+  return {
+    role: e.lane === "gather" ? "read" : "call",
+    kind: e.kind,
+    label,
+    detail: summarizeInput(input),
+    ...(mcp ? { server: mcp.server } : {}),
+    ...(e.lane === "gather" ? { target: urls[0] ?? `mcp:${mcp?.server ?? name}/${label}` } : {}),
+    ...(e.icon ? { icon: e.icon } : {}),
+    ...(urls.length ? { urls } : {}),
+  };
+}
+
+export function describeTool(name: string, input: Input, toolkit?: readonly ToolkitEntry[]): ToolInfo {
+  const entry = toolkitEntryFor(name, input, toolkit);
+  if (entry) return fromEntry(entry, name, input);
   const d = BUILTINS[name];
   if (d) {
     return {
@@ -376,7 +442,15 @@ export function describeResult(
   input: Input,
   r: { text: string; structured: unknown; isError: boolean },
   info?: ToolInfo,
+  toolkit?: readonly ToolkitEntry[],
 ): ResultInfo {
+  const entry = toolkitEntryFor(name, input, toolkit);
+  if (entry && !r.isError) {
+    const root = { input, result: r.structured ?? parseJson(r.text) };
+    const summary = entry.summary ? renderTemplate(entry.summary, root) : "";
+    const urls = entryLinks(entry, root);
+    return { summary: summary || clip(firstLine(r.text), 90), ...(urls.length ? { urls } : {}) };
+  }
   const d = BUILTINS[name];
   const described = d?.result?.(r, input, info);
   if (r.isError)
@@ -385,6 +459,17 @@ export function describeResult(
       ...(described?.extra ? { extra: described.extra } : {}),
     };
   return described ?? { summary: clip(firstLine(r.text), 90) };
+}
+
+/** MCP tools usually return JSON as text; templates read it like a structured result. */
+function parseJson(text: string): unknown {
+  const t = text.trim();
+  if (!t.startsWith("{") && !t.startsWith("[")) return undefined;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Input as kept in state: long strings clipped, since state is cloned for every replay checkpoint. */

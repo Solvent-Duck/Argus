@@ -15,6 +15,7 @@ import { agentName, agentStatus, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
 import { Composer } from "./Composer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
+import { leadingCommand } from "./slash.ts";
 
 /** A row in the shared thread: a chat item, or a nested thread for a sub-agent run or a consult. */
 type Row = { agent: string; t: number; key: string } & (
@@ -263,7 +264,7 @@ export function ChatPanel() {
               return (
                 <div key={r.key} className="msg-user">
                   {multi && <span className="msg-to">to {agentName(r.agent, roster)}</span>}
-                  {m.text}
+                  <UserText text={m.text} />
                   {m.attachments && (
                     <span className="msg-files">
                       {m.attachments.map((a) => (
@@ -277,7 +278,7 @@ export function ChatPanel() {
               return (
                 <div key={r.key} className="msg-user queued">
                   {multi && <span className="msg-to">to {agentName(r.agent, roster)}</span>}
-                  {m.text}
+                  <UserText text={m.text} />
                   {m.attachments && (
                     <span className="msg-files">
                       {m.attachments.map((a) => (
@@ -386,4 +387,18 @@ function peekOf(rows: Row[]): string {
     return m.kind === "user" ? `You: ${line}` : line;
   }
   return "";
+}
+
+/** A user message, with a leading slash command (a skill or command it runs) shown as a chip. */
+function UserText({ text }: { text: string }) {
+  const cmd = leadingCommand(text);
+  if (!cmd) return <>{text}</>;
+  return (
+    <>
+      <span className="cmd-chip">
+        <Glyph name="skill" />/{cmd.name}
+      </span>
+      {cmd.rest && ` ${cmd.rest}`}
+    </>
+  );
 }

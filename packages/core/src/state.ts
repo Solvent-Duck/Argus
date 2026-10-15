@@ -17,7 +17,17 @@ import {
   type ToolUseBlock,
 } from "./events.ts";
 import { axesIn, clip, domainOf, figuresIn, stripMarkers, textOf } from "./text.ts";
-import { type CallExtra, type CallKind, describeResult, describeTool, liteInput, type ToolInfo } from "./tools.ts";
+import type { ToolkitEntry } from "./toolkit.ts";
+import {
+  type CallExtra,
+  type CallKind,
+  CLAIM_TOOL,
+  describeResult,
+  describeTool,
+  FIGURE_TOOL,
+  liteInput,
+  type ToolInfo,
+} from "./tools.ts";
 import { parseVisual, refsOf, type Visual, visualKindOfTool } from "./visual.ts";
 
 export type Phase = "gather" | "weigh" | "conclude" | "done";
@@ -100,6 +110,10 @@ export interface Work {
   elapsedS?: number;
   /** tokens its result added to the agent's context */
   tokens?: number;
+  /** icon name from a toolkit entry */
+  icon?: string;
+  /** URLs and `file:` paths it points at, from a toolkit entry */
+  urls?: string[];
 }
 export interface Figure {
   id: string;
@@ -151,6 +165,8 @@ export interface Capabilities {
   mcpServers: { name: string; status: string; source?: string }[];
   skills: string[];
   commands: string[];
+  agents: string[];
+  plugins: string[];
   permissionMode: string;
   model: string;
   effort: string;
@@ -160,13 +176,15 @@ export interface Todo {
   status: string;
 }
 interface ToolRef {
-  kind: "query" | "source" | "work" | "visual";
+  kind: "query" | "source" | "work" | "visual" | "marker";
   ref: string;
   url?: string;
   name: string;
   input: Record<string, unknown>;
   info: ToolInfo;
   turn: number;
+  /** integration and skill results, kept (clipped) so a new toolkit can redraw them */
+  result?: { text: string; structured: unknown; isError: boolean };
 }
 
 export interface RunState {
@@ -181,6 +199,8 @@ export interface RunState {
   /** live session id and status, when the recording comes from the bridge */
   session: { id: string; status: SessionStatus } | null;
   capabilities: Capabilities | null;
+  /** how to draw integration calls, from `argus/toolkit`; empty means the default look */
+  toolkit: ToolkitEntry[];
   controls: Map<string, Control>;
   /** files the user attached, by turn */
   attachments: (AttachmentRef & { turn: number; t: number })[];
@@ -221,6 +241,7 @@ export function freshState(): RunState {
     turns: 0,
     session: null,
     capabilities: null,
+    toolkit: [],
     controls: new Map(),
     attachments: [],
     costUsd: 0,
@@ -352,6 +373,8 @@ export function apply(S: RunState, ev: AgentEvent): void {
       mcpServers: Array.isArray(init.mcp_servers) ? init.mcp_servers : [],
       skills: Array.isArray(init.skills) ? init.skills : [],
       commands: Array.isArray(init.slash_commands) ? init.slash_commands : [],
+      agents: Array.isArray(init.agents) ? init.agents.filter((a) => typeof a === "string") : [],
+      plugins: Array.isArray(init.plugins) ? init.plugins.map((p) => String(p?.name ?? "")).filter(Boolean) : [],
       // settings changed from the UI win over the init that follows them
       permissionMode:
         S.capabilities?.permissionMode || (typeof init.permissionMode === "string" ? init.permissionMode : ""),
@@ -388,6 +411,13 @@ export function apply(S: RunState, ev: AgentEvent): void {
   if (ev.type === "system" && ev.subtype === "status") {
     const mode = (ev as { permissionMode?: unknown }).permissionMode;
     if (typeof mode === "string" && S.capabilities) S.capabilities = { ...S.capabilities, permissionMode: mode };
+    return;
+  }
+  if (ev.type === "system" && ev.subtype === "elicitation_complete") {
+    // a URL-mode elicitation (usually a sign-in) the server says is finished
+    const id = (ev as { elicitation_id?: unknown }).elicitation_id;
+    for (const c of S.controls.values())
+      if (c.kind === "elicitation" && id && c.meta.elicitationId === id) c.meta = { ...c.meta, completed: true };
     return;
   }
   if (ev.type === "tool_progress") {
@@ -475,6 +505,8 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
           mcpServers: [],
           skills: [],
           commands: [],
+          agents: [],
+          plugins: [],
           permissionMode: "",
           model: "",
           effort: "",
@@ -546,6 +578,10 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       if (firstAxis) S.cursor = `a:${firstAxis}`;
       return;
     }
+    case "toolkit":
+      S.toolkit = Array.isArray(ev.entries) ? ev.entries : [];
+      redescribe(S);
+      return;
     case "header":
       return;
     case "usage":
@@ -561,31 +597,63 @@ function linkControl(S: RunState, toolUseId: string | undefined, fn: (w: Work) =
   touch(S, w.turn);
 }
 
-function onText(S: RunState, text: string, t: number): void {
-  for (const a of axesIn(text)) {
-    if (!S.axisByText.has(a)) {
-      const ax = { id: `a:${a}`, text: a, t, turn: curTurn(S) };
-      touch(S, ax.turn);
-      S.axes.push(ax);
-      S.axisByText.set(a, ax);
-      S.cursor = ax.id;
+/** Redraws integration calls already on the canvas with the current toolkit. Calls keep their lane. */
+function redescribe(S: RunState): void {
+  for (const ref of S.tools.values()) {
+    if (ref.kind !== "work") continue;
+    const w = S.workById.get(ref.ref);
+    // only calls a toolkit can draw: MCP tools and skills (built-ins keep their own descriptor)
+    if (!w || (!ref.name.startsWith("mcp__") && ref.name !== "Skill")) continue;
+    const info = describeTool(ref.name, ref.input, S.toolkit);
+    if (info.role !== "call") continue;
+    ref.info = info;
+    w.kind = info.kind;
+    w.label = info.label;
+    w.detail = info.detail;
+    if (info.icon) w.icon = info.icon;
+    else delete w.icon;
+    let urls = info.urls ?? [];
+    if (ref.result && w.status !== "pending") {
+      const r = describeResult(ref.name, ref.input, ref.result, info, S.toolkit);
+      w.out = r.summary;
+      urls = [...new Set([...urls, ...(r.urls ?? [])])];
     }
-    if (S.phase === "gather") S.phase = "weigh";
+    if (urls.length) w.urls = urls;
+    else delete w.urls;
+    touch(S, w.turn);
   }
+}
+
+function declareClaim(S: RunState, text: string, t: number): void {
+  if (!S.axisByText.has(text)) {
+    const ax = { id: `a:${text}`, text, t, turn: curTurn(S) };
+    touch(S, ax.turn);
+    S.axes.push(ax);
+    S.axisByText.set(text, ax);
+    S.cursor = ax.id;
+  }
+  if (S.phase === "gather") S.phase = "weigh";
+}
+
+function onText(S: RunState, text: string, t: number): void {
+  // older recordings declare claims and figures with text markers; newer ones call the argus tools
+  for (const a of axesIn(text)) declareClaim(S, a, t);
   registerFigures(S, text, t);
   const clean = stripMarkers(text);
   if (clean) S.chat.push({ kind: "text", text: clean, t });
 }
 
 function registerFigures(S: RunState, text: string, t: number): void {
-  for (const { label, value, ref } of figuresIn(text)) {
-    if (S.figures.some((f) => f.label === label && f.value === value)) continue;
-    const f = { id: `f:${S.figures.length}`, label, value, ref, t, turn: curTurn(S) };
-    S.figures.push(f);
-    touch(S, f.turn);
-    S.cursor = f.id;
-    if (S.phase !== "done") S.phase = "conclude";
-  }
+  for (const { label, value, ref } of figuresIn(text)) addFigure(S, label, value, ref, t);
+}
+
+function addFigure(S: RunState, label: string, value: string, ref: string, t: number): void {
+  if (S.figures.some((f) => f.label === label && f.value === value)) return;
+  const f = { id: `f:${S.figures.length}`, label, value, ref, t, turn: curTurn(S) };
+  S.figures.push(f);
+  touch(S, f.turn);
+  S.cursor = f.id;
+  if (S.phase !== "done") S.phase = "conclude";
 }
 
 function showVisual(S: RunState, v: Visual, t: number, turn: number): void {
@@ -632,10 +700,19 @@ function ensureSource(S: RunState, url: string, title: string | null, fromDot: s
 function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void {
   const name = b.name || "tool";
   const input = b.input ?? {};
-  const info = describeTool(name, input);
+  const info = describeTool(name, input, S.toolkit);
   const turn = curTurn(S);
   const ref = { name, input: liteInput(input), info, turn };
   touch(S, turn);
+  // research lens: claims and key figures are tool calls on the argus server, drawn as claims and figures
+  if (name === CLAIM_TOOL || name === FIGURE_TOOL) {
+    const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    if (name === CLAIM_TOOL && str(input.claim)) declareClaim(S, clip(str(input.claim), 200), t);
+    if (name === FIGURE_TOOL && str(input.label) && str(input.value))
+      addFigure(S, clip(str(input.label), 80), clip(str(input.value), 40), str(input.ref), t);
+    S.tools.set(b.id, { kind: "marker", ref: b.id, ...ref });
+    return;
+  }
   // visuals the agent presents with mcp__argus__present_*: validated now, shown once the call succeeds
   const visualKind = visualKindOfTool(name);
   if (visualKind) {
@@ -695,6 +772,8 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
     scope,
     ...(info.server ? { server: info.server } : {}),
     ...(info.extra ? { extra: info.extra } : {}),
+    ...(info.icon ? { icon: info.icon } : {}),
+    ...(info.urls ? { urls: info.urls } : {}),
   };
   if (w.extra?.type === "todos") S.todos = w.extra.items;
   S.work.push(w);
@@ -713,7 +792,10 @@ function onToolResult(
   const tool = S.tools.get(b.tool_use_id);
   if (!tool) return;
   const failed = !!b.is_error;
-  const r = describeResult(tool.name, tool.input, { text: textOf(b.content), structured, isError: failed }, tool.info);
+  const raw = { text: textOf(b.content), structured, isError: failed };
+  const r = describeResult(tool.name, tool.input, raw, tool.info, S.toolkit);
+  if (tool.kind === "work" && (tool.info.kind === "integration" || tool.info.server || tool.name === "Skill"))
+    tool.result = keepResult(raw);
   if (tool.kind === "query") {
     const q = S.queries.find((x) => x.id === tool.ref);
     if (!q) return;
@@ -753,9 +835,21 @@ function onToolResult(
     w.doneT = t;
     delete w.elapsedS;
     if (r.extra) w.extra = keepAnswers(w.extra, r.extra);
+    if (r.urls?.length) w.urls = [...new Set([...(w.urls ?? []), ...r.urls])];
     if (w.extra?.type === "todos") S.todos = w.extra.items;
     touch(S, w.turn);
   }
+}
+
+/** A result small enough to keep in state, which is cloned for every checkpoint. */
+function keepResult(r: { text: string; structured: unknown; isError: boolean }) {
+  let structured: unknown;
+  try {
+    structured = r.structured !== undefined && JSON.stringify(r.structured).length <= 4000 ? r.structured : undefined;
+  } catch {
+    structured = undefined;
+  }
+  return { text: clip(r.text, 2000), structured, isError: r.isError };
 }
 
 /** Answers and approvals already known from a control response survive the tool result. */

@@ -137,6 +137,8 @@ export type SceneNode = Base &
         status: Status;
         server?: string;
         extra?: CallExtra;
+        /** icon name from a toolkit entry */
+        icon?: string;
         permission?: Work["permission"];
         /** control id the agent is waiting on for this call */
         waiting?: string;
@@ -603,7 +605,7 @@ export class SceneBuilder {
                 id: w.id,
                 type: "call",
                 from: "cursor",
-                urls: [],
+                urls: w.urls ?? [],
                 toolIds: [w.toolId],
                 scope: w.scope,
                 kind: w.kind,
@@ -614,6 +616,7 @@ export class SceneBuilder {
                 status: w.status,
                 ...(w.server ? { server: w.server } : {}),
                 ...(w.extra ? { extra: w.extra } : {}),
+                ...(w.icon ? { icon: w.icon } : {}),
                 ...(w.permission ? { permission: w.permission } : {}),
                 ...(w.waiting ? { waiting: w.waiting } : {}),
                 ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),

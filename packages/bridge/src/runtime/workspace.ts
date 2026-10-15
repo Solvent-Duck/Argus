@@ -5,7 +5,7 @@
 
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import type { McpServerConfig, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import {
   type AgentEvent,
   type AgentProfile,
@@ -13,8 +13,14 @@ import {
   PROTOCOL_VERSION,
   type Priority,
   type SessionStatus,
+  TOOLKIT_ICONS,
+  TOOLKIT_KINDS,
+  TOOLKIT_LANES,
+  uncoveredTools,
 } from "@argus/core";
 import type { StoredAttachment } from "../attachments.ts";
+import type { ArgusHooks } from "../mcp/argus-server.ts";
+import type { ToolkitStore } from "../toolkit.ts";
 import { AgentRunner } from "./agent.ts";
 import { slugId } from "./library.ts";
 import type { Runtime, SessionOptions } from "./types.ts";
@@ -27,6 +33,10 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
   model?: string;
   /** system prompt text every agent gets (markers, visual tools) */
   appendSystemPrompt: string;
+  /** in-process servers for one agent, given what they can reach in this session (a fresh argus server each) */
+  serversFor?: (hooks: ArgusHooks) => Record<string, McpServerConfig>;
+  /** the toolkit every agent's calls are drawn with; streamed as `argus/toolkit` */
+  toolkit?: ToolkitStore;
 };
 
 const busyStates: SessionStatus[] = ["starting", "running", "requires_action"];
@@ -65,6 +75,19 @@ export class Workspace {
       runtime: runtime.name,
     });
     this.emitRoster();
+    if (base.toolkit) {
+      const off = base.toolkit.onChange(() => {
+        if (this.closed) return;
+        for (const [id, r] of this.runners) if (!r.closed) this.emitToolkit(id);
+      });
+      this.onStatus((s) => s === "closed" && off());
+    }
+  }
+
+  /** Each agent's canvas draws with the toolkit, so each agent's stream carries it. */
+  private emitToolkit(agent: string): void {
+    const store = this.base.toolkit;
+    if (store) this.emit({ type: "argus", subtype: "toolkit", entries: store.entries, files: store.files }, agent);
   }
 
   // ---------- events ----------
@@ -239,11 +262,52 @@ export class Workspace {
       ...(profile.effort ? { effort: profile.effort } : {}),
       appendSystemPrompt: [this.base.appendSystemPrompt, identity(profile, this.roster)].filter(Boolean).join("\n\n"),
     };
+    const hooks = this.hooksFor(() => this.runners.get(id));
+    options.argus = hooks;
+    if (this.base.serversFor) options.mcpServers = { ...this.base.mcpServers, ...this.base.serversFor(hooks) };
     r = new AgentRunner(id, this.runtime, options, (ev) => this.emit(ev, id));
     this.runners.set(id, r);
+    this.emitToolkit(id);
     r.onStatus(() => this.refreshStatus());
     for (const fn of this.agentListeners) fn(id, r);
     return r;
+  }
+
+  /** What an agent's argus server can reach: its capabilities, and the toolkit store. */
+  private hooksFor(runner: () => AgentRunner | undefined): ArgusHooks {
+    const store = this.base.toolkit;
+    return {
+      capabilities: async () => {
+        const { init, live } = (await runner()?.capabilities()) ?? { init: null, live: null };
+        const entries = store?.entries ?? [];
+        const tools = init?.tools ?? [];
+        const skills = init?.skills ?? [];
+        const mcpTools = live
+          ? live.mcpServers.flatMap((s) => (s.tools ?? []).map((t) => `mcp__${s.name}__${t.name}`))
+          : [];
+        return {
+          model: init?.model,
+          permissionMode: init?.permissionMode,
+          mcpServers: live?.mcpServers ?? init?.mcp_servers ?? [],
+          skills,
+          commands: live?.commands ?? (init?.slash_commands ?? []).map((name) => ({ name })),
+          agents: live?.agents ?? (init?.agents ?? []).map((name) => ({ name })),
+          plugins: init?.plugins ?? [],
+          builtInTools: tools.filter((t) => !t.startsWith("mcp__")),
+          toolkit: { entries, files: store?.files ?? [], saveTo: store?.userFile },
+          uncovered: uncoveredTools({ tools: [...new Set([...tools, ...mcpTools])], skills }, entries),
+          entryRules: {
+            icons: TOOLKIT_ICONS,
+            kinds: TOOLKIT_KINDS,
+            lanes: TOOLKIT_LANES,
+            match: "exact tool name, mcp__<server>__* glob, or skill:<name>",
+            templates: "text with {input.<path>} or {result.<path>} placeholders, at most 160 characters",
+            links: "paths like result.url or input.file_path that hold URLs or file paths",
+          },
+        };
+      },
+      ...(store ? { saveToolkit: (entries: unknown, replace: boolean) => store.save(entries, { replace }) } : {}),
+    };
   }
 
   /** The workspace is waiting on you if any agent is, working if any agent is, else idle. */
