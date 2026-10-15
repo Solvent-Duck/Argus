@@ -10,46 +10,11 @@ import { selectAgent, workspace } from "../engine/player.ts";
 import { newChat } from "../engine/runs.ts";
 import { set, setHighlight, useApp } from "../engine/store.ts";
 import { AgentBar, Avatar } from "./AgentBar.tsx";
+import { Answer } from "./Answer.tsx";
 import { agentName, agentStatus, useRoster } from "./agents.ts";
-import { type Paragraph, parseAnswer } from "./answer.ts";
 import { AttachmentChip } from "./attachments.tsx";
 import { Composer } from "./Composer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
-
-function Answer({ text, highlight }: { text: string; highlight: ReadonlySet<string> | null }) {
-  const paras = useMemo<Paragraph[]>(() => parseAnswer(text), [text]);
-  return (
-    <div className="msg-answer">
-      {paras.map((p, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs are positional and never reorder
-        <p key={i}>
-          {p.map((s, j) => (
-            <span
-              // biome-ignore lint/suspicious/noArrayIndexKey: sentences are positional and never reorder
-              key={j}
-              className={`sent${s.urls.length ? " linked" : ""}${highlight && s.urls.some((u) => highlight.has(u)) ? " hl" : ""}`}
-              onMouseEnter={() => setHighlight(s.urls.length ? s.urls : null)}
-            >
-              {s.parts.map((part, k) =>
-                part.kind === "cite" ? (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: inline parts are positional
-                  <a key={k} className="cite" href={part.url} target="_blank" rel="noopener noreferrer">
-                    {part.label}
-                  </a>
-                ) : part.kind === "strong" ? (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: inline parts are positional
-                  <strong key={k}>{part.text}</strong>
-                ) : (
-                  part.text
-                ),
-              )}{" "}
-            </span>
-          ))}
-        </p>
-      ))}
-    </div>
-  );
-}
 
 /** A row in the shared thread: a chat item, or a nested thread for a sub-agent run or a consult. */
 type Row = { agent: string; t: number; key: string } & (

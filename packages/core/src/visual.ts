@@ -144,9 +144,9 @@ export function parseVisual(input: unknown): ParseVisual {
 /** The system-prompt addendum that tells the agent the visual tools exist and when to reach for them. */
 export const VISUAL_INSTRUCTIONS = [
   "You can put charts and key findings on the canvas with the mcp__argus__present_* tools: present_metric (one headline number), present_bar (compare categories), present_donut (how a whole divides, 3-6 parts), present_callout (a key finding, decision or caveat).",
-  "Use them for the few results your answer rests on, at most 5 per answer, once the numbers are settled. Skip them when a sentence says it as well.",
+  "Once the numbers are settled and before you write any of the final answer, decide which visuals the answer needs, if any: which results a reader should see rather than read, and which tool fits each. Most answers built on numbers or comparisons need 1 to 3; a qualitative answer may need none. Skip a visual when a sentence says it as well, and use at most 5. Make those calls first, then write the answer.",
   "Give every number a ref: the URL you read it from, or tool:<tool_use id> if you computed it. The canvas checks each ref against what you actually did.",
-  "A rejected call lists what to fix; correct it and call again. Still write your answer in words: the visuals sit beside it and do not replace it. Do not mention the tools.",
+  "A rejected call lists what to fix; correct it and call again. The visuals are shown right after your answer's opening paragraph, so the explanation that follows need not walk through every number they show. Do not mention the tools.",
 ].join(" ");
 
 /** The fields of each kind without `kind` itself: the input schema of its `present_<kind>` tool. */

@@ -248,7 +248,9 @@ export function buildStages(S: RunState, vt: number): StageScene {
       const d = draft("answer");
       d.times.push(m.t);
       end(d, m.t);
-      d.items = [{ type: "answer", id: `ans:${turn}`, text: stripMarkers(m.text) }];
+      // graphics first: the answer step leads with the turn's visuals and key figures, then the text
+      const shown = drafts.get("results")?.items.slice(0, CAP.results) ?? [];
+      d.items = [...shown, { type: "answer", id: `ans:${turn}`, text: stripMarkers(m.text) }];
       d.n = d.count = 1;
     }
 

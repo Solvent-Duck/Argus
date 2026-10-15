@@ -7,6 +7,7 @@ import { Glyph, type GlyphName } from "../canvas/glyphs.tsx";
 import { ControlCard } from "../chat/ControlCard.tsx";
 import { Markdown } from "../chat/markdown.tsx";
 import { VisualNode } from "../visuals/VisualNode.tsx";
+import { splitLead } from "./lead.ts";
 
 const KICKER: Record<Stage["kind"], string> = {
   inputs: "Inputs",
@@ -167,31 +168,52 @@ function Body({ stage }: { stage: Stage }) {
           ))}
         </ul>
       );
-    case "results": {
-      const figures = only(items, "figure");
-      return (
-        <>
-          <Visuals items={only(items, "visual")} />
-          {figures.length > 0 && (
-            <ul className="stage-figures">
-              {figures.map((f) => (
-                <li key={f.id} className={`figure-tile ${f.trace.level}`} title={f.trace.text}>
-                  <span className="fig-value">{f.value}</span>
-                  <span className="fig-label">{f.label}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      );
-    }
+    case "results":
+      return <Results items={items} />;
     case "answer":
-      return <Markdown className="stage-answer" text={withoutCitations(only(items, "answer")[0]?.text ?? "")} />;
+      return <AnswerBody items={items} />;
     case "control": {
       const c = only(items, "control")[0];
       return c ? <ControlCard control={c.control} /> : null;
     }
   }
+}
+
+function Results({ items }: { items: StageItem[] }) {
+  const figures = only(items, "figure");
+  return (
+    <>
+      <Visuals items={only(items, "visual")} />
+      {figures.length > 0 && (
+        <ul className="stage-figures">
+          {figures.map((f) => (
+            <li key={f.id} className={`figure-tile ${f.trace.level}`} title={f.trace.text}>
+              <span className="fig-value">{f.value}</span>
+              <span className="fig-label">{f.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/**
+ * The answer, read top to bottom: the agent's answer blurb as the headline, then the turn's visuals and
+ * figures, then the fuller explanation.
+ */
+function AnswerBody({ items }: { items: StageItem[] }) {
+  const text = withoutCitations(only(items, "answer")[0]?.text ?? "");
+  const graphic = items.some((i) => i.type === "visual" || i.type === "figure");
+  if (!graphic) return <Markdown className="stage-answer" text={text} />;
+  const { lead, rest } = splitLead(text);
+  return (
+    <>
+      {lead && <Markdown className="stage-answer stage-lead" text={lead} />}
+      <Results items={items} />
+      {rest && <Markdown className="stage-answer stage-rest" text={rest} />}
+    </>
+  );
 }
 
 /**

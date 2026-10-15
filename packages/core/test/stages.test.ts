@@ -22,6 +22,13 @@ describe("stages", () => {
     expect(scene.current).toBe(scene.stages[scene.stages.length - 1]?.id);
   });
 
+  it("leads the answer step with the turn's visuals and figures, text last", () => {
+    const results = scene.stages.find((s) => s.kind === "results");
+    const answer = scene.stages.find((s) => s.kind === "answer");
+    expect(results?.items.length).toBeGreaterThan(0);
+    expect(answer?.items.map((i) => i.type)).toEqual([...(results?.items.map((i) => i.type) ?? []), "answer"]);
+  });
+
   it("counts what each step covers in its title", () => {
     const read = scene.stages.find((s) => s.kind === "read");
     expect(read?.title).toBe(`Read ${S.sources.length} sources`);
