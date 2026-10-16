@@ -22,6 +22,10 @@ export const sdkRuntime: Runtime = {
           : { type: "preset", preset: "claude_code" },
         // Integrations come from the user's own Claude Code setup: MCP servers, connectors, skills, plugins.
         settingSources: ["user", "project", "local"],
+        ...(o.resume?.sessionId ? { resume: o.resume.sessionId, ...(o.resume.fork ? { forkSession: true } : {}) } : {}),
+        // follow-up suggestions for the composer, and hook runs for the canvas
+        promptSuggestions: true,
+        includeHookEvents: true,
         // ...plus the Argus plugin, which brings the `setup` skill (`/setup`)
         ...(o.plugins?.length ? { plugins: o.plugins.map((path) => ({ type: "local" as const, path })) } : {}),
         // only for each call's final token count; the runner drops the deltas

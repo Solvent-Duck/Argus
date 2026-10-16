@@ -241,6 +241,23 @@ export function Composer() {
           ))}
         </div>
       )}
+      {live && !busy && !q && (caps ? agentView().state.suggestions : []).length > 0 && (
+        <div className="suggestions">
+          {agentView().state.suggestions.map((s) => (
+            <button
+              key={s}
+              type="button"
+              className="suggestion"
+              onClick={() => {
+                setQ(s);
+                textRef.current?.focus();
+              }}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="composer-main">
         {commands.length > 0 && (
           <div className="mention-menu slash-menu" role="listbox" aria-label="Commands">

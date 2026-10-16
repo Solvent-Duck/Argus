@@ -60,6 +60,8 @@ export function CapabilityRail() {
   const uncovered = uncoveredTools(caps, S.toolkit);
   const attention = servers.filter((s) => s.status === "failed" || s.status === "needs-auth").length;
   const skills = caps.skills.filter((s) => !s.startsWith("argus:"));
+  // nothing to show: no servers, skills or untailored tools (a research run with only Argus's own tools)
+  if (!servers.length && !skills.length && !uncovered.length) return null;
   const status = agentStatus(agent).status;
   const canSetup = mode === "live" && !!session && session.status !== "closed" && status === "idle";
 

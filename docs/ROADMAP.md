@@ -42,8 +42,11 @@ Multi-turn sessions, MCP and connectors, skills, subagents, permission prompts, 
 - [~] P6: subagents and background tasks
   - [x] Task model from the SDK's task messages; sub-agent frames, nested and collapsible; background badge; stop from the canvas (`stopTask`); fake-runtime fixture and e2e
   - [ ] Argus-side `agents` definitions (sub-agents from Claude Code settings already load)
-  - [ ] Load a sub-agent's history with `getSubagentMessages` (needs session resume, P7)
-- [ ] P7: sessions and polish
+  - [ ] Load a sub-agent's history with `getSubagentMessages` (session resume now exists)
+- [x] P7: sessions and polish
+  - [x] Session list: replay, resume where it left off (also after a bridge restart), fork, rename, tag, delete
+  - [x] The answer types in live; cost on the canvas header; compaction dividers; rate-limit banner; prompt suggestions; hook ticks; level of detail
+  - [ ] Thought text (`thinking.display`), `tool_use_summary` labels for collapsed groups
 
 ## Glance view
 
@@ -57,7 +60,7 @@ A minimal, one-step-at-a-time alternative to the canvas for a quick read or a ph
 ## M1 · Canvas engine
 
 - [x] **Spatial index** (uniform grid) for culling and hit testing instead of a linear scan
-- [ ] **Level of detail**: below ~50% zoom draw cards as labelled blocks; below ~20% as coloured pills. Keeps text from turning to noise
+- [x] **Level of detail**: below ~50% zoom draw cards as labelled blocks; below ~20% as coloured pills. Keeps text from turning to noise
 - [ ] **Hybrid renderer**: edges and dots on a canvas2D/WebGL layer, cards stay DOM for crisp text and accessibility. Target 60fps at 2k nodes / 5k edges
 - [x] **Incremental scene**: unchanged turn bands keep their nodes; only the active band rebuilds
 - [~] **Perf harness**: synthetic runs (`syntheticSession`) and a local pan-frame-time check; CI budgets still to do

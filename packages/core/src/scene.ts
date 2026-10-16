@@ -148,8 +148,8 @@ export type SceneNode = Base &
         model: string;
         elapsedMs: number | null;
         turns: number;
-        /** output tokens over the run, and the latest context size */
-        usage: { output: number; context: number };
+        /** output tokens over the run, the latest context size, and the cost so far */
+        usage: { output: number; context: number; costUsd: number };
       }
     | { type: "colhead"; label: string }
     | { type: "turn"; n: number; text: string; current: boolean }
@@ -177,7 +177,10 @@ export type SceneNode = Base &
         elapsedS?: number;
         /** set on a sub-agent's card: it is a frame, and its rect covers everything inside */
         frame?: FrameInfo;
+        /** hooks that ran around the call */
+        hooks?: Work["hooks"];
       }
+    | { type: "marker"; kind: "compact"; text: string }
     | { type: "figure"; label: string; value: string; trace: FigureTrace }
     | {
         type: "attachment";
@@ -298,6 +301,7 @@ interface BandItems {
   figures: RunState["figures"];
   visuals: RunState["visuals"];
   attachments: RunState["attachments"];
+  markers: RunState["markers"];
 }
 
 const HEADS = [
@@ -342,7 +346,7 @@ export class SceneBuilder {
     const bucket = (t: number) => {
       let b = buckets.get(t);
       if (!b) {
-        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [], attachments: [] };
+        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [], attachments: [], markers: [] };
         buckets.set(t, b);
       }
       return b;
@@ -354,6 +358,7 @@ export class SceneBuilder {
     for (const f of S.figures) bucket(f.turn).figures.push(f);
     for (const v of S.visuals) bucket(v.turn).visuals.push(v);
     for (const a of S.attachments) bucket(a.turn).attachments.push(a);
+    for (const m of S.markers) bucket(m.turn).markers.push(m);
     const turns = [
       ...new Set([...buckets.keys(), ...(multi ? Array.from({ length: S.turns }, (_, i) => i + 1) : [])]),
     ].sort((a, b) => a - b);
@@ -374,6 +379,7 @@ export class SceneBuilder {
         figures: [],
         visuals: [],
         attachments: [],
+        markers: [],
       };
       const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}|${framesKey}`;
       let entry = this.cache.get(turn);
@@ -423,7 +429,7 @@ export class SceneBuilder {
       model: S.model,
       elapsedMs: S.phase === "done" && S.endedAt != null ? S.endedAt - S.startedAt : null,
       turns: S.turns,
-      usage: { output: S.tokens.output, context: S.tokens.context },
+      usage: { output: S.tokens.output, context: S.tokens.context, costUsd: S.costUsd },
     });
     for (const [id, lane, label] of HEADS)
       if (lanes[lane].cols)
@@ -621,6 +627,7 @@ export class SceneBuilder {
       ...(w.waiting ? { waiting: w.waiting } : {}),
       ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
       ...(w.tokens ? { tokens: w.tokens } : {}),
+      ...(w.hooks?.length ? { hooks: w.hooks } : {}),
       ...(frame ? { frame } : {}),
     });
 
@@ -725,7 +732,24 @@ export class SceneBuilder {
     );
 
     // act: tool calls in arrival order; a sub-agent's call is a frame holding its work
-    flow("act", items.work.filter((w) => !framed(w.scope)).map(callUnit));
+    // compaction dividers sit between the calls, where the context was compacted
+    flow(
+      "act",
+      [
+        ...items.work.filter((w) => !framed(w.scope)).map((w) => ({ t: w.t, unit: () => callUnit(w) })),
+        ...items.markers.map((m) => ({
+          t: m.t,
+          unit: (): Unit => ({
+            h: 22,
+            w: WIDTH.call,
+            emit: (x, y) =>
+              add({ id: m.id, type: "marker", urls: [], kind: m.kind, text: m.text }, { x, y, w: WIDTH.call, h: 22 }),
+          }),
+        })),
+      ]
+        .sort((a, b) => a.t - b.t)
+        .map((x) => x.unit()),
+    );
 
     // results: key figures and presented visuals, one linear column in arrival order
     const results: (Unit & { t: number })[] = [

@@ -54,6 +54,10 @@ export interface AppState {
   legendOpen: boolean;
   theme: Theme;
   notice: string | null;
+  /** the answer as it types: the live-only `argus/partial` text of the agent's streaming model call */
+  partial: { agent: string; message: string; text: string } | null;
+  /** the session list is open */
+  sessionsOpen: boolean;
   /** files dropped on the page (not a recording), for the composer to attach */
   incomingFiles: File[] | null;
   /** the team the next session starts with */
@@ -97,6 +101,8 @@ export const useApp = create<AppState>(() => ({
   legendOpen: true,
   theme: storedTheme(),
   notice: null,
+  partial: null,
+  sessionsOpen: false,
   incomingFiles: null,
   draft: [{ ...DEFAULT_PROFILE }],
   expandedAgent: null,

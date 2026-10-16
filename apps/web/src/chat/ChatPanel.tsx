@@ -15,6 +15,7 @@ import { agentName, agentStatus, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
 import { Composer } from "./Composer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
+import { SessionList } from "./SessionList.tsx";
 import { leadingCommand } from "./slash.ts";
 
 /** A row in the shared thread: a chat item, or a nested thread for a sub-agent run or a consult. */
@@ -166,7 +167,9 @@ export function ChatPanel() {
   const session = useApp((s) => s.session);
   const highlight = useApp((s) => s.highlight);
   const notice = useApp((s) => s.notice);
+  const partial = useApp((s) => s.partial);
   const sheetOpen = useApp((s) => s.sheetOpen);
+  const sessionsOpen = useApp((s) => s.sessionsOpen);
   const { agents: roster } = useRoster();
   const drag = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -246,6 +249,16 @@ export function ChatPanel() {
                 : bridge.runtime === "fake"
                   ? "fake runtime"
                   : "local bridge"}
+            {bridge && (
+              <button
+                type="button"
+                className="linkbtn"
+                aria-expanded={sessionsOpen}
+                onClick={() => set({ sessionsOpen: !sessionsOpen })}
+              >
+                Sessions
+              </button>
+            )}
             {bridge && !(live && busy) && runId !== "new" && (
               <button type="button" className="linkbtn" onClick={() => void newChat()}>
                 New chat
@@ -253,6 +266,7 @@ export function ChatPanel() {
             )}
           </span>
         </header>
+        {sessionsOpen && <SessionList />}
         {peek && (
           <button
             type="button"
@@ -331,6 +345,12 @@ export function ChatPanel() {
                   <span>{m.text.length > 140 ? `${m.text.slice(0, 139).trimEnd()}…` : m.text}</span>
                 </div>
               );
+            if (m.kind === "marker")
+              return (
+                <div key={r.key} className="msg-marker">
+                  <span>{m.text}</span>
+                </div>
+              );
             if (m.kind === "control") {
               const c = controlOf(r.agent, m.id);
               return c ? (
@@ -353,21 +373,30 @@ export function ChatPanel() {
               {e}
             </p>
           ))}
-          {working.map((id) => (
-            <div key={id} className="typing-row" role="status" aria-label={`${agentName(id, roster)} is working`}>
-              {multi && <span className="typing-who">{agentName(id, roster)}</span>}
-              <span className="typing">
-                <i />
-                <i />
-                <i />
-              </span>
+          {partial && live && (
+            <div className="row-agent typing-answer" aria-live="off">
+              {multi && <Speaker agent={partial.agent} roster={roster} />}
+              <Answer text={partial.text} highlight={null} />
             </div>
-          ))}
+          )}
+          {working
+            .filter((id) => !(partial && live && partial.agent === id))
+            .map((id) => (
+              <div key={id} className="typing-row" role="status" aria-label={`${agentName(id, roster)} is working`}>
+                {multi && <span className="typing-who">{agentName(id, roster)}</span>}
+                <span className="typing">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
+            ))}
           {done && mode !== "live" && (
             <p className="note">
               Point at a sentence to see where it came from on the canvas. Point at a card to find the sentences it fed.
             </p>
           )}
+          <RateLimitNote />
           {notice && (
             <p className="note error" role="alert">
               {notice}{" "}
@@ -380,6 +409,26 @@ export function ChatPanel() {
         <Composer />
       </aside>
     </>
+  );
+}
+
+/** A banner when the account is near or over a usage limit, from the agent's latest rate_limit_event. */
+function RateLimitNote() {
+  useApp((s) => s.rev);
+  const agent = useApp((s) => s.agent);
+  const r = workspace.peek(agent).state.rateLimit;
+  if (!r || r.status === "allowed") return null;
+  const at = r.resetsAt
+    ? new Date(r.resetsAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "";
+  const pct =
+    r.utilization !== undefined ? ` (${Math.round(r.utilization * (r.utilization <= 1 ? 100 : 1))}% used)` : "";
+  return (
+    <p className={`note ratelimit ${r.status}`} role="status">
+      {r.status === "rejected"
+        ? `Usage limit reached${at ? `; it resets at ${at}` : ""}. Claude will continue once it does.`
+        : `Close to the usage limit${pct}${at ? `; it resets at ${at}` : ""}.`}
+    </p>
   );
 }
 

@@ -16,6 +16,9 @@ const framed = (s: Scene): Bounds => (get().focus ? s.focus : s.bounds);
 
 /** Quantise the visible rect so panning re-renders only when it crosses a tile edge. */
 const TILE = 400;
+/** Level of detail by zoom: full cards, labelled blocks below 50%, coloured pills below 20%. */
+export const lodFor = (k: number): "full" | "block" | "pill" => (k < 0.2 ? "pill" : k < 0.5 ? "block" : "full");
+
 const quantise = (b: Bounds): Bounds => ({
   x0: Math.floor(b.x0 / TILE) * TILE,
   y0: Math.floor(b.y0 / TILE) * TILE,
@@ -61,6 +64,10 @@ export function Viewport() {
         const q = quantise(cam.visible);
         setVisible((prev) => (sameBounds(prev, q) ? prev : q));
         setZoom(c.k);
+        // level of detail, set on the DOM directly: CSS drops text that would only be noise at this zoom
+        const lod = lodFor(c.k);
+        if (vp.dataset.lod !== lod) vp.dataset.lod = lod;
+        if (lod === "block") vp.style.setProperty("--zoom", c.k.toFixed(2));
       });
     });
     const ro = new ResizeObserver(() => {

@@ -18,11 +18,15 @@ export class PendingControls {
   private onChange: () => void;
   private prefix: string;
 
-  /** `prefix` makes ids unique across the agents of a workspace, e.g. `analyst.c3` */
-  constructor(emit: (ev: AgentEvent) => void, onChange: () => void = () => {}, prefix = "") {
+  /**
+   * `prefix` makes ids unique across the agents of a workspace, e.g. `analyst.c3`. `after` continues the numbering
+   * of a resumed session, so new requests never reuse a recorded id.
+   */
+  constructor(emit: (ev: AgentEvent) => void, onChange: () => void = () => {}, prefix = "", after = 0) {
     this.emit = emit;
     this.onChange = onChange;
     this.prefix = prefix;
+    this.n = after;
   }
 
   get size(): number {

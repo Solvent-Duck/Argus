@@ -31,10 +31,24 @@ export class AgentRunner {
   private cwd: string;
   private queued = 0;
 
-  constructor(id: string, runtime: Runtime, options: SessionOptions, sink: (ev: AgentEvent) => void) {
+  /** sends an event to open pages without recording it (the answer as it types) */
+  private live: (ev: AgentEvent) => void;
+
+  constructor(
+    id: string,
+    runtime: Runtime,
+    options: SessionOptions,
+    sink: (ev: AgentEvent) => void,
+    history: RunnerHistory = { turns: 0, controls: 0, queued: 0 },
+    live: (ev: AgentEvent) => void = () => {},
+  ) {
     this.id = id;
     this.sink = sink;
+    this.live = live;
     this.cwd = options.cwd;
+    // a resumed agent carries on numbering its turns, controls and queued messages
+    this.turns = history.turns;
+    this.queued = history.queued;
     mkdirSync(options.cwd, { recursive: true });
     this.emit({
       type: "argus",
@@ -47,6 +61,7 @@ export class AgentRunner {
       (ev) => this.emit(ev),
       () => this.refreshStatus(),
       `${id}.`,
+      history.controls,
     );
     this.handle = runtime.start({
       input: this.input,
@@ -183,11 +198,14 @@ export class AgentRunner {
     try {
       // the message each scope (main, or a sub-agent's tool_use id) is streaming, for its final usage
       const streaming = new Map<string, string>();
+      const typing = new Typing();
       for await (const m of this.handle.messages) {
         if (m.type === "stream_event") {
           // partial deltas are not recorded; only each call's final output token count
           const usage = finalUsage(m, streaming);
           if (usage) this.emit(usage);
+          const partial = typing.add(m, streaming);
+          if (partial) this.live(partial);
           continue;
         }
         if (m.type === "system" && m.subtype === "init") {
@@ -227,6 +245,36 @@ export class AgentRunner {
     this.status = s;
     this.emit({ type: "argus", subtype: "session", id: this.id, state: s });
     for (const fn of this.statusListeners) fn(s);
+  }
+}
+
+/** What a resumed agent already did, so its new ids and turn numbers carry on from the recording. */
+export interface RunnerHistory {
+  turns: number;
+  controls: number;
+  queued: number;
+}
+
+/**
+ * The main thread's answer as it streams: text deltas accumulated per model call, sent at most every 80ms as
+ * `argus/partial`. Never recorded; the finished message replaces it.
+ */
+export class Typing {
+  private text = new Map<string, string>();
+  private sent = 0;
+
+  add(m: AgentEvent, streaming: Map<string, string>, now = Date.now()): AgentEvent | null {
+    if ((m as { parent_tool_use_id?: unknown }).parent_tool_use_id) return null;
+    const e = (m as { event?: { type?: string; delta?: { type?: string; text?: string } } }).event;
+    if (e?.type !== "content_block_delta" || e.delta?.type !== "text_delta" || !e.delta.text) return null;
+    const message = streaming.get("main");
+    if (!message) return null;
+    const text = (this.text.get(message) ?? "") + e.delta.text;
+    this.text.set(message, text);
+    if (this.text.size > 4) this.text.delete(this.text.keys().next().value as string);
+    if (now - this.sent < 80) return null;
+    this.sent = now;
+    return { type: "argus", subtype: "partial", message, text };
   }
 }
 

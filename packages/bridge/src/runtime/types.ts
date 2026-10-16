@@ -26,6 +26,8 @@ export interface SessionOptions {
   argus?: ArgusHooks;
   /** local plugin folders to load (the Argus plugin with the `setup` skill) */
   plugins?: string[];
+  /** continue an earlier session: the agent's SDK session id, and what it already did (for the fake runtime) */
+  resume?: ResumeInfo;
   claudePath?: string;
 }
 
@@ -47,6 +49,16 @@ export interface RuntimeHandle {
   /** live capability details the init message does not carry: MCP tools with annotations, commands, agents */
   capabilities?(): Promise<LiveCapabilities>;
   close(): void;
+}
+
+export interface ResumeInfo {
+  /** the SDK session to resume; absent if the agent never started */
+  sessionId?: string;
+  /** branch into a new SDK session instead of continuing the old one */
+  fork: boolean;
+  /** turns the agent already took, and its first message (the fake runtime picks its recording by it) */
+  turns: number;
+  firstText: string;
 }
 
 export interface LiveCapabilities {

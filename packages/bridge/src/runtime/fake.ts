@@ -133,7 +133,8 @@ export function fakeRuntime(
       let init: SystemInitEvent | null = null;
 
       async function* play(): AsyncGenerator<AgentEvent> {
-        let i = 0;
+        // a resumed session plays on from the turns it already took, in the recording it started with
+        let i = options.resume?.turns ?? 0;
         for await (const msg of input as AsyncIterable<SDKUserMessage>) {
           abort = new AbortController();
           interrupted = false;
@@ -144,7 +145,7 @@ export function fakeRuntime(
               : Array.isArray(c)
                 ? c.map((b) => ("text" in b ? String(b.text) : "")).join(" ")
                 : "";
-          rec ??= pick(text);
+          rec ??= pick(options.resume?.firstText || text);
           const turn = rec.turns[i++] ?? synthetic();
           let last = turn[0]?._t ?? 0;
           let skipToResult = false;

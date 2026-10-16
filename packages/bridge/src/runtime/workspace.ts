@@ -9,7 +9,9 @@ import type { McpServerConfig, PermissionMode } from "@anthropic-ai/claude-agent
 import {
   type AgentEvent,
   type AgentProfile,
+  type ArgusRoster,
   type ControlResponse,
+  DEFAULT_AGENT,
   PROTOCOL_VERSION,
   type Priority,
   type SessionStatus,
@@ -21,9 +23,9 @@ import {
 import type { StoredAttachment } from "../attachments.ts";
 import type { ArgusHooks } from "../mcp/argus-server.ts";
 import type { ToolkitStore } from "../toolkit.ts";
-import { AgentRunner } from "./agent.ts";
+import { AgentRunner, type RunnerHistory } from "./agent.ts";
 import { slugId } from "./library.ts";
-import type { Runtime, SessionOptions } from "./types.ts";
+import type { ResumeInfo, Runtime, SessionOptions } from "./types.ts";
 
 export type Listener = (ev: AgentEvent) => void;
 
@@ -41,10 +43,59 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
 
 const busyStates: SessionStatus[] = ["starting", "running", "requires_action"];
 
+/** A recording a workspace continues: its events, and whether this is a fork (a new session) or a resume. */
+export interface History {
+  events: AgentEvent[];
+  from: string;
+  fork: boolean;
+  /** a fork's work folder: its original's */
+  work?: string;
+}
+
+/** The roster as of the end of a recording, or the default agent for recordings without one. */
+export function rosterOf(events: AgentEvent[]): AgentProfile[] {
+  let roster: AgentProfile[] | null = null;
+  for (const ev of events) if (ev.type === "argus" && ev.subtype === "roster") roster = (ev as ArgusRoster).agents;
+  return roster?.length
+    ? roster
+    : [{ id: DEFAULT_AGENT, name: "Claude", role: "", instructions: "", color: "#2f56e0" }];
+}
+
+/** What one agent did in a recording: its SDK session, turns, first message, and how many ids it used. */
+export function agentHistory(events: AgentEvent[], agent: string): { resume: ResumeInfo; runner: RunnerHistory } {
+  const mine = events.filter((e) => (e.agent ?? DEFAULT_AGENT) === agent);
+  let sessionId: string | undefined;
+  let turns = 0;
+  let firstText = "";
+  let controls = 0;
+  let queued = 0;
+  const num = (id: unknown, tag: string) =>
+    Number(
+      String(id ?? "")
+        .split(".")
+        .pop()
+        ?.replace(tag, ""),
+    ) || 0;
+  for (const e of mine) {
+    if (e.type === "system" && e.subtype === "init" && typeof e.session_id === "string") sessionId = e.session_id;
+    if (e.type !== "argus") continue;
+    if (e.subtype === "turn") {
+      turns++;
+      if (!firstText) firstText = String(e.text ?? "");
+    }
+    if (e.subtype === "control_request") controls = Math.max(controls, num(e.id, "c"));
+    if (e.subtype === "queued") queued = Math.max(queued, num(e.id, "q"));
+  }
+  return {
+    resume: { ...(sessionId ? { sessionId } : {}), fork: false, turns, firstText },
+    runner: { turns, controls, queued },
+  };
+}
+
 export class Workspace {
   readonly id: string;
   readonly file: string;
-  readonly start = Date.now();
+  start = Date.now();
   readonly events: AgentEvent[] = [];
   status: SessionStatus = "starting";
   private seq = 0;
@@ -55,25 +106,63 @@ export class Workspace {
   private runtime: Runtime;
   private base: BaseOptions;
   private agentListeners = new Set<(agent: string, runner: AgentRunner) => void>();
+  /** the recording this workspace continues, when it was resumed or forked */
+  private history: History | undefined;
 
-  constructor(id: string, runsDir: string, runtime: Runtime, base: BaseOptions, roster: AgentProfile[]) {
+  /**
+   * A new workspace, or one that continues a recording (`history`): resuming appends to the same file, a fork
+   * writes the recording's events into a new one first. Either way the clock, seq and ids carry on from it, and
+   * each agent resumes its SDK session when it is next addressed.
+   */
+  constructor(
+    id: string,
+    runsDir: string,
+    runtime: Runtime,
+    base: BaseOptions,
+    roster: AgentProfile[],
+    history?: History,
+  ) {
     if (!roster.length) throw new Error("A workspace needs at least one agent.");
     this.id = id;
     this.runtime = runtime;
     this.base = base;
+    this.history = history;
     this.roster = roster.map((a) => ({ ...a }));
     mkdirSync(runsDir, { recursive: true });
     mkdirSync(base.cwd, { recursive: true });
     this.file = join(runsDir, `${id}.jsonl`);
-    writeFileSync(this.file, "");
-    this.emit({
-      type: "argus",
-      subtype: "header",
-      version: PROTOCOL_VERSION,
-      session: id,
-      created: new Date().toISOString(),
-      runtime: runtime.name,
-    });
+    if (history) {
+      // nothing runs until the user writes again
+      this.status = "idle";
+      const evs = history.events;
+      const lastT = Math.max(0, ...evs.map((e) => e._t ?? 0));
+      this.seq = Math.max(0, ...evs.map((e) => e.seq ?? 0));
+      // a second's gap marks where the earlier session stopped
+      this.start = Date.now() - lastT - 1000;
+      this.events.push(...evs);
+      if (history.fork) writeFileSync(this.file, evs.map((e) => `${JSON.stringify(e)}\n`).join(""));
+      this.emit(
+        {
+          type: "argus",
+          subtype: "resumed",
+          from: history.from,
+          fork: history.fork,
+          ...(history.work ? { work: history.work } : {}),
+        },
+        // on the lead's thread, so it shows once and adds no agent of its own
+        this.lead,
+      );
+    } else {
+      writeFileSync(this.file, "");
+      this.emit({
+        type: "argus",
+        subtype: "header",
+        version: PROTOCOL_VERSION,
+        session: id,
+        created: new Date().toISOString(),
+        runtime: runtime.name,
+      });
+    }
     this.emitRoster();
     if (base.toolkit) {
       const off = base.toolkit.onChange(() => {
@@ -114,6 +203,12 @@ export class Workspace {
     this.events.push(stamped);
     appendFileSync(this.file, `${JSON.stringify(stamped)}\n`);
     for (const fn of this.listeners) fn(stamped);
+  }
+
+  /** Sends an event to open pages without recording it or giving it a seq (the answer as it types). */
+  broadcast(ev: AgentEvent, agent?: string): void {
+    const tagged = { ...ev, ...(agent ? { agent } : {}), _t: Date.now() - this.start } as AgentEvent;
+    for (const fn of this.listeners) fn(tagged);
   }
 
   // ---------- roster ----------
@@ -272,7 +367,21 @@ export class Workspace {
     const hooks = this.hooksFor(() => this.runners.get(id));
     options.argus = hooks;
     if (this.base.serversFor) options.mcpServers = { ...this.base.mcpServers, ...this.base.serversFor(hooks) };
-    r = new AgentRunner(id, this.runtime, options, (ev) => this.emit(ev, id));
+    // an agent of a resumed or forked session picks up its SDK session, once; a restart later starts fresh
+    let past: RunnerHistory | undefined;
+    if (this.history && !r) {
+      const h = agentHistory(this.history.events, id);
+      past = h.runner;
+      if (h.resume.sessionId || h.resume.turns) options.resume = { ...h.resume, fork: this.history.fork };
+    }
+    r = new AgentRunner(
+      id,
+      this.runtime,
+      options,
+      (ev) => this.emit(ev, id),
+      past,
+      (ev) => this.broadcast(ev, id),
+    );
     this.runners.set(id, r);
     this.emitToolkit(id);
     r.onStatus(() => this.refreshStatus());

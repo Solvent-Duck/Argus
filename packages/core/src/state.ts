@@ -106,6 +106,8 @@ export interface Work {
   permission?: "pending" | "allowed" | "denied";
   /** id of the control request the agent is blocked on for this call, while unanswered */
   waiting?: string;
+  /** hooks that ran around this call, in order (at most a few kept) */
+  hooks?: HookRun[];
   /** seconds elapsed, from tool_progress, while running */
   elapsedS?: number;
   /** tokens its result added to the agent's context */
@@ -148,7 +150,31 @@ export type ChatItem = { t: number } & (
   | { kind: "queued"; id: string; text: string; attachments?: AttachmentRef[] }
   | { kind: "text" | "answer"; text: string }
   | { kind: "control"; id: string }
+  /** a note in the conversation: context compacted, a session resumed */
+  | { kind: "marker"; text: string }
 );
+/** A rate limit the account is near or over, from the latest rate_limit_event. */
+export interface RateLimit {
+  status: "allowed" | "allowed_warning" | "rejected";
+  /** epoch seconds */
+  resetsAt?: number;
+  type?: string;
+  utilization?: number;
+}
+/** A divider on the canvas: where the context was compacted. */
+export interface Marker {
+  id: string;
+  kind: "compact";
+  text: string;
+  t: number;
+  turn: number;
+}
+/** A hook that ran around a tool call (from includeHookEvents). */
+export interface HookRun {
+  name: string;
+  event: string;
+  outcome?: "success" | "error" | "cancelled";
+}
 export interface Control {
   id: string;
   kind: ControlKind;
@@ -260,6 +286,15 @@ export interface RunState {
   bandRev: number[];
   /** sub-agents and background tasks, by the tool_use id that started them */
   tasks: Map<string, AgentTask>;
+  /** the session's name and tags (argus/meta) */
+  title: string;
+  tags: string[];
+  rateLimit: RateLimit | null;
+  /** follow-up prompts the SDK suggested after the latest turn */
+  suggestions: string[];
+  markers: Marker[];
+  /** hook runs by hook id, while waiting for their response */
+  hookRuns: Map<string, { work: string; index: number }>;
   /** SDK task id -> tool_use id */
   taskIds: Map<string, string>;
 }
@@ -300,6 +335,12 @@ export function freshState(): RunState {
     bandRev: [],
     tasks: new Map(),
     taskIds: new Map(),
+    title: "",
+    tags: [],
+    rateLimit: null,
+    suggestions: [],
+    markers: [],
+    hookRuns: new Map(),
   };
 }
 
@@ -449,6 +490,7 @@ export function apply(S: RunState, ev: AgentEvent): void {
     if (typeof mode === "string" && S.capabilities) S.capabilities = { ...S.capabilities, permissionMode: mode };
     return;
   }
+  if (onPolish(S, ev, t)) return;
   if (ev.type === "system" && ev.subtype === "elicitation_complete") {
     // a URL-mode elicitation (usually a sign-in) the server says is finished
     const id = (ev as { elicitation_id?: unknown }).elicitation_id;
@@ -522,6 +564,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         touch(S, S.turns);
       }
       S.phase = "gather";
+      S.suggestions = [];
       S.startedAt = t;
       S.endedAt = null;
       S.error = null;
@@ -621,6 +664,16 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
     case "toolkit":
       S.toolkit = Array.isArray(ev.entries) ? ev.entries : [];
       redescribe(S);
+      return;
+    case "meta":
+      if (typeof ev.title === "string") S.title = ev.title;
+      if (Array.isArray(ev.tags)) S.tags = ev.tags.filter((x) => typeof x === "string");
+      return;
+    case "resumed":
+      S.chat.push({ kind: "marker", text: ev.fork ? `Forked from ${ev.from}` : "Resumed", t });
+      return;
+    case "partial":
+      // live typing only: the web app shows it outside the timeline
       return;
     case "header":
       return;
@@ -883,6 +936,70 @@ function onToolResult(
     if (w.extra?.type === "todos") S.todos = w.extra.items;
     touch(S, w.turn);
   }
+}
+
+// ---------- session polish: rate limits, suggestions, compaction, hooks ----------
+
+/** Handles the stream's housekeeping messages. Returns true if it took the event. */
+function onPolish(S: RunState, ev: AgentEvent, t: number): boolean {
+  const e = ev as Record<string, unknown> & { type: string; subtype?: string };
+  if (e.type === "rate_limit_event") {
+    const info = (e.rate_limit_info ?? {}) as Record<string, unknown>;
+    const status = info.status;
+    if (status === "allowed" || status === "allowed_warning" || status === "rejected")
+      S.rateLimit = {
+        status,
+        ...(typeof info.resetsAt === "number" ? { resetsAt: info.resetsAt } : {}),
+        ...(typeof info.rateLimitType === "string" ? { type: info.rateLimitType } : {}),
+        ...(typeof info.utilization === "number" ? { utilization: info.utilization } : {}),
+      };
+    return true;
+  }
+  if (e.type === "prompt_suggestion") {
+    const s = typeof e.suggestion === "string" ? e.suggestion.trim() : "";
+    if (s && !S.suggestions.includes(s)) S.suggestions = [...S.suggestions, s].slice(-3);
+    return true;
+  }
+  if (e.type !== "system") return false;
+  if (e.subtype === "compact_boundary") {
+    const meta = (e.compact_metadata ?? {}) as { trigger?: string; pre_tokens?: number; post_tokens?: number };
+    const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+    const sizes =
+      typeof meta.pre_tokens === "number"
+        ? ` · ${k(meta.pre_tokens)}${typeof meta.post_tokens === "number" ? ` → ${k(meta.post_tokens)}` : ""} tokens`
+        : "";
+    const text = `Context ${meta.trigger === "manual" ? "compacted" : "compacted automatically"}${sizes}`;
+    const turn = curTurn(S);
+    S.markers.push({ id: `m:${S.markers.length}`, kind: "compact", text, t, turn });
+    S.chat.push({ kind: "marker", text, t });
+    touch(S, turn);
+    return true;
+  }
+  if (e.subtype === "hook_started" || e.subtype === "hook_response") {
+    const id = typeof e.hook_id === "string" ? e.hook_id : "";
+    if (e.subtype === "hook_started") {
+      // tool hooks wrap the call the agent is on
+      const w = S.workById.get(S.cursor);
+      if (!w || !id) return true;
+      const hooks = w.hooks ?? [];
+      if (hooks.length >= 4) return true;
+      hooks.push({ name: String(e.hook_name ?? ""), event: String(e.hook_event ?? "") });
+      w.hooks = hooks;
+      S.hookRuns.set(id, { work: w.id, index: hooks.length - 1 });
+      touch(S, w.turn);
+    } else {
+      const run = S.hookRuns.get(id);
+      const w = run ? S.workById.get(run.work) : undefined;
+      const h = run && w?.hooks?.[run.index];
+      if (h && (e.outcome === "success" || e.outcome === "error" || e.outcome === "cancelled")) {
+        h.outcome = e.outcome;
+        touch(S, (w as Work).turn);
+      }
+      S.hookRuns.delete(id);
+    }
+    return true;
+  }
+  return false;
 }
 
 // ---------- sub-agents and background tasks ----------

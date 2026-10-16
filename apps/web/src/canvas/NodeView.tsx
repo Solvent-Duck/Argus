@@ -33,6 +33,8 @@ function classFor(n: SceneNode): string {
       return `call${n.waiting ? " gate" : ""} k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}${n.frame ? ` frame task-${n.frame.status}${n.frame.collapsed ? " collapsed" : ""}${n.frame.background ? " bg" : ""} depth-${Math.min(n.frame.depth, 3)}` : ""}`;
     case "turn":
       return `turnhead${n.current ? " current" : ""}`;
+    case "marker":
+      return `marker k-${n.kind}`;
     case "attachment":
       return `attachment k-${n.kind}`;
     case "figure":
@@ -129,6 +131,7 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
         </span>
         {badge}
         <Tok n={n.tokens} />
+        {n.hooks?.length ? <HookTicks hooks={n.hooks} /> : null}
       </div>
       {x?.type === "todos" && (
         <ul className="todos">
@@ -184,6 +187,18 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
         )
       )}
     </>
+  );
+}
+
+/** One tick per hook that ran around the call: green when it passed, red when it failed, grey while running. */
+function HookTicks({ hooks }: { hooks: NonNullable<Extract<SceneNode, { type: "call" }>["hooks"]> }) {
+  return (
+    <span className="hooks" title={hooks.map((h) => `${h.event} hook ${h.name}: ${h.outcome ?? "running"}`).join("\n")}>
+      {hooks.map((h, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: hooks are positional
+        <i key={i} className={h.outcome ?? "running"} />
+      ))}
+    </span>
   );
 }
 
@@ -336,6 +351,14 @@ function Body({ n }: { n: SceneNode }) {
                 </span>
               </>
             )}
+            {n.usage.costUsd > 0 && (
+              <>
+                <span className="sep">·</span>
+                <span className="goal-cost" title="What the session has cost so far">
+                  {n.usage.costUsd >= 0.01 ? `$${n.usage.costUsd.toFixed(2)}` : "<$0.01"}
+                </span>
+              </>
+            )}
           </div>
         </>
       );
@@ -426,6 +449,8 @@ function Body({ n }: { n: SceneNode }) {
     }
     case "call":
       return n.frame ? <FrameBody n={n} frame={n.frame} /> : <CallBody n={n} />;
+    case "marker":
+      return <span className="marker-text">{n.text}</span>;
     case "attachment":
       return <AttachmentBody n={n} />;
     case "figure":
@@ -500,7 +525,8 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     n.type === "turn" ||
     n.type === "visual" ||
     n.type === "figure" ||
-    n.type === "attachment";
+    n.type === "attachment" ||
+    n.type === "marker";
   return (
     <div
       ref={ref}

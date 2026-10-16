@@ -1,6 +1,14 @@
 // Where runs come from: the bundled sample, the bridge's recordings, dropped files, and live sessions.
 
-import { type AgentEvent, type ArgusSessionState, parseJsonl, syntheticSession, upgradeEvent } from "@argus/core";
+import {
+  type AgentEvent,
+  type ArgusPartial,
+  type ArgusSessionState,
+  DEFAULT_AGENT,
+  parseJsonl,
+  syntheticSession,
+  upgradeEvent,
+} from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
 import { api } from "./api.ts";
 import { appendLive, goLive, goReplay, load } from "./player.ts";
@@ -84,12 +92,29 @@ async function connectBridge(): Promise<void> {
 
   // Session lifecycle: follow whichever open session becomes active.
   const life = new EventSource("/api/events");
+  // after the bridge restarts, the session this page showed is gone from memory: say so, and how to resume it
+  life.onopen = async () => {
+    const s = get().session;
+    if (!s || s.status === "closed") return;
+    try {
+      const h = await (await fetch("/api/health")).json();
+      if (h.active?.id === s.id) return;
+      set({ session: { id: s.id, status: "closed" }, partial: null });
+      if (!h.active)
+        set({ notice: "The bridge restarted. Open Sessions to resume this conversation where it left off." });
+    } catch {
+      /* the next reconnect tries again */
+    }
+  };
   life.onmessage = (m) => {
     const ev = parse(m.data) as ArgusSessionState | null;
     if (ev?.type !== "argus" || ev.subtype !== "session") return;
     if (get().session?.id === ev.id) {
       set({ session: { id: ev.id, status: ev.state } });
-      if (ev.state === "closed") void refreshRecordings();
+      if (ev.state === "closed") {
+        set({ partial: null });
+        void refreshRecordings();
+      }
     } else if (ev.state !== "closed") {
       set({ session: { id: ev.id, status: ev.state } });
       attach(ev.id);
@@ -110,7 +135,21 @@ function attach(id: string): void {
   es.onmessage = (m) => {
     if (stream !== es || get().mode !== "live") return;
     const ev = parse(m.data);
-    if (ev) appendLive(ev);
+    if (!ev) return;
+    // the answer as it types is shown beside the timeline, never added to it
+    if (ev.type === "argus" && ev.subtype === "partial") {
+      const t = ev as ArgusPartial;
+      set({ partial: { agent: t.agent ?? DEFAULT_AGENT, message: t.message, text: t.text } });
+      return;
+    }
+    const p = get().partial;
+    if (
+      p &&
+      (ev.agent ?? DEFAULT_AGENT) === p.agent &&
+      (ev.type === "result" || (ev.type === "assistant" && isMain(ev)))
+    )
+      set({ partial: null });
+    appendLive(ev);
   };
   es.onerror = () => {
     // the session is gone (bridge restarted); stop retrying
@@ -124,6 +163,27 @@ async function refreshRecordings(): Promise<void> {
     for (const n of list) addRun({ value: `rec:${n}`, label: n.replace(/\.jsonl$/, "") });
   } catch {
     /* history is optional */
+  }
+}
+
+const isMain = (ev: AgentEvent) => !(ev as { parent_tool_use_id?: unknown }).parent_tool_use_id;
+
+/** Opens a recorded session read-only, as a replay. */
+export async function openRecording(id: string): Promise<void> {
+  const value = `rec:${id}.jsonl`;
+  addRun({ value, label: id });
+  set({ sessionsOpen: false });
+  await selectRun(value);
+}
+
+/** Resumes or forks a recorded session; the bridge makes it active and the page follows it live. */
+export async function reopen(id: string, how: "resume" | "fork"): Promise<void> {
+  try {
+    const r = how === "resume" ? await api.resume(id) : await api.fork(id);
+    set({ session: { id: r.id, status: "idle" }, sessionsOpen: false });
+    attach(r.id);
+  } catch (err) {
+    set({ notice: `Could not ${how} that session: ${(err as Error).message}` });
   }
 }
 
