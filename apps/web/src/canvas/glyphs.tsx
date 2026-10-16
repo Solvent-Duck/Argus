@@ -32,6 +32,9 @@ export const GLYPH = {
   mic: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4.3" y="1" width="3.4" height="6" rx="1.7"/><path d="M2.5 5.8a3.5 3.5 0 0 0 7 0M6 9.3V11"/></svg>',
   consult:
     '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.5 2.5h6v4h-3l-2 1.6V6.5h-1z"/><path d="M7.5 4.5h3v4h-1v1.5L7.8 8.5H5.5V6.5"/></svg>',
+  send: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10V2M2.6 5.4 6 2l3.4 3.4"/></svg>',
+  chevron:
+    '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 4.8 2.5 2.5 2.5-2.5"/></svg>',
   play: '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8v8.4L10 6z"/></svg>',
   pause:
     '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2.5" y="2" width="2.6" height="8" rx=".6"/><rect x="6.9" y="2" width="2.6" height="8" rx=".6"/></svg>',

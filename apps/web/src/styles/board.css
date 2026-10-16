@@ -1,0 +1,262 @@
+/* ---------- board: every agent at once ---------- */
+#board {
+  grid-area: canvas;
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ground);
+  container: board / inline-size;
+}
+.board-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: linear-gradient(var(--ground) 70%, transparent);
+}
+.board-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.board-summary strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.board-count.waiting {
+  color: var(--gate);
+  font-weight: 600;
+}
+.board-count.ready {
+  color: var(--agent);
+}
+
+/* masonry: short rows, each widget spans as many as its content needs (see useMasonrySpan) */
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-auto-rows: 4px;
+  grid-auto-flow: row dense;
+  column-gap: 14px;
+  row-gap: 14px;
+  padding: 4px 16px 24px;
+}
+@container board (min-width: 600px) {
+  .widget.l {
+    grid-column: span 2;
+  }
+}
+
+.widget {
+  --agent-color: var(--agent);
+  position: relative;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transition:
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+.widget:hover {
+  border-color: color-mix(in srgb, var(--agent-color) 55%, var(--line));
+}
+.widget:has(.widget-open:focus-visible) {
+  outline: 2px solid var(--agent);
+  outline-offset: 2px;
+}
+.widget.input {
+  border-color: var(--gate);
+  box-shadow:
+    0 0 0 1px var(--gate),
+    var(--shadow);
+}
+.widget.review {
+  border-color: color-mix(in srgb, var(--agent) 60%, var(--line));
+}
+.widget.s {
+  gap: 6px;
+  padding: 10px 12px;
+}
+.widget.empty {
+  background: transparent;
+  box-shadow: none;
+  border-style: dashed;
+}
+
+.widget-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.widget-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+/* the name is the widget's link; its hit area covers the whole widget */
+.widget-open {
+  all: unset;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.widget-role {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--agent-soft);
+  color: var(--agent);
+}
+.widget.input .widget-badge {
+  background: color-mix(in srgb, var(--gate) 14%, transparent);
+  color: var(--gate);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.widget.active .widget-badge {
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.widget-prompt {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.widget-headline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.widget.l .widget-headline {
+  font-size: 19px;
+}
+.widget-ago {
+  flex: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.widget .stage-progress {
+  margin-top: 0;
+}
+.widget-detail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* interactive parts sit above the widget's hit area */
+.widget-control,
+.widget-visual {
+  position: relative;
+  z-index: 1;
+}
+.widget-control .control {
+  margin: 0;
+}
+/* the current step, cut off with a fade rather than growing the widget without end */
+.widget-stage {
+  max-height: 220px;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 75%, transparent);
+  font-size: 13px;
+}
+.widget-stage .stage-list,
+.widget-stage .stage-chips {
+  margin: 0;
+}
+.widget-visual {
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.widget .stage-figures {
+  margin: 0;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+.widget .fig-value {
+  font-size: 17px;
+}
+.widget-answer {
+  margin: 0;
+  font-family: var(--font-read);
+  font-size: 15px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.widget.s .widget-answer {
+  font-size: 14px;
+  -webkit-line-clamp: 3;
+}
+.widget-foot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+@media (max-width: 480px) {
+  .board-top {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .board-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .widget,
+  .widget.input .widget-badge {
+    transition: none;
+    animation: none;
+  }
+}

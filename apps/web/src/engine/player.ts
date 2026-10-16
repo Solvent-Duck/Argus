@@ -3,6 +3,8 @@
 
 import {
   type AgentEvent,
+  type BoardWidget,
+  buildBoard,
   buildStages,
   type Scene,
   SceneBuilder,
@@ -11,7 +13,7 @@ import {
   type Timeline,
   WorkspaceTimeline,
 } from "@argus/core";
-import { get, set } from "./store.ts";
+import { agentViewDefault, get, set, setView, type View } from "./store.ts";
 
 export const workspace = new WorkspaceTimeline();
 /** One builder per agent, so switching agents keeps each canvas's reused bands. */
@@ -46,7 +48,7 @@ export function load(
   workspace.load(events);
   builders.clear();
   workspace.seek(at === "end" ? workspace.total : 0);
-  set({ follow: true, selected: null, highlight: null, agent: workspace.roster[0]?.id ?? get().agent });
+  set({ follow: true, selected: null, highlight: null, seen: {}, agent: workspace.roster[0]?.id ?? get().agent });
   publish(false);
   if (autoplay) play();
 }
@@ -115,7 +117,7 @@ export function goLive(): void {
   pending = [];
   workspace.clear();
   builders.clear();
-  set({ mode: "live", follow: true, selected: null, highlight: null, runId: "live" });
+  set({ mode: "live", follow: true, selected: null, highlight: null, seen: {}, runId: "live" });
   publish(false);
 }
 
@@ -164,4 +166,42 @@ export function currentStages(): StageScene {
   if (!stageCache || stageCache.rev !== rev || stageCache.agent !== agent || stageCache.second !== second)
     stageCache = { rev, agent, second, stages: buildStages(agentView().state, workspace.vt) };
   return stageCache.stages;
+}
+
+// ---------- board ----------
+
+let boardCache: { rev: number; second: number; seen: Readonly<Record<string, number>>; widgets: BoardWidget[] } | null =
+  null;
+
+/** Every agent's widget for the Board. Rebuilt when the run or what you have seen changes, and once a second. */
+export function currentBoard(): BoardWidget[] {
+  const rev = workspace.rev;
+  const second = Math.floor(workspace.vt / 1000);
+  const seen = get().seen;
+  if (!boardCache || boardCache.rev !== rev || boardCache.second !== second || boardCache.seen !== seen) {
+    const agents = workspace.roster.map((profile) => ({ profile, state: workspace.peek(profile.id).state }));
+    boardCache = { rev, second, seen, widgets: buildBoard(agents, workspace.vt, seen) };
+  }
+  return boardCache.widgets;
+}
+
+/** Records that you have looked at the agent's work up to now, so the board stops asking you to review it. */
+export function markSeen(agent: string): void {
+  const seen = get().seen;
+  if ((seen[agent] ?? -1) >= workspace.vt) return;
+  set({ seen: { ...seen, [agent]: workspace.vt } });
+}
+
+/** The view the board returns you to when you open an agent. */
+let lastAgentView: View | null = null;
+
+export function rememberAgentView(view: View): void {
+  if (view !== "board") lastAgentView = view;
+}
+
+/** Opens one agent from the board, in the canvas (or Glance, if that is how you were looking at agents). */
+export function openAgent(agent: string): void {
+  selectAgent(agent);
+  setView(lastAgentView ?? agentViewDefault());
+  markSeen(agent);
 }

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { BoardView } from "./board/BoardView.tsx";
 import { isTyping } from "./canvas/camera.ts";
 import { Viewport } from "./canvas/Viewport.tsx";
 import { loadDraft } from "./chat/agents.ts";
 import { ChatPanel } from "./chat/ChatPanel.tsx";
-import { seek, togglePlay, workspace } from "./engine/player.ts";
+import { markSeen, rememberAgentView, seek, togglePlay, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { set, useApp } from "./engine/store.ts";
 import { GlanceView } from "./glance/GlanceView.tsx";
@@ -19,6 +20,14 @@ export function App() {
     set({ draft: loadDraft() });
     initRuns();
   }, []);
+
+  // looking at an agent's work counts as reviewing it, so the board stops asking
+  const agent = useApp((s) => s.agent);
+  const rev = useApp((s) => s.rev);
+  useEffect(() => {
+    rememberAgentView(view);
+    if (view !== "board" && rev >= 0) markSeen(agent);
+  }, [view, agent, rev]);
 
   // a blocked agent should be noticeable from another tab
   const status = useApp((s) => s.session?.status);
@@ -86,7 +95,7 @@ export function App() {
 
   return (
     <div id="app" data-view={view}>
-      {view === "glance" ? <GlanceView /> : <Viewport />}
+      {view === "glance" ? <GlanceView /> : view === "board" ? <BoardView /> : <Viewport />}
       <Strip />
       <ChatPanel />
       <TipLayer />

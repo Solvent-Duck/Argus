@@ -1,6 +1,6 @@
 import { setView, useApp } from "../engine/store.ts";
 
-/** Switches between the whole-run canvas and the one-step-at-a-time Glance view. */
+/** Switches between the whole-run canvas, the one-step-at-a-time Glance view, and the every-agent Board. */
 export function ViewToggle() {
   const view = useApp((s) => s.view);
   return (
@@ -23,6 +23,15 @@ export function ViewToggle() {
         title="One step at a time: what the agent is doing now and what it found"
       >
         Glance
+      </button>
+      <button
+        className="chipbtn"
+        type="button"
+        aria-pressed={view === "board"}
+        onClick={() => setView("board")}
+        title="Every agent at once: who needs you, who is working, what each last produced"
+      >
+        Board
       </button>
     </div>
   );

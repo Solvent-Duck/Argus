@@ -64,7 +64,7 @@ export function StageCard({ stage, vt }: { stage: Stage; vt: number }) {
         {stage.status === "active" && <div className="stage-progress" aria-hidden="true" />}
       </header>
       <div className="stage-body">
-        <Body stage={stage} />
+        <StageBody stage={stage} />
       </div>
       {(stage.thought || stage.aside) && (
         <footer className="stage-foot">
@@ -76,7 +76,7 @@ export function StageCard({ stage, vt }: { stage: Stage; vt: number }) {
   );
 }
 
-function Body({ stage }: { stage: Stage }) {
+export function StageBody({ stage }: { stage: Stage }) {
   const { items } = stage;
   switch (stage.kind) {
     case "inputs":
@@ -272,7 +272,7 @@ function Visuals({ items }: { items: Of<"visual">[] }) {
 }
 
 /** Draws a visual at its natural size, scaled down when the card is narrower than it. */
-function FitVisual({ item }: { item: Of<"visual"> }) {
+export function FitVisual({ item }: { item: Of<"visual"> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const { w, h } = visualSize(item.visual);
@@ -297,11 +297,11 @@ function FitVisual({ item }: { item: Of<"visual"> }) {
 }
 
 /** Glance gives the conclusion, not its trail: inline citations go (the chat and canvas keep them). */
-function withoutCitations(text: string): string {
+export function withoutCitations(text: string): string {
   return text.replace(/\s*\((?:\[[^\]]*\]\([^)]*\)(?:,\s*|;\s*)?)+\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
 }
 
-function duration(ms: number): string {
+export function duration(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s}s`;
   return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;

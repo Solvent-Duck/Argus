@@ -1,0 +1,129 @@
+// One agent on the Board. What it shows depends on what the agent needs from you:
+// input (the request itself, answerable here), review (its answer and output graphic), active (the step it is
+// on), idle (just its output graphic and name), empty (its name and role).
+
+import type { BoardWidget } from "@argus/core";
+import { type CSSProperties, useLayoutEffect, useRef } from "react";
+import { Avatar } from "../chat/AgentBar.tsx";
+import { ControlCard } from "../chat/ControlCard.tsx";
+import { openAgent } from "../engine/player.ts";
+import { splitLead } from "../glance/lead.ts";
+import { duration, FitVisual, StageBody, withoutCitations } from "../glance/StageCard.tsx";
+
+const BADGE: Partial<Record<BoardWidget["attention"], string>> = {
+  input: "Needs your input",
+  review: "Ready for review",
+  active: "Working",
+};
+
+export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
+  const ref = useMasonrySpan<HTMLElement>();
+  const ago = w.attention !== "empty" && vt > w.since ? duration(vt - w.since) : "";
+  const lead = w.answer ? splitLead(withoutCitations(w.answer)).lead : "";
+  return (
+    <article
+      ref={ref}
+      className={`widget ${w.size} ${w.attention}`}
+      data-agent={w.agent}
+      style={{ "--agent-color": w.color } as CSSProperties}
+      aria-labelledby={`widget-${w.agent}`}
+    >
+      <header className="widget-head">
+        <Avatar agent={w} size={w.size === "s" ? 22 : 28} />
+        <div className="widget-who">
+          {/* the whole widget is this button's hit area (see .widget-open::after) */}
+          <button
+            id={`widget-${w.agent}`}
+            className="widget-open"
+            type="button"
+            onClick={() => openAgent(w.agent)}
+            title={`Open ${w.name}'s work`}
+          >
+            {w.name}
+          </button>
+          {w.size !== "s" && w.role && <span className="widget-role">{w.role}</span>}
+        </div>
+        {BADGE[w.attention] && (
+          <span className="widget-badge">
+            {BADGE[w.attention]}
+            {w.waiting > 1 && ` · ${w.waiting}`}
+          </span>
+        )}
+      </header>
+
+      {w.size !== "s" && w.prompt && <p className="widget-prompt">{w.prompt}</p>}
+
+      {(w.size !== "s" || w.attention === "empty") && (
+        <p className="widget-headline">
+          {w.headline}
+          {ago && <span className="widget-ago">{w.attention === "active" ? ago : `${ago} ago`}</span>}
+        </p>
+      )}
+      {w.attention === "active" && <div className="stage-progress" aria-hidden="true" />}
+      {w.detail && w.attention !== "idle" && <p className="widget-detail">{w.detail}</p>}
+
+      {w.attention === "input" && w.control && (
+        // above the widget's hit area, so its buttons answer instead of opening the agent
+        <div className="widget-control">
+          <ControlCard control={w.control} />
+        </div>
+      )}
+
+      {w.attention === "active" && w.stage && w.stage.kind !== "answer" && w.stage.kind !== "control" && (
+        <div className="widget-stage">
+          <StageBody stage={w.stage} />
+        </div>
+      )}
+
+      {(w.attention === "review" || w.attention === "idle") && (
+        <>
+          {w.visual && (
+            <div className="widget-visual">
+              <FitVisual item={w.visual} />
+            </div>
+          )}
+          {w.figures.length > 0 && (
+            <ul className="stage-figures">
+              {w.figures.map((f) => (
+                <li key={f.id} className={`figure-tile ${f.trace.level}`} title={f.trace.text}>
+                  <span className="fig-value">{f.value}</span>
+                  <span className="fig-label">{f.label}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {lead && (w.attention === "review" || (!w.visual && !w.figures.length)) && (
+            <p className="widget-answer">{lead.replace(/[*_`#]/g, "")}</p>
+          )}
+          {w.size === "s" && ago && <p className="widget-foot">Finished {ago} ago</p>}
+        </>
+      )}
+    </article>
+  );
+}
+
+/**
+ * Masonry packing on a CSS grid: rows are a few pixels tall and each widget spans as many as its content needs,
+ * so widgets of any height pack like bricks, and `grid-auto-flow: dense` fills the gaps.
+ */
+function useMasonrySpan<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const grid = el?.parentElement;
+    if (!el || !grid) return;
+    // widgets align to the start of their area (see .widget), so their own height is their content's
+    const fit = () => {
+      const cs = getComputedStyle(grid);
+      const row = Number.parseFloat(cs.gridAutoRows) || 4;
+      const gap = Number.parseFloat(cs.rowGap) || 0;
+      const h = el.getBoundingClientRect().height;
+      el.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + gap) / (row + gap)))}`;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return ref;
+}

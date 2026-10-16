@@ -2,7 +2,15 @@
 // right away (stopping the current turn), and sets the permission mode, model and effort.
 
 import type { AttachmentRef, EffortName, PermissionModeName } from "@argus/core";
-import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { api, type ModelChoice, type SessionSettings } from "../engine/api.ts";
 import { agentView, selectAgent } from "../engine/player.ts";
@@ -27,13 +35,21 @@ const STATIC_MODELS: ModelChoice[] = [
   { value: "fable", displayName: "Fable" },
 ];
 const EFFORTS: { value: EffortName | ""; label: string }[] = [
-  { value: "", label: "Default effort" },
+  { value: "", label: "Effort" },
   { value: "low", label: "Low effort" },
   { value: "medium", label: "Medium effort" },
   { value: "high", label: "High effort" },
   { value: "xhigh", label: "Extra-high effort" },
   { value: "max", label: "Max effort" },
 ];
+
+/** Toolbar labels for the permission modes; the menu keeps the full wording. */
+const MODE_SHORT: Record<string, string> = {
+  default: "Ask first",
+  acceptEdits: "Accept edits",
+  plan: "Plan first",
+  auto: "Auto",
+};
 
 export function Composer() {
   useApp((s) => s.rev);
@@ -207,22 +223,12 @@ export function Composer() {
 
   const modeHint = MODES.find((m) => m.value === shownMode)?.hint ?? "";
   const hasModel = models.some((m) => m.value === shownModel);
+  const modelLabel =
+    shownModel === "default" ? "Model" : (models.find((m) => m.value === shownModel)?.displayName ?? shownModel);
 
   return (
     <form id="ask" onSubmit={(e) => void submit(false, e)}>
-      {files.length > 0 && (
-        <div className="composer-files">
-          {files.map((f) => (
-            <AttachmentChip
-              key={f.key}
-              a={f.ref}
-              busy={f.uploading}
-              onRemove={() => setFiles((fs) => fs.filter((x) => x.key !== f.key))}
-            />
-          ))}
-        </div>
-      )}
-      <div className="composer-main">
+      <div className="composer-box">
         {mentionable.length > 0 && (
           <div className="mention-menu" role="listbox" aria-label="Agents">
             {mentionable.map((a) => (
@@ -238,6 +244,18 @@ export function Composer() {
                 <b>{a.name}</b>
                 {a.role && <span className="muted">{a.role}</span>}
               </button>
+            ))}
+          </div>
+        )}
+        {files.length > 0 && (
+          <div className="composer-files">
+            {files.map((f) => (
+              <AttachmentChip
+                key={f.key}
+                a={f.ref}
+                busy={f.uploading}
+                onRemove={() => setFiles((fs) => fs.filter((x) => x.key !== f.key))}
+              />
             ))}
           </div>
         )}
@@ -263,112 +281,159 @@ export function Composer() {
           aria-label="Question"
           onPaste={onPaste}
         />
-        {bridge && (
-          <>
+        <div className="composer-bar">
+          {bridge && (
+            <>
+              <button
+                type="button"
+                className="tool-btn"
+                aria-label="Attach files"
+                title="Attach files (or drop them anywhere, or paste)"
+                onClick={() => fileInput.current?.click()}
+              >
+                <Glyph name="attach" />
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                aria-label="Choose files to attach"
+                onChange={(e) => {
+                  if (e.target.files) addFiles([...e.target.files]);
+                  e.target.value = "";
+                }}
+              />
+              <Pick className="composer-opts mode" hint={modeHint} label={MODE_SHORT[shownMode] ?? shownMode}>
+                <select
+                  aria-label="Permission mode"
+                  value={shownMode}
+                  onChange={(e) => void changeSetting({ permissionMode: e.target.value as PermissionModeName })}
+                >
+                  {MODES.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </Pick>
+            </>
+          )}
+          <span className="bar-gap" />
+          {bridge && (
+            <>
+              <Pick className="composer-opts" label={modelLabel}>
+                <select
+                  aria-label="Model"
+                  value={shownModel}
+                  onChange={(e) => void changeSetting({ model: e.target.value })}
+                >
+                  {!hasModel && <option value={shownModel}>{shownModel}</option>}
+                  {models.map((m) => (
+                    <option key={m.value} value={m.value} title={m.description}>
+                      {m.value === "default" ? "Model" : m.displayName}
+                    </option>
+                  ))}
+                </select>
+              </Pick>
+              <Pick
+                className="composer-opts"
+                label={EFFORTS.find((x) => x.value === shownEffort)?.label ?? shownEffort}
+                hint={live ? "Effort is set when a session starts" : "How hard Claude thinks"}
+              >
+                <select
+                  aria-label="Effort"
+                  value={shownEffort}
+                  disabled={live}
+                  onChange={(e) =>
+                    void changeSetting({ effort: (e.target.value || undefined) as EffortName | undefined })
+                  }
+                >
+                  {EFFORTS.map((x) => (
+                    <option key={x.value} value={x.value}>
+                      {x.label}
+                    </option>
+                  ))}
+                </select>
+              </Pick>
+            </>
+          )}
+          {canType && (
+            // shown even where the browser can't dictate, so the feature doesn't silently vanish
             <button
               type="button"
-              className="attach-btn"
-              aria-label="Attach files"
-              title="Attach files (or drop them anywhere, or paste)"
-              onClick={() => fileInput.current?.click()}
+              className={`tool-btn mic-btn${listening ? " listening" : ""}`}
+              aria-label={listening ? "Stop dictating" : "Dictate"}
+              aria-pressed={listening}
+              disabled={!canDictate}
+              title={
+                !canDictate
+                  ? "Dictation needs a browser with speech recognition, such as Chrome, Edge or Safari"
+                  : listening
+                    ? "Stop dictating (Esc)"
+                    : "Dictate with your voice"
+              }
+              onClick={toggleDictation}
             >
-              <Glyph name="attach" />
+              <Glyph name="mic" />
             </button>
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              hidden
-              aria-label="Choose files to attach"
-              onChange={(e) => {
-                if (e.target.files) addFiles([...e.target.files]);
-                e.target.value = "";
-              }}
-            />
-          </>
-        )}
-        {canDictate && canType && (
-          <button
-            type="button"
-            className={`mic-btn${listening ? " listening" : ""}`}
-            aria-label={listening ? "Stop dictating" : "Dictate"}
-            aria-pressed={listening}
-            title={listening ? "Stop dictating (Esc)" : "Dictate with your voice"}
-            onClick={toggleDictation}
-          >
-            <Glyph name="mic" />
-          </button>
-        )}
-        {busy && (
-          <button
-            id="stop"
-            type="button"
-            onClick={() => void stop()}
-            aria-label="Stop the agent"
-            title="Stop the agent"
-          >
-            <Glyph name="stop" />
-          </button>
-        )}
-        <div className="send-group">
+          )}
+          {busy && (
+            <>
+              <button
+                type="button"
+                className="send-now"
+                disabled={!canType || !q.trim()}
+                onClick={() => void submit(true)}
+                title="Stop the current turn and send this now (⌘↵)"
+              >
+                Send now
+              </button>
+              <button
+                id="stop"
+                type="button"
+                onClick={() => void stop()}
+                aria-label="Stop the agent"
+                title="Stop the agent"
+              >
+                <Glyph name="stop" />
+              </button>
+            </>
+          )}
           <button
             id="send"
             type="submit"
+            aria-label={busy ? "Queue" : live ? "Send" : "Ask"}
             disabled={!canType || !q.trim() || uploading}
-            title={uploading ? "Waiting for uploads" : undefined}
+            title={uploading ? "Waiting for uploads" : busy ? "Queue for after this turn (↵)" : "Send (↵)"}
           >
-            {busy ? "Queue" : live ? "Send" : "Ask"}
+            <Glyph name="send" />
           </button>
-          {busy && (
-            <button
-              type="button"
-              className="send-now"
-              disabled={!canType || !q.trim()}
-              onClick={() => void submit(true)}
-              title="Stop the current turn and send this now (⌘↵)"
-            >
-              Send now
-            </button>
-          )}
         </div>
       </div>
-      {bridge && (
-        <div className="composer-opts">
-          <select
-            aria-label="Permission mode"
-            value={shownMode}
-            onChange={(e) => void changeSetting({ permissionMode: e.target.value as PermissionModeName })}
-            title={modeHint}
-          >
-            {MODES.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Model" value={shownModel} onChange={(e) => void changeSetting({ model: e.target.value })}>
-            {!hasModel && <option value={shownModel}>{shownModel}</option>}
-            {models.map((m) => (
-              <option key={m.value} value={m.value} title={m.description}>
-                {m.displayName}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Effort"
-            value={shownEffort}
-            disabled={live}
-            title={live ? "Effort is set when a session starts" : "How hard Claude thinks"}
-            onChange={(e) => void changeSetting({ effort: (e.target.value || undefined) as EffortName | undefined })}
-          >
-            {EFFORTS.map((x) => (
-              <option key={x.value} value={x.value}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
     </form>
+  );
+}
+
+/** A select drawn as quiet text with a chevron, the way a toolbar setting should read. */
+function Pick({
+  className,
+  hint,
+  label,
+  children,
+}: {
+  className?: string;
+  hint?: string;
+  label: string;
+  children: ReactNode;
+}) {
+  // the label is drawn here so the control is as wide as what it says; the real select sits over it,
+  // invisible, so clicks, keyboard and the native menu all still work
+  return (
+    <span className={`pick ${className ?? ""}`} title={hint}>
+      <span className="pick-label">{label}</span>
+      {children}
+      <Glyph name="chevron" />
+    </span>
   );
 }

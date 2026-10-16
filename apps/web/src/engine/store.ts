@@ -6,8 +6,8 @@ import { create } from "zustand";
 
 export type Mode = "replay" | "live";
 export type Theme = "system" | "light" | "dark";
-/** "canvas" shows the whole run at once; "glance" shows it one step at a time */
-export type View = "canvas" | "glance";
+/** "canvas" shows the whole run at once; "glance" shows it one step at a time; "board" shows every agent at once */
+export type View = "canvas" | "glance" | "board";
 
 export interface RunOption {
   value: string;
@@ -63,6 +63,8 @@ export interface AppState {
   glancePinned: string | null;
   /** on phones the chat is a bottom sheet: collapsed to a peek and the composer, or open over the view */
   sheetOpen: boolean;
+  /** when you last looked at each agent's work (run time); newer answers wait on the board for review */
+  seen: Readonly<Record<string, number>>;
 }
 
 const storedTheme = (): Theme => {
@@ -100,6 +102,7 @@ export const useApp = create<AppState>(() => ({
   view: storedView(),
   glancePinned: null,
   sheetOpen: false,
+  seen: {},
 }));
 
 export const set = useApp.setState;
@@ -108,10 +111,15 @@ export const set = useApp.setState;
 function storedView(): View {
   try {
     const v = localStorage.getItem("argus.view");
-    if (v === "canvas" || v === "glance") return v;
+    if (v === "canvas" || v === "glance" || v === "board") return v;
   } catch {
     /* fall through to the screen's default */
   }
+  return agentViewDefault();
+}
+
+/** The screen's default way to look at one agent. */
+export function agentViewDefault(): View {
   return typeof matchMedia === "function" && matchMedia("(max-width: 820px), (pointer: coarse)").matches
     ? "glance"
     : "canvas";

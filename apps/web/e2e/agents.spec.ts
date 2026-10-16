@@ -31,6 +31,14 @@ test("build a team, talk to two agents in one thread, and switch canvases", asyn
 
   // both agents' questions show in the shared thread, each labelled; answer both
   await expect(page.locator(".control.question.pending")).toHaveCount(2, { timeout: 15_000 });
+
+  // the board puts both agents waiting on us up front; opening one goes to its canvas
+  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await expect(page.locator(".widget.input")).toHaveCount(2);
+  await expect(page.locator(".board-summary")).toContainText("2 waiting for you");
+  await page.locator(".widget", { hasText: "Analyst" }).getByRole("button", { name: "Analyst" }).click();
+  await expect(page.locator(".goal .ask")).toContainText("2027 Brent");
+
   for (let i = 0; i < 2; i++) {
     const card = page.locator(".control.question.pending").first();
     await card
