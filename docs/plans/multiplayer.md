@@ -86,7 +86,7 @@ All additive; `upgradeEvent` keeps older recordings readable.
 ## Phases
 
 0. **Land the base.** Done 2026-10-16: Board committed, P5–P7 merged, `npm run ci` and e2e green, on `main`.
-1. **Cursors.** `Scene.cursors`, the overlay layer and follow mode on the single-agent canvas. Exit: the cursor tracks the active node live and in replay; seeking back puts it where it was.
+1. **Cursors.** Done 2026-10-16: `Scene.cursors` (`core/cursor.ts`), the cursor component with verb, idle fade and waiting pulse, live idle timer. Follow on the single-agent canvas is the existing Focus mode; per-agent Follow comes with the team canvas.
 2. **Team canvas.** `TeamSceneBuilder`, territories, the commons, Solo/Hide, the view toggle, Board → team canvas, `seen` updates. Exit: a two-agent fixture shows both territories, both cursors and merged shared sources; the single-agent scene is unchanged.
 3. **Live consults.** The `consult_agent` tool, routing, guards, consult edges and microthread links. Exit: a scripted A → B → reply run in the fake runtime; cycle, depth, timeout and cancel tested; an e2e test passes on `--fake`.
 4. **Notes, safety, budgets.** Shared notes, the file registry, the concurrency cap, per-agent budgets. Exit: a scripted stale write is denied and the agent recovers; a note posted by one agent is read by another.

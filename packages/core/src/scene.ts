@@ -9,6 +9,7 @@
 // Renderers (DOM today, possibly WebGL later) consume `Scene` and never touch RunState.
 
 import type { Bounds } from "./camera.ts";
+import { type CursorStatus, cursorStatus, cursorVerb } from "./cursor.ts";
 import type { AttachmentKind, Stance } from "./events.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
@@ -85,6 +86,22 @@ export interface FrameInfo {
 export interface SceneOptions {
   /** frames the user expanded (true) or collapsed (false), by node id; others follow the default */
   frames?: ReadonlyMap<string, boolean>;
+  /** who the cursor belongs to: the agent id (defaults to `agent`) */
+  actor?: string;
+}
+
+/** An actor's cursor: where it is, what it is doing there, and whether it is working. */
+export interface SceneCursor {
+  actor: string;
+  /** the node it sits on ("goal", "chat", or a node id) */
+  node: string;
+  x: number;
+  y: number;
+  visible: boolean;
+  verb: string;
+  status: CursorStatus;
+  /** when the actor last did anything */
+  since: number;
 }
 
 /** Frames start expanded for direct sub-agents and while running; finished nested ones start collapsed. */
@@ -215,6 +232,8 @@ export interface Scene {
   /** grid index over nodes, for culling and hit testing */
   index: SpatialIndex<SceneNode>;
   cursor: { x: number; y: number; visible: boolean };
+  /** every actor's cursor; one per scene for now (the agent's), several on the team canvas */
+  cursors: SceneCursor[];
   /** content bounds, excluding column headers */
   bounds: Bounds;
   /** turn bands, top to bottom */
@@ -439,12 +458,17 @@ export class SceneBuilder {
     this.addThoughts(S, vt, nodes, byId);
     const bounds = contentBounds(nodes, S);
     const cursor = cursorPos(S, byId, bounds);
+    const status = cursorStatus(S, vt);
+    const cursors: SceneCursor[] = [
+      { actor: opts.actor ?? "agent", node: S.cursor, ...cursor, verb: cursorVerb(S, status), status, since: S.lastT },
+    ];
     return {
       nodes,
       edges: buildEdges(S, byId),
       byId,
       index: new SpatialIndex(nodes.filter((n) => n.type !== "thought")),
       cursor,
+      cursors,
       bounds,
       bands,
       lanes,

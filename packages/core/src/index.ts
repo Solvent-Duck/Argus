@@ -1,5 +1,6 @@
 export * from "./board.ts";
 export * from "./camera.ts";
+export * from "./cursor.ts";
 export * from "./events.ts";
 export * from "./jsonl.ts";
 export * from "./scene.ts";

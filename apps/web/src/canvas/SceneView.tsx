@@ -1,10 +1,11 @@
-// Renders the scene inside the camera's world layer: edges (SVG), nodes (DOM), and the agent cursor.
+// Renders the scene inside the camera's world layer: edges (SVG), nodes (DOM), and the actors' cursors.
 // Nodes outside the viewport (plus a margin) are not mounted.
 
 import { type Bounds, intersects, type Scene, type SceneNode } from "@argus/core";
 import { useLayoutEffect, useRef } from "react";
-import { agentName } from "../chat/agents.ts";
+import { workspace } from "../engine/player.ts";
 import { useApp } from "../engine/store.ts";
+import { Cursor } from "./Cursor.tsx";
 import { NodeView, type Point } from "./NodeView.tsx";
 
 const CULL_MARGIN = 600;
@@ -45,8 +46,7 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
       ]
     : scene.nodes;
 
-  const agent = useApp((s) => s.agent);
-  const cursorName = agentName(agent);
+  const roster = workspace.roster;
 
   return (
     <div className={`scene${highlight ? " hl-on" : ""}`}>
@@ -67,25 +67,10 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
             selected={selected === n.id}
           />
         ))}
-        <div
-          className="node cursor"
-          style={{
-            transform: `translate(${scene.cursor.x}px,${scene.cursor.y}px)`,
-            opacity: scene.cursor.visible ? 1 : 0,
-          }}
-          aria-hidden="true"
-        >
-          <svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true">
-            <path
-              d="M1 1 L1 15 L5 11.3 L8 17 L10.6 15.8 L7.8 10.2 L13 10 Z"
-              fill="var(--agent)"
-              stroke="var(--card)"
-              strokeWidth="1.4"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span className="who">{cursorName}</span>
-        </div>
+        {scene.cursors.map((c) => {
+          const who = roster.find((a) => a.id === c.actor);
+          return <Cursor key={c.actor} c={c} name={who?.name ?? c.actor} color={who?.color || "var(--agent)"} />;
+        })}
       </div>
     </div>
   );

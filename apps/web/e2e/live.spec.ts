@@ -20,12 +20,17 @@ test("a live session asks a question, takes the answer, then a follow-up", async
   const card = page.locator(".control.question.pending");
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(".chatmeta")).toContainText("waiting on you");
+  // the agent's cursor says it is waiting on you
+  const cursor = page.locator(".cursor");
+  await expect(cursor).toHaveAttribute("data-status", "waiting");
+  await expect(cursor).toContainText("Waiting for you");
   await card.getByRole("button", { name: /Bear/ }).click();
   await card.getByRole("button", { name: "Answer" }).click();
   await expect(page.locator(".control.question .control-outcome")).toContainText("Answered: Bear");
 
   await expect(page.locator(".msg-answer").first()).toContainText("2027", { timeout: 15_000 });
   await expect(page.locator(".chatmeta")).toContainText("ready");
+  await expect(cursor).toHaveAttribute("data-status", "done");
 
   // follow-up continues the same session
   await page.getByLabel("Question").fill("Now say it in one sentence.");

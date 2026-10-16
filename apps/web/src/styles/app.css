@@ -608,12 +608,40 @@ button {
   position: absolute;
   left: 13px;
   top: 15px;
+  display: flex;
+  gap: 5px;
+  max-width: 260px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: var(--agent);
+  background: var(--cursor, var(--agent));
   color: #fff;
   font: 500 10.5px / 1.3 var(--font-ui);
   white-space: nowrap;
+  transition: opacity 0.3s;
+}
+.cursor .who b {
+  font-weight: 600;
+}
+.cursor .verb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+/* idle: still working but quiet; done: the turn ended, so the label gets out of the way */
+.cursor[data-status="idle"] {
+  opacity: 0.45;
+}
+.cursor[data-status="done"] .verb {
+  display: none;
+}
+.cursor[data-status="waiting"] svg {
+  animation: cursor-wait 1.4s ease-in-out infinite;
+}
+@keyframes cursor-wait {
+  50% {
+    transform: scale(1.25);
+    filter: drop-shadow(0 0 4px var(--cursor, var(--agent)));
+  }
 }
 
 /* edges */
@@ -1091,6 +1119,9 @@ a.cite:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .cursor[data-status="waiting"] svg {
+    animation: none;
+  }
   .node,
   .cursor,
   .tally i,

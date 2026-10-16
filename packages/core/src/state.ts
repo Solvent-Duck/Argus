@@ -281,6 +281,8 @@ export interface RunState {
   cursor: string;
   /** number of events applied */
   seq: number;
+  /** time of the latest event applied */
+  lastT: number;
   tokens: TokenUsage;
   /** per-turn revision counters (index = turn); the scene reuses a turn's nodes until its counter moves */
   bandRev: number[];
@@ -330,6 +332,7 @@ export function freshState(): RunState {
     todos: [],
     tools: new Map(),
     cursor: "goal",
+    lastT: 0,
     seq: 0,
     tokens: freshTokens(),
     bandRev: [],
@@ -437,6 +440,7 @@ function touchResearch(S: RunState): void {
 export function apply(S: RunState, ev: AgentEvent): void {
   const t = ev._t ?? 0;
   S.seq++;
+  S.lastT = Math.max(S.lastT, t);
   if (ev.type === "argus") {
     onArgus(S, ev as ArgusEvent, t);
     return;

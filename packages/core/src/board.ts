@@ -3,6 +3,7 @@
 // or what it last produced, and is sized by how much it needs you. Renderers consume `BoardWidget`s,
 // never `RunState`.
 
+import { isWorking } from "./cursor.ts";
 import type { AgentProfile } from "./events.ts";
 import { buildStages, type Stage, type StageItem } from "./stages.ts";
 import { type Control, figureTrace, type RunState, visualTrace } from "./state.ts";
@@ -79,9 +80,7 @@ function widget(p: AgentProfile, S: RunState, vt: number, seen: number): BoardWi
   const control = pending[0] ?? null;
   const lastAnswer = S.chat.findLast((m) => m.kind === "answer");
   const answerT = lastAnswer?.t ?? -1;
-  const status = S.session?.status;
-  // a live agent reports its status; a recording is working until its turn ends
-  const working = status ? status === "running" || status === "starting" : S.turns > 0 && S.phase !== "done";
+  const working = isWorking(S);
 
   const attention: Attention = control
     ? "input"

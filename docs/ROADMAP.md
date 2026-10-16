@@ -62,7 +62,7 @@ A minimal, one-step-at-a-time alternative to the canvas for a quick read or a ph
 Collaborator agents on one shared canvas, each with a cursor; sub-agents as nested frames; live agent-to-agent consults; safe sharing of one work folder. Plan: [plans/multiplayer.md](plans/multiplayer.md).
 
 - [x] Land the base: Board committed, P5–P7 merged; sub-agent frames come with P6
-- [ ] Agent cursors, follow mode
+- [x] Agent cursors: per-actor `Scene.cursors` with a verb and status (working, idle, waiting, done), drawn in the agent's colour; follow is the existing Focus mode
 - [ ] Team canvas: territories, commons, Solo/Hide
 - [ ] Live consults (`consult_agent`) with cycle, depth, timeout and cancel guards
 - [ ] Shared notes, file registry with stale-write denial, concurrency cap, per-agent budgets

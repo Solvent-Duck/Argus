@@ -6,6 +6,7 @@ import {
   type BoardWidget,
   buildBoard,
   buildStages,
+  cursorStatus,
   type Scene,
   SceneBuilder,
   type StageScene,
@@ -90,9 +91,10 @@ function frame(now: number): void {
   const dt = now - lastFrame;
   lastFrame = now;
   const before = bubbleOpen();
+  const wasIdle = cursorIdle();
   const changed = workspace.advance(dt * get().speed);
-  // thought bubbles collapse on a timer, not on an event
-  if (changed || before !== bubbleOpen()) publish(true);
+  // thought bubbles collapse, and cursors go idle, on a timer rather than an event
+  if (changed || before !== bubbleOpen() || wasIdle !== cursorIdle()) publish(true);
   else set({ vt: workspace.vt });
   if (workspace.atEnd) {
     set({ playing: false });
@@ -101,6 +103,8 @@ function frame(now: number): void {
   }
   raf = requestAnimationFrame(frame);
 }
+
+const cursorIdle = (): boolean => cursorStatus(agentView().state, workspace.vt) === "idle";
 
 function bubbleOpen(): boolean {
   const th = agentView().state.thoughts.at(-1);
@@ -146,18 +150,31 @@ let cache: {
   rev: number;
   agent: string;
   bubble: boolean;
+  idle: boolean;
   frames: ReadonlyMap<string, boolean>;
   scene: Scene;
 } | null = null;
 
-/** The selected agent's scene. Rebuilt only when the run, the agent or a frame's state changes, or a bubble expires. */
+/**
+ * The selected agent's scene. Rebuilt only when the run, the agent or a frame's state changes, a bubble expires,
+ * or the cursor goes idle during playback.
+ */
 export function currentScene(): Scene {
   const { agent, frames } = get();
   const bubble = bubbleOpen();
   const rev = workspace.rev;
-  if (!cache || cache.rev !== rev || cache.agent !== agent || cache.bubble !== bubble || cache.frames !== frames) {
-    const tl = agentView();
-    cache = { rev, agent, bubble, frames, scene: builderFor(agent).build(tl.state, workspace.vt, { frames }) };
+  const tl = agentView();
+  const idle = cursorStatus(tl.state, workspace.vt) === "idle";
+  if (
+    !cache ||
+    cache.rev !== rev ||
+    cache.agent !== agent ||
+    cache.bubble !== bubble ||
+    cache.idle !== idle ||
+    cache.frames !== frames
+  ) {
+    const scene = builderFor(agent).build(tl.state, workspace.vt, { frames, actor: agent });
+    cache = { rev, agent, bubble, idle, frames, scene };
   }
   return cache.scene;
 }
