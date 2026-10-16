@@ -8,15 +8,15 @@ Builds on [agents.md](agents.md) (roster, tagging, per-agent `Timeline`, reserve
 
 | Piece | Where | State |
 |---|---|---|
-| Sub-agent frames, nested to any depth, collapsible | `feat/subagents` (P6), `scene.ts` `FrameInfo` | Done, not merged into `feat/agent-sdk` |
-| `argus` MCP server with `declare_claim`, `cite_figure`, `list_capabilities`, `save_toolkit` | `feat/integrations` (P5), `bridge/src/mcp/argus-server.ts` | Done, not merged |
-| Resume and fork of workspaces, LOD rendering, live typing | `feat/sessions` (P7) | Done, not merged |
-| Board view: one widget per agent, by attention (`input`, `review`, `active`, `idle`, `empty`), `store.seen` | `feat/agent-sdk` working tree, `core/board.ts`, `web/board/` | Uncommitted |
+| Sub-agent frames, nested to any depth, collapsible | P6, `scene.ts` `FrameInfo` | Done |
+| `argus` MCP server with `declare_claim`, `cite_figure`, `list_capabilities`, `save_toolkit` | P5, `bridge/src/mcp/argus-server.ts` | Done |
+| Resume and fork of workspaces, LOD rendering, live typing | P7 | Done |
+| Board view: one widget per agent, by attention (`input`, `review`, `active`, `idle`, `empty`), `store.seen` | `core/board.ts`, `web/board/` | Done |
 | One cursor per scene (`Scene.cursor`), and `Scene.focus`, the active-work rect the canvas frames in Focus mode | `scene.ts` | Committed |
 | Per-call token usage (`argus/usage`) | `events.ts` | Committed |
 | Research defaults: agents run as researchers, coding and admin tools disallowed (`OFF_TASK_TOOLS`), `Edit`/`Write` still allowed through `canUseTool` | `bridge/runtime/manager.ts` | Committed |
 
-So sub-agent nesting, the original Phase 0, is done. What remains is the collaborator side.
+All of it is on `main`. Sub-agent nesting, the original Phase 0, is done. What remains is the collaborator side.
 
 ## Two kinds of "other agent"
 
@@ -85,7 +85,7 @@ All additive; `upgradeEvent` keeps older recordings readable.
 
 ## Phases
 
-0. **Land the base.** Commit the Board work, then merge `feat/integrations` → `feat/subagents` → `feat/sessions` into `feat/agent-sdk`. Exit: `npm run ci` green on the merged branch.
+0. **Land the base.** Done 2026-10-16: Board committed, P5–P7 merged, `npm run ci` and e2e green, on `main`.
 1. **Cursors.** `Scene.cursors`, the overlay layer and follow mode on the single-agent canvas. Exit: the cursor tracks the active node live and in replay; seeking back puts it where it was.
 2. **Team canvas.** `TeamSceneBuilder`, territories, the commons, Solo/Hide, the view toggle, Board → team canvas, `seen` updates. Exit: a two-agent fixture shows both territories, both cursors and merged shared sources; the single-agent scene is unchanged.
 3. **Live consults.** The `consult_agent` tool, routing, guards, consult edges and microthread links. Exit: a scripted A → B → reply run in the fake runtime; cycle, depth, timeout and cancel tested; an e2e test passes on `--fake`.
@@ -107,7 +107,7 @@ After phase 0, phases 1 → 2 (core and web) and phase 3 (bridge plus the argus 
 - **Cursor noise with eight agents.** Mitigation: idle fade, label LOD, Solo/Hide.
 - **Consult deadlocks.** Mitigation: the guards; a stuck consult shows as a card with *Cancel*.
 - **Cost.** Parallel agents and consults multiply spend. Mitigation: the busy-runner cap, per-agent usage and budgets, the consult limit per turn.
-- **Merge size.** Phase 0 merges about 5.7k changed lines into a tree that also has the Board work. Do it as one deliberate step, with no other session editing `feat/agent-sdk` at the time.
+
 
 ## Open questions
 
