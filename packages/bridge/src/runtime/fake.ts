@@ -1,11 +1,21 @@
 // A runtime that replays a recorded session instead of calling Claude, for UI work and tests.
 // Each user turn plays the next recorded turn (split at `result` messages) at the recorded pace.
 // Recorded control requests are re-asked through `canUseTool`, so permission prompts and questions
-// round-trip through the real UI. Denying one skips to the end of that turn.
+// round-trip through the real UI. Denying one skips to the end of that turn. Recorded MCP elicitations are
+// re-asked through `onElicitation` at the point they happened, and an approved `save_toolkit` call really saves,
+// so `/setup` replays end to end. `stopTask` ends a recorded sub-agent or background task early: the rest of its
+// work (and its nested sub-agents') is skipped and a `stopped` task_notification takes its place.
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { type AgentEvent, type ArgusControlRequest, type ContentBlock, isArgus } from "@argus/core";
-import type { Runtime } from "./types.ts";
+import {
+  type AgentEvent,
+  type ArgusControlRequest,
+  type ContentBlock,
+  isArgus,
+  SAVE_TOOLKIT_TOOL,
+  type SystemInitEvent,
+} from "@argus/core";
+import type { LiveCapabilities, Runtime } from "./types.ts";
 
 const strip = (ev: AgentEvent): AgentEvent => {
   const { _t, seq, ...rest } = ev;
@@ -38,6 +48,8 @@ function prepare(recording: AgentEvent[]): Recording {
           (r.kind === "plan" && !r.approve);
         if (no) deniedInRecording.add(toolOf.get(ev.id) as string);
       }
+      // elicitations have no tool call to hang off, so they replay in place
+      if (ev.subtype === "control_request" && ev.kind === "elicitation") turns.at(-1)?.push(ev);
       continue;
     }
     if (ev.type === "stream_event") continue;
@@ -63,23 +75,66 @@ export function fakeRuntime(
 
   return {
     name: "fake",
-    start({ input, canUseTool }) {
+    start({ input, canUseTool, onElicitation, options }) {
       let abort = new AbortController();
       let interrupted = false;
+      /** wakes the current sleep early, so a stopped task's notification goes out right away */
+      let wake: (() => void) | null = null;
       const sleep = (ms: number) =>
         new Promise<void>((resolve) => {
           if (abort.signal.aborted || ms <= 0) return resolve();
-          const t = setTimeout(resolve, ms);
-          abort.signal.addEventListener("abort", () => {
+          const done = () => {
             clearTimeout(t);
+            wake = null;
             resolve();
-          });
+          };
+          const t = setTimeout(done, ms);
+          wake = done;
+          abort.signal.addEventListener("abort", done);
         });
 
+      // tasks: SDK task id -> the tool_use id whose scope its work carries, and which have finished or been stopped
+      const taskScope = new Map<string, string>();
+      const finished = new Set<string>();
+      /** scopes (tool_use ids) whose remaining work is skipped */
+      const stoppedScopes = new Set<string>();
+      const stoppedTasks = new Set<string>();
+      const injected: AgentEvent[] = [];
+      /** calls that already have a result, and the scope each call was made in */
+      const answered = new Set<string>();
+      const parentOf = new Map<string, string>();
+      const track = (ev: AgentEvent) => {
+        const blocks = (ev as { message?: { content?: unknown } }).message?.content;
+        const parent = (ev as { parent_tool_use_id?: unknown }).parent_tool_use_id;
+        for (const b of (Array.isArray(blocks) ? blocks : []) as ContentBlock[]) {
+          if (b.type === "tool_result") answered.add(String(b.tool_use_id));
+          if (b.type === "tool_use" && typeof parent === "string") parentOf.set(String(b.id), parent);
+        }
+      };
+
+      const skipped = (ev: AgentEvent): boolean => {
+        const blocks = (ev as { message?: { content?: unknown } }).message?.content;
+        const list = (Array.isArray(blocks) ? blocks : []) as ContentBlock[];
+        const parent = (ev as { parent_tool_use_id?: unknown }).parent_tool_use_id;
+        if (typeof parent === "string" && stoppedScopes.has(parent)) {
+          // a stopped sub-agent's own sub-agents stop with it
+          for (const b of list) if (b.type === "tool_use") stoppedScopes.add(String(b.id));
+          return true;
+        }
+        const task = taskOf(ev);
+        if (task && stoppedTasks.has(task.task_id)) return true;
+        // the stopped call's own recorded result: a stop already sent one
+        return (
+          ev.type === "user" && list.some((b) => b.type === "tool_result" && stoppedScopes.has(String(b.tool_use_id)))
+        );
+      };
+
       let rec: Recording | null = null;
+      let init: SystemInitEvent | null = null;
 
       async function* play(): AsyncGenerator<AgentEvent> {
-        let i = 0;
+        // a resumed session plays on from the turns it already took, in the recording it started with
+        let i = options.resume?.turns ?? 0;
         for await (const msg of input as AsyncIterable<SDKUserMessage>) {
           abort = new AbortController();
           interrupted = false;
@@ -90,25 +145,41 @@ export function fakeRuntime(
               : Array.isArray(c)
                 ? c.map((b) => ("text" in b ? String(b.text) : "")).join(" ")
                 : "";
-          rec ??= pick(text);
+          rec ??= pick(options.resume?.firstText || text);
           const turn = rec.turns[i++] ?? synthetic();
           let last = turn[0]?._t ?? 0;
           let skipToResult = false;
           for (const ev of turn) {
             if (interrupted) break;
             if (skipToResult && ev.type !== "result") continue;
+            // a stopped task's work takes no time: the clock moves past it without waiting
+            if (skipped(ev)) {
+              last = ev._t ?? last;
+              continue;
+            }
             const t = ev._t ?? last;
             await sleep((t - last) / speed);
             last = t;
+            yield* injected.splice(0);
             if (interrupted) break;
+            if (skipped(ev)) continue;
+            const task = taskOf(ev);
+            if (task?.subtype === "task_started" && task.tool_use_id) taskScope.set(task.task_id, task.tool_use_id);
+            if (task?.subtype === "task_notification") finished.add(task.task_id);
+            if (isArgus(ev)) {
+              if (ev.subtype === "control_request") await elicit(ev);
+              continue;
+            }
+            if (ev.type === "system" && ev.subtype === "init") init = ev as SystemInitEvent;
             // like the SDK: the call arrives first, then the agent waits on the user for it
+            track(ev);
             yield strip(ev);
             if (ev.type === "assistant") {
               const denied = await askFor(ev);
               if (denied) {
                 yield denied;
                 skipToResult = true;
-              }
+              } else saveToolkits(ev);
             }
           }
           if (interrupted)
@@ -157,6 +228,37 @@ export function fakeRuntime(
         return null;
       }
 
+      async function elicit(req: ArgusControlRequest): Promise<void> {
+        const m = req.meta ?? {};
+        await onElicitation(
+          {
+            serverName: String(m.serverName ?? "server"),
+            message: String(m.message ?? ""),
+            ...(m.mode ? { mode: m.mode } : {}),
+            ...(m.url ? { url: m.url } : {}),
+            ...(m.elicitationId ? { elicitationId: m.elicitationId } : {}),
+            ...(m.requestedSchema ? { requestedSchema: m.requestedSchema } : {}),
+            ...(m.title ? { title: m.title } : {}),
+          } as Parameters<typeof onElicitation>[0],
+          { signal: abort.signal } as Parameters<typeof onElicitation>[1],
+        );
+      }
+
+      /** An approved save_toolkit call saves for real, like the argus server would. */
+      function saveToolkits(ev: AgentEvent): void {
+        const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
+        if (!Array.isArray(blocks)) return;
+        for (const b of blocks) {
+          if (b.type !== "tool_use" || b.name !== SAVE_TOOLKIT_TOOL) continue;
+          const i = (b.input ?? {}) as { entries?: unknown; replace?: boolean };
+          try {
+            options.argus?.saveToolkit?.(i.entries, !!i.replace);
+          } catch (err) {
+            console.warn(`fake runtime: recorded toolkit not saved: ${(err as Error).message}`);
+          }
+        }
+      }
+
       return {
         messages: play(),
         interrupt: async () => {
@@ -164,8 +266,47 @@ export function fakeRuntime(
           abort.abort();
         },
         setPermissionMode: async () => {},
+        stopTask: async (taskId: string) => {
+          const scope = taskScope.get(taskId);
+          if (!scope || finished.has(taskId) || stoppedTasks.has(taskId)) return;
+          stoppedTasks.add(taskId);
+          stoppedScopes.add(scope);
+          finished.add(taskId);
+          injected.push({
+            type: "system",
+            subtype: "task_notification",
+            task_id: taskId,
+            tool_use_id: scope,
+            status: "stopped",
+            output_file: "",
+            summary: "Stopped by the user.",
+          });
+          // a foreground sub-agent's call returns once it is stopped; a background one already returned
+          if (!answered.has(scope))
+            injected.push({
+              type: "user",
+              parent_tool_use_id: parentOf.get(scope) ?? null,
+              message: {
+                role: "user",
+                content: [
+                  { type: "tool_result", tool_use_id: scope, is_error: true, content: "The user stopped this agent." },
+                ],
+              },
+            });
+          wake?.();
+        },
         setModel: async () => {},
         supportedModels: async () => FAKE_MODELS,
+        capabilities: async (): Promise<LiveCapabilities> => ({
+          mcpServers: (init?.mcp_servers ?? []).map((s) => ({
+            ...s,
+            tools: (init?.tools ?? [])
+              .filter((t) => t.startsWith(`mcp__${s.name}__`))
+              .map((t) => ({ name: t.slice(`mcp__${s.name}__`.length) })),
+          })),
+          commands: (init?.slash_commands ?? []).map((name) => ({ name, description: "" })),
+          agents: (init?.agents ?? []).map((name) => ({ name, description: "" })),
+        }),
         close: () => {
           interrupted = true;
           abort.abort();
@@ -199,4 +340,15 @@ function synthetic(): AgentEvent[] {
       result: "The fake runtime has no more recorded turns to play.",
     },
   ];
+}
+
+/** The task fields of a system/task_* message, or null. */
+function taskOf(ev: AgentEvent): { subtype: string; task_id: string; tool_use_id?: string } | null {
+  const e = ev as { type?: string; subtype?: unknown; task_id?: unknown; tool_use_id?: unknown };
+  if (e.type !== "system" || typeof e.subtype !== "string" || typeof e.task_id !== "string") return null;
+  return {
+    subtype: e.subtype,
+    task_id: e.task_id,
+    ...(typeof e.tool_use_id === "string" ? { tool_use_id: e.tool_use_id } : {}),
+  };
 }

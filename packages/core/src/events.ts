@@ -27,6 +27,8 @@ interface Stamped {
   thread?: string;
 }
 
+import type { ToolkitEntry } from "./toolkit.ts";
+
 // ---------- Argus events ----------
 
 export const PROTOCOL_VERSION = 2;
@@ -201,11 +203,75 @@ export interface ArgusConsultReply extends Stamped {
  * A model call's final output token count. The SDK only reports it in its partial-message stream, which the
  * bridge does not record; this is the one number it keeps from it. `message` is the assistant message id.
  */
+/** A session's name and tags, set from the session list. The latest one wins. */
+export interface ArgusMeta extends Stamped {
+  type: "argus";
+  subtype: "meta";
+  title?: string;
+  tags?: string[];
+}
+/**
+ * The answer as it is being typed: the text so far of the model call that is streaming. Sent live only, never
+ * recorded (no seq), and replaced by the finished message when it arrives.
+ */
+export interface ArgusPartial extends Stamped {
+  type: "argus";
+  subtype: "partial";
+  message: string;
+  text: string;
+}
+/**
+ * Where a resumed or forked session picks up: the recording it continues, and each agent's SDK session id.
+ * Emitted at the start of the resumed recording.
+ */
+export interface ArgusResumed extends Stamped {
+  type: "argus";
+  subtype: "resumed";
+  from: string;
+  fork: boolean;
+  /** a fork's work folder (its original's), so the SDK can find the sessions it forked */
+  work?: string;
+}
+
 export interface ArgusUsage extends Stamped {
   type: "argus";
   subtype: "usage";
   message: string;
   output: number;
+}
+
+/**
+ * The toolkit in force: how to draw MCP, connector and skill calls. Emitted when a session starts and whenever
+ * the toolkit files change (after `/setup` saves one), so recordings replay with the toolkit they were made with.
+ */
+export interface ArgusToolkit extends Stamped {
+  type: "argus";
+  subtype: "toolkit";
+  entries: ToolkitEntry[];
+  /** where it was loaded from, for display */
+  files?: string[];
+}
+
+/** A recorded session, as the bridge lists it (`GET /api/sessions`). */
+export interface SessionSummary {
+  id: string;
+  title: string;
+  tags: string[];
+  /** ISO time it was created, and epoch ms of its last event */
+  created: string;
+  updated: number;
+  turns: number;
+  costUsd: number;
+  agents: string[];
+  /** whether any agent has an SDK session to resume */
+  resumable: boolean;
+  /** the session it was forked from */
+  forkedFrom?: string;
+  /** the work folder its agents ran in (a fork shares its original's) */
+  work: string;
+  runtime?: string;
+  open?: boolean;
+  status?: SessionStatus;
 }
 
 /** The agent single-agent recordings belong to. */
@@ -232,7 +298,11 @@ export type ArgusEvent =
   | ArgusRoster
   | ArgusConsult
   | ArgusConsultReply
-  | ArgusUsage;
+  | ArgusUsage
+  | ArgusToolkit
+  | ArgusMeta
+  | ArgusPartial
+  | ArgusResumed;
 
 // ---------- SDK messages (the subset the adapter reads; everything else passes through as OtherEvent) ----------
 
@@ -247,6 +317,8 @@ export interface SystemInitEvent extends Stamped {
   mcp_servers?: { name: string; status: string; source?: string }[];
   skills?: string[];
   slash_commands?: string[];
+  agents?: string[];
+  plugins?: { name: string; path?: string }[];
 }
 export interface MessageEvent extends Stamped {
   type: "assistant" | "user";

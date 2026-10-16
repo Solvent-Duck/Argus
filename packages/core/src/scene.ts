@@ -2,6 +2,8 @@
 // Each user turn is a horizontal band, stacked top to bottom. Lanes line up across bands:
 //   gather (searches, then sources read) · weigh (claims, research lens only) · act (tool calls) · results (figures)
 // Within a band everything is append-only, so nothing jumps when new work arrives.
+// A sub-agent's call card is a frame: everything the sub-agent does is laid out inside it, nested to any depth,
+// and a frame can collapse to its card. Frames make the act lane as wide as its widest frame.
 // SceneBuilder caches each band's nodes by the turn's revision counter, so unchanged bands keep their node
 // objects (renderers can skip them) and only the active band is rebuilt.
 // Renderers (DOM today, possibly WebGL later) consume `Scene` and never touch RunState.
@@ -17,6 +19,7 @@ import {
   type StanceTally,
   type Status,
   stanceTally,
+  type TaskStatus,
   type VisualTrace,
   visualTrace,
   type Work,
@@ -58,6 +61,35 @@ export const LANE: Record<LaneName, { width: number; pitch: number; maxCols: num
 /** A lane splits into another column for every this much stacked height, up to its maxCols. */
 export const COLUMN_TARGET = 560;
 export const LANE_GAP = 90;
+
+/** Frame geometry: the sub-agent's card on top, its work below, inset by `pad`. */
+export const FRAME = { head: 66, pad: 12, gap: 10, bottom: 12 } as const;
+/** Width of a search pill with its five columns of result dots. */
+const QUERY_W = WIDTH.pill + 12 + 4 * 17 + 9;
+
+/** What a sub-agent frame shows beyond its call card. */
+export interface FrameInfo {
+  collapsed: boolean;
+  /** 1 for a sub-agent of the main agent */
+  depth: number;
+  status: TaskStatus;
+  background: boolean;
+  /** direct children: searches, sources and calls inside it */
+  children: number;
+  usage?: { tokens: number; toolUses: number; durationMs: number };
+  lastTool?: string;
+  summary?: string;
+  taskId?: string;
+}
+
+export interface SceneOptions {
+  /** frames the user expanded (true) or collapsed (false), by node id; others follow the default */
+  frames?: ReadonlyMap<string, boolean>;
+}
+
+/** Frames start expanded for direct sub-agents and while running; finished nested ones start collapsed. */
+export const frameExpandedByDefault = (depth: number, status: TaskStatus): boolean =>
+  depth <= 1 || status === "running";
 
 /** Splits stacked heights into at most `k` contiguous columns, minimising the tallest. Returns column starts. */
 export function balanceColumns(heights: readonly number[], k: number): number[] {
@@ -116,8 +148,8 @@ export type SceneNode = Base &
         model: string;
         elapsedMs: number | null;
         turns: number;
-        /** output tokens over the run, and the latest context size */
-        usage: { output: number; context: number };
+        /** output tokens over the run, the latest context size, and the cost so far */
+        usage: { output: number; context: number; costUsd: number };
       }
     | { type: "colhead"; label: string }
     | { type: "turn"; n: number; text: string; current: boolean }
@@ -137,11 +169,18 @@ export type SceneNode = Base &
         status: Status;
         server?: string;
         extra?: CallExtra;
+        /** icon name from a toolkit entry */
+        icon?: string;
         permission?: Work["permission"];
         /** control id the agent is waiting on for this call */
         waiting?: string;
         elapsedS?: number;
+        /** set on a sub-agent's card: it is a frame, and its rect covers everything inside */
+        frame?: FrameInfo;
+        /** hooks that ran around the call */
+        hooks?: Work["hooks"];
       }
+    | { type: "marker"; kind: "compact"; text: string }
     | { type: "figure"; label: string; value: string; trace: FigureTrace }
     | {
         type: "attachment";
@@ -180,8 +219,8 @@ export interface Scene {
   bounds: Bounds;
   /** turn bands, top to bottom */
   bands: { turn: number; y: number; h: number }[];
-  /** x origin and column count of each lane, widest band wins */
-  lanes: Record<LaneName, { x: number; cols: number }>;
+  /** x origin, column count and width of each lane, widest band wins */
+  lanes: Record<LaneName, { x: number; cols: number; w: number }>;
   /** the area of active work: the cursor's lane, near the cursor, within its turn. The whole run when idle. */
   focus: Bounds;
 }
@@ -262,6 +301,7 @@ interface BandItems {
   figures: RunState["figures"];
   visuals: RunState["visuals"];
   attachments: RunState["attachments"];
+  markers: RunState["markers"];
 }
 
 const HEADS = [
@@ -277,14 +317,15 @@ const HEADS = [
 interface BandPlan {
   placed: { lane: LaneName | null; node: SceneNode }[];
   cols: Record<LaneName, number>;
-  /** widest card in the results lane */
-  widest: number;
+  /** how wide each lane's columns span in this band */
+  extent: Record<LaneName, number>;
   h: number;
 }
 
-/** One stacked item in a lane: a card plus anything drawn with it (dots, an extract). */
+/** One stacked item in a lane: a card plus anything drawn with it (dots, an extract, a frame's contents). */
 interface Unit {
   h: number;
+  w: number;
   emit: (x: number, y: number) => void;
 }
 const UNIT_GAP: Record<LaneName, number> = { inputs: 12, search: 0, read: 12, weigh: 20, act: 14, results: 14 };
@@ -296,15 +337,16 @@ export class SceneBuilder {
     this.cache.clear();
   }
 
-  build(S: RunState, vt: number): Scene {
+  build(S: RunState, vt: number, opts: SceneOptions = {}): Scene {
     const multi = S.turns > 1;
+    const framesKey = opts.frames ? [...opts.frames].map(([k, v]) => `${k}:${+v}`).join(",") : "";
 
     // bucket items by turn
     const buckets = new Map<number, BandItems>();
     const bucket = (t: number) => {
       let b = buckets.get(t);
       if (!b) {
-        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [], attachments: [] };
+        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [], attachments: [], markers: [] };
         buckets.set(t, b);
       }
       return b;
@@ -316,6 +358,7 @@ export class SceneBuilder {
     for (const f of S.figures) bucket(f.turn).figures.push(f);
     for (const v of S.visuals) bucket(v.turn).visuals.push(v);
     for (const a of S.attachments) bucket(a.turn).attachments.push(a);
+    for (const m of S.markers) bucket(m.turn).markers.push(m);
     const turns = [
       ...new Set([...buckets.keys(), ...(multi ? Array.from({ length: S.turns }, (_, i) => i + 1) : [])]),
     ].sort((a, b) => a - b);
@@ -336,11 +379,12 @@ export class SceneBuilder {
         figures: [],
         visuals: [],
         attachments: [],
+        markers: [],
       };
-      const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}`;
+      const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}|${framesKey}`;
       let entry = this.cache.get(turn);
       if (!entry || entry.key !== key) {
-        entry = { key, plan: this.planBand(S, turn, items, y, multi), originsKey: "", nodes: [] };
+        entry = { key, plan: this.planBand(S, turn, items, y, multi, opts), originsKey: "", nodes: [] };
         this.cache.set(turn, entry);
       }
       plans.push({ turn, y, entry });
@@ -352,10 +396,9 @@ export class SceneBuilder {
     let x = 0;
     for (const lane of LANE_ORDER) {
       const cols = Math.max(0, ...plans.map((p) => p.entry.plan.cols[lane]));
-      lanes[lane] = { x, cols };
-      const width =
-        lane === "results" ? Math.max(LANE.results.width, ...plans.map((p) => p.entry.plan.widest)) : LANE[lane].width;
-      if (cols) x += (cols - 1) * LANE[lane].pitch + width + LANE_GAP;
+      const w = Math.max(0, ...plans.map((p) => p.entry.plan.extent[lane]));
+      lanes[lane] = { x, cols, w };
+      if (cols) x += w + LANE_GAP;
     }
     const originsKey = LANE_ORDER.map((l) => lanes[l].x).join(",");
 
@@ -386,7 +429,7 @@ export class SceneBuilder {
       model: S.model,
       elapsedMs: S.phase === "done" && S.endedAt != null ? S.endedAt - S.startedAt : null,
       turns: S.turns,
-      usage: { output: S.tokens.output, context: S.tokens.context },
+      usage: { output: S.tokens.output, context: S.tokens.context, costUsd: S.costUsd },
     });
     for (const [id, lane, label] of HEADS)
       if (lanes[lane].cols)
@@ -409,9 +452,17 @@ export class SceneBuilder {
     };
   }
 
-  private planBand(S: RunState, turn: number, items: BandItems, y0: number, multi: boolean): BandPlan {
+  private planBand(
+    S: RunState,
+    turn: number,
+    items: BandItems,
+    y0: number,
+    multi: boolean,
+    opts: SceneOptions,
+  ): BandPlan {
     const placed: BandPlan["placed"] = [];
     const cols: BandPlan["cols"] = { inputs: 0, search: 0, read: 0, weigh: 0, act: 0, results: 0 };
+    const extent: BandPlan["extent"] = { inputs: 0, search: 0, read: 0, weigh: 0, act: 0, results: 0 };
     let lane: LaneName | null = null;
     const add = (n: Unplaced, r: Rect) => placed.push({ lane, node: { ...r, turn, ...n } as SceneNode });
     let top = y0;
@@ -431,14 +482,17 @@ export class SceneBuilder {
       top = y0 + TURN_HEAD;
     }
     let bottom = top;
-    /** widest card in the results lane (visuals vary in width) */
-    let widest = 0;
 
-    /** Lays a lane's units into balanced columns and records how many it used. */
+    /**
+     * Lays a lane's units into balanced columns and records how many it used and how wide they span. A lane with
+     * wider units than usual (frames, visuals) spaces its columns to fit them.
+     */
     const flow = (name: LaneName, units: Unit[]) => {
       if (!units.length) return;
       lane = name;
       const gap = UNIT_GAP[name];
+      const width = Math.max(LANE[name].width, ...units.map((u) => u.w));
+      const pitch = Math.max(LANE[name].pitch, width + (LANE[name].pitch - LANE[name].width));
       const heights = units.map((u) => u.h + gap);
       const total = heights.reduce((a, b) => a + b, 0);
       const k = Math.min(LANE[name].maxCols, Math.max(1, Math.ceil(total / COLUMN_TARGET)), units.length);
@@ -450,12 +504,182 @@ export class SceneBuilder {
           col++;
           y = top;
         }
-        u.emit(col * LANE[name].pitch, y);
+        u.emit(col * pitch, y);
         y += u.h + gap;
         bottom = Math.max(bottom, y - gap);
       });
       cols[name] = col + 1;
+      extent[name] = col * pitch + width;
     };
+
+    // Sub-agent work goes inside its frame: everything whose scope is an agent call in this band.
+    const frameIds = new Set(items.work.filter((w) => w.kind === "agent").map((w) => w.toolId));
+    const framed = (scope: string) => scope !== "main" && frameIds.has(scope);
+    const kids = new Map<string, { t: number; unit: () => Unit }[]>();
+    const adopt = (scope: string, t: number, unit: () => Unit) => {
+      const list = kids.get(scope) ?? [];
+      list.push({ t, unit });
+      kids.set(scope, list);
+    };
+
+    const queryUnit = (q: RunState["queries"][number]): Unit => {
+      const folded = isFolded(S, turn, q.status, q.doneT);
+      return {
+        h: folded ? 62 : 76,
+        w: QUERY_W,
+        emit: (x, y) => {
+          add(
+            {
+              id: q.id,
+              type: "query",
+              urls: q.results.map((r) => r.url),
+              toolIds: [q.toolId],
+              scope: q.scope,
+              label: q.label,
+              status: q.status,
+              tool: q.tool,
+            },
+            { x, y, w: WIDTH.pill, h: 30 },
+          );
+          const read = q.results.filter((r) => S.srcByUrl.get(r.url)?.read);
+          q.results.forEach((r, i) => {
+            const isRead = !!S.srcByUrl.get(r.url)?.read;
+            const k = read.indexOf(r);
+            const rect = folded
+              ? { x: x + WIDTH.pill + 10 + Math.max(k, 0) * 12, y: y + 11, w: 9, h: 9 }
+              : { x: x + WIDTH.pill + 12 + (i % 5) * 17, y: y + 2 + Math.floor(i / 5) * 17, w: 9, h: 9 };
+            add(
+              {
+                id: r.id,
+                type: "dot",
+                from: q.id,
+                urls: [r.url],
+                read: isRead,
+                gone: folded && !isRead,
+                title: `${r.title} · ${domainOf(r.url)}`,
+              },
+              rect,
+            );
+          });
+          if (q.status !== "pending")
+            add(
+              {
+                id: `${q.id}:count`,
+                type: "qcount",
+                urls: [],
+                results: q.results.length,
+                read: read.length,
+                ...(q.tokens ? { tokens: q.tokens } : {}),
+                summary: q.summary,
+              },
+              { x: x + 12, y: y + 37, w: 200, h: 12 },
+            );
+        },
+      };
+    };
+
+    const sourceUnit = (s: RunState["sources"][number]): Unit => ({
+      h: s.extract ? 92 : 54,
+      w: WIDTH.src,
+      emit: (x, y) => {
+        add(
+          {
+            id: s.id,
+            type: "source",
+            from: s.fromDot ?? "cursor",
+            urls: [s.url],
+            toolIds: s.toolIds,
+            scope: s.scope,
+            url: s.url,
+            domain: s.domain,
+            title: s.title,
+            status: s.status,
+            origin: originBadge(s.domain, s.origin),
+            ...(s.tokens ? { tokens: s.tokens } : {}),
+          },
+          { x, y, w: WIDTH.src, h: 54 },
+        );
+        if (s.extract)
+          add(
+            { id: `${s.id}:x`, type: "extract", from: s.id, urls: [s.url], text: s.extract },
+            { x: x + 14, y: y + 58, w: WIDTH.src - 14, h: 34 },
+          );
+      },
+    });
+
+    const callNode = (w: Work, frame?: FrameInfo): Unplaced => ({
+      id: w.id,
+      type: "call",
+      from: "cursor",
+      urls: w.urls ?? [],
+      toolIds: [w.toolId],
+      scope: w.scope,
+      kind: w.kind,
+      tool: w.tool,
+      label: w.label,
+      out: w.out,
+      detail: w.detail,
+      status: w.status,
+      ...(w.server ? { server: w.server } : {}),
+      ...(w.extra ? { extra: w.extra } : {}),
+      ...(w.icon ? { icon: w.icon } : {}),
+      ...(w.permission ? { permission: w.permission } : {}),
+      ...(w.waiting ? { waiting: w.waiting } : {}),
+      ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
+      ...(w.tokens ? { tokens: w.tokens } : {}),
+      ...(w.hooks?.length ? { hooks: w.hooks } : {}),
+      ...(frame ? { frame } : {}),
+    });
+
+    const callUnit = (w: Work): Unit => {
+      if (w.kind === "agent") return frameUnit(w);
+      const h = callHeight(w);
+      return { h, w: WIDTH.call, emit: (x, y) => add(callNode(w), { x, y, w: WIDTH.call, h }) };
+    };
+
+    /** A sub-agent's frame: its card, then its work stacked inside in arrival order, nested frames included. */
+    const frameUnit = (w: Work): Unit => {
+      const task = S.tasks.get(w.toolId);
+      const children = (kids.get(w.toolId) ?? []).sort((a, b) => a.t - b.t);
+      const depth = task?.depth ?? 1;
+      const status: TaskStatus =
+        task?.status ?? (w.status === "pending" ? "running" : w.status === "failed" ? "failed" : "completed");
+      const expanded = children.length > 0 && (opts.frames?.get(w.id) ?? frameExpandedByDefault(depth, status));
+      const units = expanded ? children.map((c) => c.unit()) : [];
+      const innerW = Math.max(0, ...units.map((u) => u.w));
+      const width = Math.max(WIDTH.call, innerW + 2 * FRAME.pad);
+      const h = units.length
+        ? FRAME.head + units.reduce((a, u) => a + u.h + FRAME.gap, 0) - FRAME.gap + FRAME.bottom
+        : FRAME.head;
+      const frame: FrameInfo = {
+        collapsed: !expanded,
+        depth,
+        status,
+        background: !!task?.background,
+        children: children.length,
+        ...(task?.usage ? { usage: task.usage } : {}),
+        ...(task?.lastTool ? { lastTool: task.lastTool } : {}),
+        ...(task?.summary ? { summary: task.summary } : {}),
+        ...(task?.taskId ? { taskId: task.taskId } : {}),
+      };
+      return {
+        h,
+        w: width,
+        emit: (x, y) => {
+          add(callNode(w, frame), { x, y, w: width, h });
+          let cy = y + FRAME.head;
+          for (const u of units) {
+            u.emit(x + FRAME.pad, cy);
+            cy += u.h + FRAME.gap;
+          }
+        },
+      };
+    };
+
+    // children of frames, keyed by the frame they sit in
+    for (const q of items.queries) if (framed(q.scope)) adopt(q.scope, q.t, () => queryUnit(q));
+    for (const s of items.sources) if (framed(s.scope)) adopt(s.scope, s.t ?? 0, () => sourceUnit(s));
+    for (const w of items.work) if (framed(w.scope)) adopt(w.scope, w.t, () => callUnit(w));
 
     // inputs: files the user attached to this turn
     flow(
@@ -464,6 +688,7 @@ export class SceneBuilder {
         const h = a.kind === "image" ? 118 : 46;
         return {
           h,
+          w: LANE.inputs.width,
           emit: (x: number, y: number) =>
             add(
               {
@@ -485,101 +710,17 @@ export class SceneBuilder {
     );
 
     // gather: searches, each with its result dots. A finished search folds once a later claim is declared.
-    flow(
-      "search",
-      items.queries.map((q) => {
-        const folded = isFolded(S, turn, q.status, q.doneT);
-        return {
-          h: folded ? 62 : 76,
-          emit: (x, y) => {
-            add(
-              {
-                id: q.id,
-                type: "query",
-                urls: q.results.map((r) => r.url),
-                toolIds: [q.toolId],
-                scope: q.scope,
-                label: q.label,
-                status: q.status,
-                tool: q.tool,
-              },
-              { x, y, w: WIDTH.pill, h: 30 },
-            );
-            const read = q.results.filter((r) => S.srcByUrl.get(r.url)?.read);
-            q.results.forEach((r, i) => {
-              const isRead = !!S.srcByUrl.get(r.url)?.read;
-              const k = read.indexOf(r);
-              const rect = folded
-                ? { x: x + WIDTH.pill + 10 + Math.max(k, 0) * 12, y: y + 11, w: 9, h: 9 }
-                : { x: x + WIDTH.pill + 12 + (i % 5) * 17, y: y + 2 + Math.floor(i / 5) * 17, w: 9, h: 9 };
-              add(
-                {
-                  id: r.id,
-                  type: "dot",
-                  from: q.id,
-                  urls: [r.url],
-                  read: isRead,
-                  gone: folded && !isRead,
-                  title: `${r.title} · ${domainOf(r.url)}`,
-                },
-                rect,
-              );
-            });
-            if (q.status !== "pending")
-              add(
-                {
-                  id: `${q.id}:count`,
-                  type: "qcount",
-                  urls: [],
-                  results: q.results.length,
-                  read: read.length,
-                  ...(q.tokens ? { tokens: q.tokens } : {}),
-                  summary: q.summary,
-                },
-                { x: x + 12, y: y + 37, w: 200, h: 12 },
-              );
-          },
-        };
-      }),
-    );
+    flow("search", items.queries.filter((q) => !framed(q.scope)).map(queryUnit));
 
     // gather: sources read, in reading order
-    flow(
-      "read",
-      items.sources.map((s) => ({
-        h: s.extract ? 92 : 54,
-        emit: (x, y) => {
-          add(
-            {
-              id: s.id,
-              type: "source",
-              from: s.fromDot ?? "cursor",
-              urls: [s.url],
-              toolIds: s.toolIds,
-              scope: s.scope,
-              url: s.url,
-              domain: s.domain,
-              title: s.title,
-              status: s.status,
-              origin: originBadge(s.domain, s.origin),
-              ...(s.tokens ? { tokens: s.tokens } : {}),
-            },
-            { x, y, w: WIDTH.src, h: 54 },
-          );
-          if (s.extract)
-            add(
-              { id: `${s.id}:x`, type: "extract", from: s.id, urls: [s.url], text: s.extract },
-              { x: x + 14, y: y + 58, w: WIDTH.src - 14, h: 34 },
-            );
-        },
-      })),
-    );
+    flow("read", items.sources.filter((s) => !framed(s.scope)).map(sourceUnit));
 
     // weigh: claims
     flow(
       "weigh",
       items.axes.map((a) => ({
         h: 104,
+        w: WIDTH.axis,
         emit: (x, y) => {
           const tally = stanceTally(S, a.text);
           add(
@@ -590,39 +731,24 @@ export class SceneBuilder {
       })),
     );
 
-    // act: tool calls, in arrival order
+    // act: tool calls in arrival order; a sub-agent's call is a frame holding its work
+    // compaction dividers sit between the calls, where the context was compacted
     flow(
       "act",
-      items.work.map((w) => {
-        const h = callHeight(w);
-        return {
-          h,
-          emit: (x, y) =>
-            add(
-              {
-                id: w.id,
-                type: "call",
-                from: "cursor",
-                urls: [],
-                toolIds: [w.toolId],
-                scope: w.scope,
-                kind: w.kind,
-                tool: w.tool,
-                label: w.label,
-                out: w.out,
-                detail: w.detail,
-                status: w.status,
-                ...(w.server ? { server: w.server } : {}),
-                ...(w.extra ? { extra: w.extra } : {}),
-                ...(w.permission ? { permission: w.permission } : {}),
-                ...(w.waiting ? { waiting: w.waiting } : {}),
-                ...(w.elapsedS !== undefined ? { elapsedS: w.elapsedS } : {}),
-                ...(w.tokens ? { tokens: w.tokens } : {}),
-              },
-              { x, y, w: WIDTH.call, h },
-            ),
-        };
-      }),
+      [
+        ...items.work.filter((w) => !framed(w.scope)).map((w) => ({ t: w.t, unit: () => callUnit(w) })),
+        ...items.markers.map((m) => ({
+          t: m.t,
+          unit: (): Unit => ({
+            h: 22,
+            w: WIDTH.call,
+            emit: (x, y) =>
+              add({ id: m.id, type: "marker", urls: [], kind: m.kind, text: m.text }, { x, y, w: WIDTH.call, h: 22 }),
+          }),
+        })),
+      ]
+        .sort((a, b) => a.t - b.t)
+        .map((x) => x.unit()),
     );
 
     // results: key figures and presented visuals, one linear column in arrival order
@@ -630,6 +756,7 @@ export class SceneBuilder {
       ...items.figures.map((f) => ({
         t: f.t,
         h: figureHeight(f.value),
+        w: WIDTH.figure,
         emit: (x: number, y: number) => {
           const trace = figureTrace(S, f);
           add(
@@ -648,10 +775,10 @@ export class SceneBuilder {
       })),
       ...items.visuals.map((sv) => {
         const size = visualSize(sv.visual);
-        widest = Math.max(widest, size.w);
         return {
           t: sv.t,
           h: size.h,
+          w: size.w,
           emit: (x: number, y: number) => {
             const trace = visualTrace(S, sv);
             add(
@@ -672,7 +799,7 @@ export class SceneBuilder {
     ].sort((a, b) => a.t - b.t);
     flow("results", results);
 
-    return { placed, cols, widest, h: Math.max(bottom - y0, multi ? TURN_HEAD : 0) };
+    return { placed, cols, extent, h: Math.max(bottom - y0, multi ? TURN_HEAD : 0) };
   }
 
   /** Thoughts: a bubble while fresh, then a small mark beside what the agent was doing. */
@@ -709,8 +836,8 @@ export class SceneBuilder {
 }
 
 /** Builds a scene from scratch. Long-lived renderers should keep a SceneBuilder to reuse unchanged bands. */
-export function buildScene(S: RunState, vt: number): Scene {
-  return new SceneBuilder().build(S, vt);
+export function buildScene(S: RunState, vt: number, opts?: SceneOptions): Scene {
+  return new SceneBuilder().build(S, vt, opts);
 }
 
 function contentBounds(nodes: SceneNode[], S: RunState): Bounds {
@@ -788,8 +915,8 @@ export function focusBounds(
   let lane = used[0];
   for (const l of used) if (cursor.x >= lanes[l].x) lane = l;
   if (!lane) return bounds;
-  const { x, cols } = lanes[lane];
-  const x1 = lane === "results" ? bounds.x1 : x + (cols - 1) * LANE[lane].pitch + LANE[lane].width;
+  const { x, w } = lanes[lane];
+  const x1 = lane === "results" ? bounds.x1 : x + w;
   const band = bands.find((b) => cursor.y >= b.y && cursor.y <= b.y + b.h) ?? bands.at(-1);
   const top = Math.max(band?.y ?? bounds.y0, cursor.y - FOCUS_REACH);
   const bottom = Math.min(band ? band.y + band.h : bounds.y1, cursor.y + FOCUS_REACH);

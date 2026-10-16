@@ -1,10 +1,12 @@
-import type { CallKind, SceneNode } from "@argus/core";
+import type { CallKind, FrameInfo, SceneNode } from "@argus/core";
 import { memo, useLayoutEffect, useRef } from "react";
 import { agentName } from "../chat/agents.ts";
 import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
-import { selectAgent } from "../engine/player.ts";
+import { api } from "../engine/api.ts";
+import { selectAgent, setFrame } from "../engine/player.ts";
+import { set, useApp } from "../engine/store.ts";
 import { VisualNode } from "../visuals/VisualNode.tsx";
-import { Glyph, type GlyphName } from "./glyphs.tsx";
+import { Glyph, type GlyphName, toolkitGlyph } from "./glyphs.tsx";
 
 export interface Point {
   x: number;
@@ -28,9 +30,11 @@ function classFor(n: SceneNode): string {
     case "source":
       return `source ${n.status}`;
     case "call":
-      return `call${n.waiting ? " gate" : ""} k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}`;
+      return `call${n.waiting ? " gate" : ""} k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}${n.frame ? ` frame task-${n.frame.status}${n.frame.collapsed ? " collapsed" : ""}${n.frame.background ? " bg" : ""} depth-${Math.min(n.frame.depth, 3)}` : ""}`;
     case "turn":
       return `turnhead${n.current ? " current" : ""}`;
+    case "marker":
+      return `marker k-${n.kind}`;
     case "attachment":
       return `attachment k-${n.kind}`;
     case "figure":
@@ -104,12 +108,13 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
     <span className="tag wait">waiting for you</span>
   ) : n.permission === "denied" ? (
     <span className="tag no">denied</span>
-  ) : n.kind === "effect" ? (
-    <span className="tag">changes files</span>
-  ) : n.kind === "integration" && n.server ? (
-    <span className="tag" title={n.server}>
+  ) : n.server && n.server !== "argus" ? (
+    // an MCP or connector call keeps its server's name whatever kind a toolkit gives it
+    <span className={`tag${n.kind === "effect" ? " fx" : ""}`} title={n.server}>
       {connectorName(n.server)}
     </span>
+  ) : n.kind === "effect" ? (
+    <span className="tag">changes files</span>
   ) : n.kind === "skill" ? (
     <span className="tag">skill</span>
   ) : n.kind === "agent" ? (
@@ -120,12 +125,13 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
   return (
     <>
       <div className="top">
-        <Glyph name={CALL_GLYPH[n.kind]} />
+        <Glyph name={toolkitGlyph(n.icon) ?? CALL_GLYPH[n.kind]} />
         <span className="lbl" title={n.label}>
           {n.label}
         </span>
         {badge}
         <Tok n={n.tokens} />
+        {n.hooks?.length ? <HookTicks hooks={n.hooks} /> : null}
       </div>
       {x?.type === "todos" && (
         <ul className="todos">
@@ -181,6 +187,107 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
         )
       )}
     </>
+  );
+}
+
+/** One tick per hook that ran around the call: green when it passed, red when it failed, grey while running. */
+function HookTicks({ hooks }: { hooks: NonNullable<Extract<SceneNode, { type: "call" }>["hooks"]> }) {
+  return (
+    <span className="hooks" title={hooks.map((h) => `${h.event} hook ${h.name}: ${h.outcome ?? "running"}`).join("\n")}>
+      {hooks.map((h, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: hooks are positional
+        <i key={i} className={h.outcome ?? "running"} />
+      ))}
+    </span>
+  );
+}
+
+const seconds = (ms: number) =>
+  ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : `${Math.max(1, Math.round(ms / 1000))}s`;
+const kTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
+const TASK_TAG: Record<FrameInfo["status"], string> = {
+  running: "running",
+  completed: "done",
+  failed: "failed",
+  stopped: "stopped",
+};
+
+/**
+ * A sub-agent as a frame: its card on top (what it was asked, what it is doing or found, its usage), with its own
+ * work laid out below inside the frame's rect. The work is separate nodes; this draws the card and the outline.
+ */
+function FrameBody({ n, frame }: { n: Extract<SceneNode, { type: "call" }>; frame: FrameInfo }) {
+  const session = useApp((s) => s.session);
+  const mode = useApp((s) => s.mode);
+  const agent = useApp((s) => s.agent);
+  const live = mode === "live" && !!session && session.status !== "closed";
+  const running = frame.status === "running";
+  const u = frame.usage;
+  const stats = [
+    u?.toolUses ? `${u.toolUses} tool use${u.toolUses === 1 ? "" : "s"}` : "",
+    u?.tokens ? `${kTokens(u.tokens)} tok` : "",
+    u?.durationMs ? seconds(u.durationMs) : "",
+  ].filter(Boolean);
+  const line = running
+    ? n.waiting
+      ? "waiting for you"
+      : frame.summary || (frame.lastTool ? `using ${frame.lastTool}` : "working…")
+    : frame.summary || n.out || n.detail;
+  const stop = async () => {
+    if (!session || !frame.taskId) return;
+    try {
+      await api.stopTask(session.id, frame.taskId, agent);
+    } catch (err) {
+      set({ notice: `Could not stop that sub-agent: ${(err as Error).message}` });
+    }
+  };
+  const keep = (e: { stopPropagation(): void }) => e.stopPropagation();
+  return (
+    <div className="frame-head">
+      <div className="top">
+        <Glyph name="agent" />
+        <span className="lbl" title={n.label}>
+          {n.label}
+        </span>
+        {frame.background && <span className="tag bg">background</span>}
+        <span className={`tag task ${frame.status}`}>{TASK_TAG[frame.status]}</span>
+      </div>
+      <div className="out" title={line}>
+        {line}
+      </div>
+      <div className="frame-meta">
+        {frame.children > 0 && (
+          <button
+            type="button"
+            className="frame-toggle"
+            aria-expanded={!frame.collapsed}
+            onPointerDown={keep}
+            onClick={(e) => {
+              e.stopPropagation();
+              setFrame(n.id, frame.collapsed);
+            }}
+            title={frame.collapsed ? "Show what this sub-agent did" : "Collapse to its card"}
+          >
+            {frame.collapsed ? "▸" : "▾"} {frame.children} step{frame.children === 1 ? "" : "s"}
+          </button>
+        )}
+        {stats.length > 0 && <span className="frame-stats">{stats.join(" · ")}</span>}
+        {live && running && frame.taskId && (
+          <button
+            type="button"
+            className="frame-stop"
+            onPointerDown={keep}
+            onClick={(e) => {
+              e.stopPropagation();
+              void stop();
+            }}
+            title="Stop this sub-agent"
+          >
+            <Glyph name="stop" /> Stop
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -241,6 +348,14 @@ function Body({ n }: { n: SceneNode }) {
                 <span title="Tokens the agent wrote, and the size of its context at the latest step">
                   {formatTokens(n.usage.output)} tokens out
                   {n.usage.context ? ` · ${formatTokens(n.usage.context)} in context` : ""}
+                </span>
+              </>
+            )}
+            {n.usage.costUsd > 0 && (
+              <>
+                <span className="sep">·</span>
+                <span className="goal-cost" title="What the session has cost so far">
+                  {n.usage.costUsd >= 0.01 ? `$${n.usage.costUsd.toFixed(2)}` : "<$0.01"}
                 </span>
               </>
             )}
@@ -333,7 +448,9 @@ function Body({ n }: { n: SceneNode }) {
       );
     }
     case "call":
-      return <CallBody n={n} />;
+      return n.frame ? <FrameBody n={n} frame={n.frame} /> : <CallBody n={n} />;
+    case "marker":
+      return <span className="marker-text">{n.text}</span>;
     case "attachment":
       return <AttachmentBody n={n} />;
     case "figure":
@@ -408,7 +525,8 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     n.type === "turn" ||
     n.type === "visual" ||
     n.type === "figure" ||
-    n.type === "attachment";
+    n.type === "attachment" ||
+    n.type === "marker";
   return (
     <div
       ref={ref}

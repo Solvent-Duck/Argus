@@ -21,8 +21,14 @@ export interface Config {
   /** use this Claude Code binary instead of the one bundled with the SDK */
   claudePath: string | undefined;
   runsDir: string;
-  /** where the agent library lives (~/.argus by default) */
+  /** where the agent library and the user toolkit live (~/.argus by default) */
   argusHome: string;
+  /** the user toolkit `/setup` saves to: ~/.argus/toolkit.json, or one beside the recordings under --fake */
+  toolkitFile: string;
+  /** the project's toolkit, whose entries win over the user's (argus.toolkit.json in the working folder) */
+  projectToolkit: string;
+  /** the Argus plugin (brings the `setup` skill) */
+  pluginDir: string;
   webDist: string;
   firstPrompt: string;
 }
@@ -53,6 +59,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
   const mode = opt("--permission-mode", env.ARGUS_PERMISSION_MODE || "default") as PermissionMode;
   if (!MODES.includes(mode)) throw new Error(`--permission-mode must be one of ${MODES.join(", ")}`);
   const fake = flag("--fake") || env.ARGUS_RUNTIME === "fake";
+  const runsDir = resolve(opt("--runs-dir", env.ARGUS_RUNS_DIR || join(REPO_ROOT, "runs")));
+  const argusHome = resolve(env.ARGUS_HOME || join(homedir(), ".argus"));
   return {
     port: Number(opt("--port", env.PORT || "8787")),
     host: opt("--host", "127.0.0.1"),
@@ -67,8 +75,14 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     stanceModel: opt("--stance-model", env.ARGUS_STANCE_MODEL || "claude-haiku-5-5"),
     stanceOn: !fake && !flag("--no-stance") && !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
-    runsDir: resolve(opt("--runs-dir", env.ARGUS_RUNS_DIR || join(REPO_ROOT, "runs"))),
-    argusHome: resolve(env.ARGUS_HOME || join(homedir(), ".argus")),
+    runsDir,
+    argusHome,
+    // a replayed /setup must not overwrite the toolkit real sessions use
+    toolkitFile: resolve(
+      env.ARGUS_TOOLKIT || (fake ? join(runsDir, "toolkit.fake.json") : join(argusHome, "toolkit.json")),
+    ),
+    projectToolkit: resolve(env.ARGUS_PROJECT_TOOLKIT || "argus.toolkit.json"),
+    pluginDir: join(REPO_ROOT, "packages/bridge/plugin"),
     webDist: join(REPO_ROOT, "apps/web/dist"),
     firstPrompt,
   };

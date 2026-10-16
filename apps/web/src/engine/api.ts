@@ -7,6 +7,7 @@ import type {
   EffortName,
   PermissionModeName,
   Priority,
+  SessionSummary,
 } from "@argus/core";
 
 let token: Promise<string> | null = null;
@@ -101,7 +102,20 @@ export const api = {
     return r.ok ? r.json() : [];
   },
   interrupt: (id: string, agent?: string) => post(`/api/sessions/${id}/interrupt`, agent ? { agent } : {}),
+  /** Stops a sub-agent or background task by its SDK task id. */
+  stopTask: (id: string, taskId: string, agent?: string) =>
+    post(`/api/sessions/${id}/tasks/${encodeURIComponent(taskId)}/stop`, agent ? { agent } : {}),
   close: (id: string) => post(`/api/sessions/${id}/close`),
+  // ---------- past sessions ----------
+  sessions: async (): Promise<SessionSummary[]> => {
+    const r = await fetch("/api/sessions");
+    return r.ok ? r.json() : [];
+  },
+  resume: (id: string) => post<{ id: string }>(`/api/sessions/${encodeURIComponent(id)}/resume`),
+  fork: (id: string) => post<{ id: string }>(`/api/sessions/${encodeURIComponent(id)}/fork`),
+  setMeta: (id: string, meta: { title?: string; tags?: string[] }) =>
+    post(`/api/sessions/${encodeURIComponent(id)}/meta`, meta),
+  deleteSession: (id: string) => send("DELETE", `/api/sessions/${encodeURIComponent(id)}`),
   respond: (id: string, controlId: string, response: ControlResponse) =>
     post(`/api/sessions/${id}/controls/${controlId}`, { response }),
 };

@@ -2,10 +2,10 @@ import { VISUAL_KINDS, visualKindOfTool, visualToolName } from "@argus/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
-import { ARGUS_SERVER, createArgusServer } from "../src/mcp/argus-server.ts";
+import { ARGUS_READ_ONLY, ARGUS_SERVER, type ArgusHooks, createArgusServer } from "../src/mcp/argus-server.ts";
 
-async function connect() {
-  const server = createArgusServer();
+async function connect(hooks?: ArgusHooks) {
+  const server = createArgusServer(hooks);
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.instance.connect(a), client.connect(b)]);
@@ -23,8 +23,12 @@ const bar = {
 
 describe("argus MCP server", () => {
   it("offers one tool per visual kind, each with an object input schema", async () => {
-    const { tools } = await (await connect()).listTools();
+    const all = (await (await connect()).listTools()).tools;
+    const tools = all.filter((t) => t.name.startsWith("present_"));
     expect(tools.map((t) => t.name).sort()).toEqual(VISUAL_KINDS.map((k) => `present_${k}`).sort());
+    expect(all.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["declare_claim", "cite_figure", "list_capabilities", "save_toolkit"]),
+    );
     for (const t of tools) {
       expect(t.inputSchema.type).toBe("object");
       expect(t.inputSchema).not.toHaveProperty("anyOf");
@@ -36,7 +40,9 @@ describe("argus MCP server", () => {
 
   it("names its tools the way the adapter will see them", async () => {
     const { tools } = await (await connect()).listTools();
-    for (const t of tools) expect(visualKindOfTool(`mcp__${ARGUS_SERVER}__${t.name}`)).not.toBeNull();
+    for (const t of tools.filter((x) => x.name.startsWith("present_")))
+      expect(visualKindOfTool(`mcp__${ARGUS_SERVER}__${t.name}`)).not.toBeNull();
+    expect(ARGUS_READ_ONLY).not.toContain("mcp__argus__save_toolkit");
     expect(visualToolName("bar")).toBe("mcp__argus__present_bar");
   });
 
@@ -67,5 +73,44 @@ describe("argus MCP server", () => {
     const r = await client.callTool({ name: "present_donut", arguments: { id: "d", title: "Mix" } });
     expect(r.isError).toBe(true);
     expect(text(r)).toMatch(/slices/);
+  });
+
+  it("acknowledges claims and figures", async () => {
+    const client = await connect();
+    expect(
+      text(await client.callTool({ name: "declare_claim", arguments: { claim: "Brent stays above $80" } })),
+    ).toMatch(/weigh/);
+    const bad = await client.callTool({ name: "cite_figure", arguments: { label: "Brent" } });
+    expect(bad.isError).toBe(true);
+  });
+
+  it("lists capabilities through the session's hook", async () => {
+    const client = await connect({ capabilities: async () => ({ uncovered: ["mcp__linear__create_issue"] }) });
+    const r = await client.callTool({ name: "list_capabilities", arguments: {} });
+    expect(JSON.parse(text(r))).toEqual({ uncovered: ["mcp__linear__create_issue"] });
+    const none = await (await connect()).callTool({ name: "list_capabilities", arguments: {} });
+    expect(none.isError).toBe(true);
+  });
+
+  it("saves toolkit entries, and sends schema and validation problems back", async () => {
+    const saved: unknown[] = [];
+    const client = await connect({
+      saveToolkit: (entries, replace) => {
+        saved.push({ entries, replace });
+        return { saved: 1, total: 3, file: "/home/.argus/toolkit.json" };
+      },
+    });
+    const entry = { match: "mcp__linear__*", kind: "effect", icon: "ticket", label: "Linear · {input.title}" };
+    const ok = await client.callTool({ name: "save_toolkit", arguments: { entries: [entry] } });
+    expect(ok.isError).toBeFalsy();
+    expect(text(ok)).toMatch(/^Saved 1 entry \(3 in the toolkit\)/);
+    expect(saved).toEqual([{ entries: [{ ...entry }], replace: false }]);
+
+    const bad = await client.callTool({
+      name: "save_toolkit",
+      arguments: { entries: [{ ...entry, icon: "rocket" }] },
+    });
+    expect(bad.isError).toBe(true);
+    expect(saved).toHaveLength(1);
   });
 });

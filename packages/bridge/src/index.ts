@@ -9,7 +9,8 @@
 //         --allow-code (python3)  --allow-write  --no-stance  --stance-model claude-haiku-5-5  --runs-dir ./runs
 //         --fake  --scenario <recording.jsonl>  --speed 2
 // Env:    ANTHROPIC_API_KEY (stance scoring only), ARGUS_CLAUDE_PATH (use your own claude binary), ARGUS_RUNTIME=fake,
-//         ARGUS_MODEL, ARGUS_PERMISSION_MODE, ARGUS_RUNS_DIR, ARGUS_SCENARIO, ARGUS_STANCE_MODEL
+//         ARGUS_MODEL, ARGUS_PERMISSION_MODE, ARGUS_RUNS_DIR, ARGUS_SCENARIO, ARGUS_STANCE_MODEL,
+//         ARGUS_HOME (~/.argus), ARGUS_TOOLKIT (the toolkit /setup saves), ARGUS_PROJECT_TOOLKIT (./argus.toolkit.json)
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -26,6 +27,7 @@ const runtime: Runtime =
     ? fakeRuntime(loadScenarios(cfg.scenario), { speed: cfg.fakeSpeed })
     : (await import("./runtime/sdk.ts")).sdkRuntime;
 const sessions = new SessionManager(cfg, runtime);
+sessions.toolkit.watch();
 
 /** A recording, or a folder of them keyed by file name (the fake runtime picks one by name from the first message). */
 function loadScenarios(path: string) {
@@ -49,6 +51,8 @@ bridge.server.listen(cfg.port, cfg.host, () => {
   );
   console.log(`  stance scoring: ${cfg.stanceOn ? `on (${cfg.stanceModel})` : "off"}`);
   console.log(`  recordings: ${cfg.runsDir}`);
+  const tk = sessions.toolkit;
+  console.log(`  toolkit: ${tk.entries.length} entries${tk.files.length ? ` from ${tk.files.join(", ")}` : ""}`);
   if (cfg.firstPrompt) sessions.create(cfg.firstPrompt);
 });
 

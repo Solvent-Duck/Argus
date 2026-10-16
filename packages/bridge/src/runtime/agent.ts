@@ -3,12 +3,12 @@
 
 import { mkdirSync } from "node:fs";
 import type { PermissionMode, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent, ControlResponse, Priority, SessionStatus } from "@argus/core";
+import type { AgentEvent, ControlResponse, Priority, SessionStatus, SystemInitEvent } from "@argus/core";
 import { buildContent, type StoredAttachment } from "../attachments.ts";
 import { makeCanUseTool, makeOnElicitation } from "../control/callbacks.ts";
 import { PendingControls } from "../control/pending.ts";
 import { InputQueue } from "./input-queue.ts";
-import type { Runtime, RuntimeHandle, SessionOptions } from "./types.ts";
+import type { LiveCapabilities, Runtime, RuntimeHandle, SessionOptions } from "./types.ts";
 
 export class AgentRunner {
   /** the agent's id in the workspace; prefixes its control and queue ids */
@@ -16,6 +16,8 @@ export class AgentRunner {
   status: SessionStatus = "starting";
   /** the SDK's own session id, from system/init; what `resume` takes */
   sdkSessionId: string | null = null;
+  /** the latest system/init: tools, servers, skills, commands, agents, plugins */
+  init: SystemInitEvent | null = null;
   private turns = 0;
   private sink: (ev: AgentEvent) => void;
   private input = new InputQueue<SDKUserMessage>();
@@ -29,10 +31,24 @@ export class AgentRunner {
   private cwd: string;
   private queued = 0;
 
-  constructor(id: string, runtime: Runtime, options: SessionOptions, sink: (ev: AgentEvent) => void) {
+  /** sends an event to open pages without recording it (the answer as it types) */
+  private live: (ev: AgentEvent) => void;
+
+  constructor(
+    id: string,
+    runtime: Runtime,
+    options: SessionOptions,
+    sink: (ev: AgentEvent) => void,
+    history: RunnerHistory = { turns: 0, controls: 0, queued: 0 },
+    live: (ev: AgentEvent) => void = () => {},
+  ) {
     this.id = id;
     this.sink = sink;
+    this.live = live;
     this.cwd = options.cwd;
+    // a resumed agent carries on numbering its turns, controls and queued messages
+    this.turns = history.turns;
+    this.queued = history.queued;
     mkdirSync(options.cwd, { recursive: true });
     this.emit({
       type: "argus",
@@ -45,6 +61,7 @@ export class AgentRunner {
       (ev) => this.emit(ev),
       () => this.refreshStatus(),
       `${id}.`,
+      history.controls,
     );
     this.handle = runtime.start({
       input: this.input,
@@ -128,6 +145,12 @@ export class AgentRunner {
     await this.handle.interrupt();
   }
 
+  /** Stops one of this agent's sub-agents or background tasks. */
+  async stopTask(taskId: string): Promise<void> {
+    if (!this.handle.stopTask) throw Object.assign(new Error("This runtime cannot stop tasks."), { status: 501 });
+    await this.handle.stopTask(taskId);
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     await this.handle.setPermissionMode(mode);
     this.emit({ type: "argus", subtype: "settings", permissionMode: mode });
@@ -155,6 +178,17 @@ export class AgentRunner {
     this.setStatus("closed");
   }
 
+  /** What the agent can use: the init message, plus live MCP tool lists, commands and agents when the runtime has them. */
+  async capabilities(): Promise<{ init: SystemInitEvent | null; live: LiveCapabilities | null }> {
+    let live: LiveCapabilities | null = null;
+    try {
+      live = (await this.handle.capabilities?.()) ?? null;
+    } catch {
+      live = null;
+    }
+    return { init: this.init, live };
+  }
+
   /** Hands an event to the workspace. Also used by side processes (stance scoring) to add this agent's events. */
   emit(ev: AgentEvent): void {
     this.sink(ev);
@@ -164,15 +198,20 @@ export class AgentRunner {
     try {
       // the message each scope (main, or a sub-agent's tool_use id) is streaming, for its final usage
       const streaming = new Map<string, string>();
+      const typing = new Typing();
       for await (const m of this.handle.messages) {
         if (m.type === "stream_event") {
           // partial deltas are not recorded; only each call's final output token count
           const usage = finalUsage(m, streaming);
           if (usage) this.emit(usage);
+          const partial = typing.add(m, streaming);
+          if (partial) this.live(partial);
           continue;
         }
-        if (m.type === "system" && m.subtype === "init" && typeof m.session_id === "string")
-          this.sdkSessionId = m.session_id;
+        if (m.type === "system" && m.subtype === "init") {
+          this.init = m as SystemInitEvent;
+          if (typeof m.session_id === "string") this.sdkSessionId = m.session_id;
+        }
         this.emit(m);
         if (m.type === "result") {
           this.busy = false;
@@ -206,6 +245,36 @@ export class AgentRunner {
     this.status = s;
     this.emit({ type: "argus", subtype: "session", id: this.id, state: s });
     for (const fn of this.statusListeners) fn(s);
+  }
+}
+
+/** What a resumed agent already did, so its new ids and turn numbers carry on from the recording. */
+export interface RunnerHistory {
+  turns: number;
+  controls: number;
+  queued: number;
+}
+
+/**
+ * The main thread's answer as it streams: text deltas accumulated per model call, sent at most every 80ms as
+ * `argus/partial`. Never recorded; the finished message replaces it.
+ */
+export class Typing {
+  private text = new Map<string, string>();
+  private sent = 0;
+
+  add(m: AgentEvent, streaming: Map<string, string>, now = Date.now()): AgentEvent | null {
+    if ((m as { parent_tool_use_id?: unknown }).parent_tool_use_id) return null;
+    const e = (m as { event?: { type?: string; delta?: { type?: string; text?: string } } }).event;
+    if (e?.type !== "content_block_delta" || e.delta?.type !== "text_delta" || !e.delta.text) return null;
+    const message = streaming.get("main");
+    if (!message) return null;
+    const text = (this.text.get(message) ?? "") + e.delta.text;
+    this.text.set(message, text);
+    if (this.text.size > 4) this.text.delete(this.text.keys().next().value as string);
+    if (now - this.sent < 80) return null;
+    this.sent = now;
+    return { type: "argus", subtype: "partial", message, text };
   }
 }
 

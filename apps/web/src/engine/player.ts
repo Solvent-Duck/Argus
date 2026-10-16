@@ -142,18 +142,31 @@ export function appendLive(ev: AgentEvent): void {
 
 // ---------- scene cache ----------
 
-let cache: { rev: number; agent: string; bubble: boolean; scene: Scene } | null = null;
+let cache: {
+  rev: number;
+  agent: string;
+  bubble: boolean;
+  frames: ReadonlyMap<string, boolean>;
+  scene: Scene;
+} | null = null;
 
-/** The selected agent's scene. Rebuilt only when the run changes, the agent changes, or a bubble expires. */
+/** The selected agent's scene. Rebuilt only when the run, the agent or a frame's state changes, or a bubble expires. */
 export function currentScene(): Scene {
-  const agent = get().agent;
+  const { agent, frames } = get();
   const bubble = bubbleOpen();
   const rev = workspace.rev;
-  if (!cache || cache.rev !== rev || cache.agent !== agent || cache.bubble !== bubble) {
+  if (!cache || cache.rev !== rev || cache.agent !== agent || cache.bubble !== bubble || cache.frames !== frames) {
     const tl = agentView();
-    cache = { rev, agent, bubble, scene: builderFor(agent).build(tl.state, workspace.vt) };
+    cache = { rev, agent, bubble, frames, scene: builderFor(agent).build(tl.state, workspace.vt, { frames }) };
   }
   return cache.scene;
+}
+
+/** Expands or collapses a sub-agent frame. */
+export function setFrame(id: string, expanded: boolean): void {
+  const frames = new Map(get().frames);
+  frames.set(id, expanded);
+  set({ frames });
 }
 
 let stageCache: { rev: number; agent: string; second: number; stages: StageScene } | null = null;

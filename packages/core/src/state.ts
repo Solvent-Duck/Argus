@@ -17,7 +17,17 @@ import {
   type ToolUseBlock,
 } from "./events.ts";
 import { axesIn, clip, domainOf, figuresIn, stripMarkers, textOf } from "./text.ts";
-import { type CallExtra, type CallKind, describeResult, describeTool, liteInput, type ToolInfo } from "./tools.ts";
+import type { ToolkitEntry } from "./toolkit.ts";
+import {
+  type CallExtra,
+  type CallKind,
+  CLAIM_TOOL,
+  describeResult,
+  describeTool,
+  FIGURE_TOOL,
+  liteInput,
+  type ToolInfo,
+} from "./tools.ts";
 import { parseVisual, refsOf, type Visual, visualKindOfTool } from "./visual.ts";
 
 export type Phase = "gather" | "weigh" | "conclude" | "done";
@@ -96,10 +106,16 @@ export interface Work {
   permission?: "pending" | "allowed" | "denied";
   /** id of the control request the agent is blocked on for this call, while unanswered */
   waiting?: string;
+  /** hooks that ran around this call, in order (at most a few kept) */
+  hooks?: HookRun[];
   /** seconds elapsed, from tool_progress, while running */
   elapsedS?: number;
   /** tokens its result added to the agent's context */
   tokens?: number;
+  /** icon name from a toolkit entry */
+  icon?: string;
+  /** URLs and `file:` paths it points at, from a toolkit entry */
+  urls?: string[];
 }
 export interface Figure {
   id: string;
@@ -134,7 +150,31 @@ export type ChatItem = { t: number } & (
   | { kind: "queued"; id: string; text: string; attachments?: AttachmentRef[] }
   | { kind: "text" | "answer"; text: string }
   | { kind: "control"; id: string }
+  /** a note in the conversation: context compacted, a session resumed */
+  | { kind: "marker"; text: string }
 );
+/** A rate limit the account is near or over, from the latest rate_limit_event. */
+export interface RateLimit {
+  status: "allowed" | "allowed_warning" | "rejected";
+  /** epoch seconds */
+  resetsAt?: number;
+  type?: string;
+  utilization?: number;
+}
+/** A divider on the canvas: where the context was compacted. */
+export interface Marker {
+  id: string;
+  kind: "compact";
+  text: string;
+  t: number;
+  turn: number;
+}
+/** A hook that ran around a tool call (from includeHookEvents). */
+export interface HookRun {
+  name: string;
+  event: string;
+  outcome?: "success" | "error" | "cancelled";
+}
 export interface Control {
   id: string;
   kind: ControlKind;
@@ -146,11 +186,43 @@ export interface Control {
   response: ControlResponse | undefined;
   t: number;
 }
+export type TaskStatus = "running" | "completed" | "failed" | "stopped";
+/**
+ * A sub-agent (an `Agent`/`Task` call) or other background task. Everything a sub-agent does carries its call's
+ * tool_use id as its scope, so `id` is both the call and the scope. Fed by the call and its result, and by the
+ * SDK's task_started / task_progress / task_updated / task_notification messages.
+ */
+export interface AgentTask {
+  /** the tool_use id that started it */
+  id: string;
+  /** the SDK's task id, once task_started arrives; what stopTask takes */
+  taskId?: string;
+  /** "agent", or the SDK's task type for other background work (e.g. a background shell) */
+  type: string;
+  agentType: string;
+  description: string;
+  /** the scope it was started from: "main", or the sub-agent it is nested in */
+  parent: string;
+  /** 1 for a sub-agent of the main agent, 2 for one of those agents' own sub-agents, ... */
+  depth: number;
+  status: TaskStatus;
+  background: boolean;
+  usage?: { tokens: number; toolUses: number; durationMs: number };
+  lastTool?: string;
+  /** progress summary while running, the final summary when done */
+  summary?: string;
+  error?: string;
+  t: number;
+  doneT: number | null;
+  turn: number;
+}
 export interface Capabilities {
   tools: string[];
   mcpServers: { name: string; status: string; source?: string }[];
   skills: string[];
   commands: string[];
+  agents: string[];
+  plugins: string[];
   permissionMode: string;
   model: string;
   effort: string;
@@ -160,13 +232,15 @@ export interface Todo {
   status: string;
 }
 interface ToolRef {
-  kind: "query" | "source" | "work" | "visual";
+  kind: "query" | "source" | "work" | "visual" | "marker";
   ref: string;
   url?: string;
   name: string;
   input: Record<string, unknown>;
   info: ToolInfo;
   turn: number;
+  /** integration and skill results, kept (clipped) so a new toolkit can redraw them */
+  result?: { text: string; structured: unknown; isError: boolean };
 }
 
 export interface RunState {
@@ -181,6 +255,8 @@ export interface RunState {
   /** live session id and status, when the recording comes from the bridge */
   session: { id: string; status: SessionStatus } | null;
   capabilities: Capabilities | null;
+  /** how to draw integration calls, from `argus/toolkit`; empty means the default look */
+  toolkit: ToolkitEntry[];
   controls: Map<string, Control>;
   /** files the user attached, by turn */
   attachments: (AttachmentRef & { turn: number; t: number })[];
@@ -208,6 +284,19 @@ export interface RunState {
   tokens: TokenUsage;
   /** per-turn revision counters (index = turn); the scene reuses a turn's nodes until its counter moves */
   bandRev: number[];
+  /** sub-agents and background tasks, by the tool_use id that started them */
+  tasks: Map<string, AgentTask>;
+  /** the session's name and tags (argus/meta) */
+  title: string;
+  tags: string[];
+  rateLimit: RateLimit | null;
+  /** follow-up prompts the SDK suggested after the latest turn */
+  suggestions: string[];
+  markers: Marker[];
+  /** hook runs by hook id, while waiting for their response */
+  hookRuns: Map<string, { work: string; index: number }>;
+  /** SDK task id -> tool_use id */
+  taskIds: Map<string, string>;
 }
 
 export function freshState(): RunState {
@@ -221,6 +310,7 @@ export function freshState(): RunState {
     turns: 0,
     session: null,
     capabilities: null,
+    toolkit: [],
     controls: new Map(),
     attachments: [],
     costUsd: 0,
@@ -243,6 +333,14 @@ export function freshState(): RunState {
     seq: 0,
     tokens: freshTokens(),
     bandRev: [],
+    tasks: new Map(),
+    taskIds: new Map(),
+    title: "",
+    tags: [],
+    rateLimit: null,
+    suggestions: [],
+    markers: [],
+    hookRuns: new Map(),
   };
 }
 
@@ -352,6 +450,8 @@ export function apply(S: RunState, ev: AgentEvent): void {
       mcpServers: Array.isArray(init.mcp_servers) ? init.mcp_servers : [],
       skills: Array.isArray(init.skills) ? init.skills : [],
       commands: Array.isArray(init.slash_commands) ? init.slash_commands : [],
+      agents: Array.isArray(init.agents) ? init.agents.filter((a) => typeof a === "string") : [],
+      plugins: Array.isArray(init.plugins) ? init.plugins.map((p) => String(p?.name ?? "")).filter(Boolean) : [],
       // settings changed from the UI win over the init that follows them
       permissionMode:
         S.capabilities?.permissionMode || (typeof init.permissionMode === "string" ? init.permissionMode : ""),
@@ -388,6 +488,18 @@ export function apply(S: RunState, ev: AgentEvent): void {
   if (ev.type === "system" && ev.subtype === "status") {
     const mode = (ev as { permissionMode?: unknown }).permissionMode;
     if (typeof mode === "string" && S.capabilities) S.capabilities = { ...S.capabilities, permissionMode: mode };
+    return;
+  }
+  if (onPolish(S, ev, t)) return;
+  if (ev.type === "system" && ev.subtype === "elicitation_complete") {
+    // a URL-mode elicitation (usually a sign-in) the server says is finished
+    const id = (ev as { elicitation_id?: unknown }).elicitation_id;
+    for (const c of S.controls.values())
+      if (c.kind === "elicitation" && id && c.meta.elicitationId === id) c.meta = { ...c.meta, completed: true };
+    return;
+  }
+  if (ev.type === "system" && typeof ev.subtype === "string" && ev.subtype.startsWith("task_")) {
+    onTaskEvent(S, ev as TaskEvent, t);
     return;
   }
   if (ev.type === "tool_progress") {
@@ -452,6 +564,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         touch(S, S.turns);
       }
       S.phase = "gather";
+      S.suggestions = [];
       S.startedAt = t;
       S.endedAt = null;
       S.error = null;
@@ -475,6 +588,8 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
           mcpServers: [],
           skills: [],
           commands: [],
+          agents: [],
+          plugins: [],
           permissionMode: "",
           model: "",
           effort: "",
@@ -546,6 +661,20 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       if (firstAxis) S.cursor = `a:${firstAxis}`;
       return;
     }
+    case "toolkit":
+      S.toolkit = Array.isArray(ev.entries) ? ev.entries : [];
+      redescribe(S);
+      return;
+    case "meta":
+      if (typeof ev.title === "string") S.title = ev.title;
+      if (Array.isArray(ev.tags)) S.tags = ev.tags.filter((x) => typeof x === "string");
+      return;
+    case "resumed":
+      S.chat.push({ kind: "marker", text: ev.fork ? `Forked from ${ev.from}` : "Resumed", t });
+      return;
+    case "partial":
+      // live typing only: the web app shows it outside the timeline
+      return;
     case "header":
       return;
     case "usage":
@@ -561,31 +690,63 @@ function linkControl(S: RunState, toolUseId: string | undefined, fn: (w: Work) =
   touch(S, w.turn);
 }
 
-function onText(S: RunState, text: string, t: number): void {
-  for (const a of axesIn(text)) {
-    if (!S.axisByText.has(a)) {
-      const ax = { id: `a:${a}`, text: a, t, turn: curTurn(S) };
-      touch(S, ax.turn);
-      S.axes.push(ax);
-      S.axisByText.set(a, ax);
-      S.cursor = ax.id;
+/** Redraws integration calls already on the canvas with the current toolkit. Calls keep their lane. */
+function redescribe(S: RunState): void {
+  for (const ref of S.tools.values()) {
+    if (ref.kind !== "work") continue;
+    const w = S.workById.get(ref.ref);
+    // only calls a toolkit can draw: MCP tools and skills (built-ins keep their own descriptor)
+    if (!w || (!ref.name.startsWith("mcp__") && ref.name !== "Skill")) continue;
+    const info = describeTool(ref.name, ref.input, S.toolkit);
+    if (info.role !== "call") continue;
+    ref.info = info;
+    w.kind = info.kind;
+    w.label = info.label;
+    w.detail = info.detail;
+    if (info.icon) w.icon = info.icon;
+    else delete w.icon;
+    let urls = info.urls ?? [];
+    if (ref.result && w.status !== "pending") {
+      const r = describeResult(ref.name, ref.input, ref.result, info, S.toolkit);
+      w.out = r.summary;
+      urls = [...new Set([...urls, ...(r.urls ?? [])])];
     }
-    if (S.phase === "gather") S.phase = "weigh";
+    if (urls.length) w.urls = urls;
+    else delete w.urls;
+    touch(S, w.turn);
   }
+}
+
+function declareClaim(S: RunState, text: string, t: number): void {
+  if (!S.axisByText.has(text)) {
+    const ax = { id: `a:${text}`, text, t, turn: curTurn(S) };
+    touch(S, ax.turn);
+    S.axes.push(ax);
+    S.axisByText.set(text, ax);
+    S.cursor = ax.id;
+  }
+  if (S.phase === "gather") S.phase = "weigh";
+}
+
+function onText(S: RunState, text: string, t: number): void {
+  // older recordings declare claims and figures with text markers; newer ones call the argus tools
+  for (const a of axesIn(text)) declareClaim(S, a, t);
   registerFigures(S, text, t);
   const clean = stripMarkers(text);
   if (clean) S.chat.push({ kind: "text", text: clean, t });
 }
 
 function registerFigures(S: RunState, text: string, t: number): void {
-  for (const { label, value, ref } of figuresIn(text)) {
-    if (S.figures.some((f) => f.label === label && f.value === value)) continue;
-    const f = { id: `f:${S.figures.length}`, label, value, ref, t, turn: curTurn(S) };
-    S.figures.push(f);
-    touch(S, f.turn);
-    S.cursor = f.id;
-    if (S.phase !== "done") S.phase = "conclude";
-  }
+  for (const { label, value, ref } of figuresIn(text)) addFigure(S, label, value, ref, t);
+}
+
+function addFigure(S: RunState, label: string, value: string, ref: string, t: number): void {
+  if (S.figures.some((f) => f.label === label && f.value === value)) return;
+  const f = { id: `f:${S.figures.length}`, label, value, ref, t, turn: curTurn(S) };
+  S.figures.push(f);
+  touch(S, f.turn);
+  S.cursor = f.id;
+  if (S.phase !== "done") S.phase = "conclude";
 }
 
 function showVisual(S: RunState, v: Visual, t: number, turn: number): void {
@@ -632,10 +793,21 @@ function ensureSource(S: RunState, url: string, title: string | null, fromDot: s
 function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void {
   const name = b.name || "tool";
   const input = b.input ?? {};
-  const info = describeTool(name, input);
-  const turn = curTurn(S);
+  const info = describeTool(name, input, S.toolkit);
+  // a sub-agent's work stays in the band its frame is in, even when it runs on in the background past that turn
+  const root = scope === "main" ? undefined : S.tasks.get(scopeChain(S, scope).at(-1) ?? "");
+  const turn = root?.turn ?? curTurn(S);
   const ref = { name, input: liteInput(input), info, turn };
   touch(S, turn);
+  // research lens: claims and key figures are tool calls on the argus server, drawn as claims and figures
+  if (name === CLAIM_TOOL || name === FIGURE_TOOL) {
+    const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    if (name === CLAIM_TOOL && str(input.claim)) declareClaim(S, clip(str(input.claim), 200), t);
+    if (name === FIGURE_TOOL && str(input.label) && str(input.value))
+      addFigure(S, clip(str(input.label), 80), clip(str(input.value), 40), str(input.ref), t);
+    S.tools.set(b.id, { kind: "marker", ref: b.id, ...ref });
+    return;
+  }
   // visuals the agent presents with mcp__argus__present_*: validated now, shown once the call succeeds
   const visualKind = visualKindOfTool(name);
   if (visualKind) {
@@ -695,8 +867,11 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
     scope,
     ...(info.server ? { server: info.server } : {}),
     ...(info.extra ? { extra: info.extra } : {}),
+    ...(info.icon ? { icon: info.icon } : {}),
+    ...(info.urls ? { urls: info.urls } : {}),
   };
   if (w.extra?.type === "todos") S.todos = w.extra.items;
+  if (info.kind === "agent") startTask(S, b.id, input, scope, t, turn);
   S.work.push(w);
   S.workById.set(w.id, w);
   S.tools.set(b.id, { kind: "work", ref: w.id, ...ref });
@@ -713,7 +888,10 @@ function onToolResult(
   const tool = S.tools.get(b.tool_use_id);
   if (!tool) return;
   const failed = !!b.is_error;
-  const r = describeResult(tool.name, tool.input, { text: textOf(b.content), structured, isError: failed }, tool.info);
+  const raw = { text: textOf(b.content), structured, isError: failed };
+  const r = describeResult(tool.name, tool.input, raw, tool.info, S.toolkit);
+  if (tool.kind === "work" && (tool.info.kind === "integration" || tool.info.server || tool.name === "Skill"))
+    tool.result = keepResult(raw);
   if (tool.kind === "query") {
     const q = S.queries.find((x) => x.id === tool.ref);
     if (!q) return;
@@ -753,9 +931,250 @@ function onToolResult(
     w.doneT = t;
     delete w.elapsedS;
     if (r.extra) w.extra = keepAnswers(w.extra, r.extra);
+    if (r.urls?.length) w.urls = [...new Set([...(w.urls ?? []), ...r.urls])];
+    if (w.kind === "agent") agentResult(S, b.tool_use_id, structured, failed, t);
     if (w.extra?.type === "todos") S.todos = w.extra.items;
     touch(S, w.turn);
   }
+}
+
+// ---------- session polish: rate limits, suggestions, compaction, hooks ----------
+
+/** Handles the stream's housekeeping messages. Returns true if it took the event. */
+function onPolish(S: RunState, ev: AgentEvent, t: number): boolean {
+  const e = ev as Record<string, unknown> & { type: string; subtype?: string };
+  if (e.type === "rate_limit_event") {
+    const info = (e.rate_limit_info ?? {}) as Record<string, unknown>;
+    const status = info.status;
+    if (status === "allowed" || status === "allowed_warning" || status === "rejected")
+      S.rateLimit = {
+        status,
+        ...(typeof info.resetsAt === "number" ? { resetsAt: info.resetsAt } : {}),
+        ...(typeof info.rateLimitType === "string" ? { type: info.rateLimitType } : {}),
+        ...(typeof info.utilization === "number" ? { utilization: info.utilization } : {}),
+      };
+    return true;
+  }
+  if (e.type === "prompt_suggestion") {
+    const s = typeof e.suggestion === "string" ? e.suggestion.trim() : "";
+    if (s && !S.suggestions.includes(s)) S.suggestions = [...S.suggestions, s].slice(-3);
+    return true;
+  }
+  if (e.type !== "system") return false;
+  if (e.subtype === "compact_boundary") {
+    const meta = (e.compact_metadata ?? {}) as { trigger?: string; pre_tokens?: number; post_tokens?: number };
+    const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+    const sizes =
+      typeof meta.pre_tokens === "number"
+        ? ` · ${k(meta.pre_tokens)}${typeof meta.post_tokens === "number" ? ` → ${k(meta.post_tokens)}` : ""} tokens`
+        : "";
+    const text = `Context ${meta.trigger === "manual" ? "compacted" : "compacted automatically"}${sizes}`;
+    const turn = curTurn(S);
+    S.markers.push({ id: `m:${S.markers.length}`, kind: "compact", text, t, turn });
+    S.chat.push({ kind: "marker", text, t });
+    touch(S, turn);
+    return true;
+  }
+  if (e.subtype === "hook_started" || e.subtype === "hook_response") {
+    const id = typeof e.hook_id === "string" ? e.hook_id : "";
+    if (e.subtype === "hook_started") {
+      // tool hooks wrap the call the agent is on
+      const w = S.workById.get(S.cursor);
+      if (!w || !id) return true;
+      const hooks = w.hooks ?? [];
+      if (hooks.length >= 4) return true;
+      hooks.push({ name: String(e.hook_name ?? ""), event: String(e.hook_event ?? "") });
+      w.hooks = hooks;
+      S.hookRuns.set(id, { work: w.id, index: hooks.length - 1 });
+      touch(S, w.turn);
+    } else {
+      const run = S.hookRuns.get(id);
+      const w = run ? S.workById.get(run.work) : undefined;
+      const h = run && w?.hooks?.[run.index];
+      if (h && (e.outcome === "success" || e.outcome === "error" || e.outcome === "cancelled")) {
+        h.outcome = e.outcome;
+        touch(S, (w as Work).turn);
+      }
+      S.hookRuns.delete(id);
+    }
+    return true;
+  }
+  return false;
+}
+
+// ---------- sub-agents and background tasks ----------
+
+interface TaskEvent {
+  type: "system";
+  subtype: string;
+  task_id?: string;
+  tool_use_id?: string;
+  description?: string;
+  subagent_type?: string;
+  task_type?: string;
+  is_backgrounded?: boolean;
+  usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number };
+  last_tool_name?: string;
+  summary?: string;
+  status?: string;
+  patch?: { status?: string; description?: string; error?: string; is_backgrounded?: boolean };
+}
+
+/** The scope's nesting depth: 0 for main. */
+function depthOf(S: RunState, scope: string): number {
+  return scope === "main" ? 0 : (S.tasks.get(scope)?.depth ?? 1);
+}
+
+function startTask(S: RunState, id: string, input: Record<string, unknown>, scope: string, t: number, turn: number) {
+  if (S.tasks.has(id)) return;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  S.tasks.set(id, {
+    id,
+    type: "agent",
+    agentType: str(input.subagent_type) || "general-purpose",
+    description: str(input.description),
+    parent: scope,
+    depth: depthOf(S, scope) + 1,
+    status: "running",
+    background: input.run_in_background === true,
+    t,
+    doneT: null,
+    turn,
+  });
+}
+
+/** Marks a task's band (and every enclosing frame's band) as changed. */
+function touchTask(S: RunState, task: AgentTask): void {
+  touch(S, task.turn);
+  const w = S.workById.get(`w:${task.id}`);
+  if (w) touch(S, w.turn);
+}
+
+const FINAL: Record<string, TaskStatus> = {
+  completed: "completed",
+  failed: "failed",
+  stopped: "stopped",
+  killed: "stopped",
+};
+
+function finishTask(S: RunState, task: AgentTask, status: TaskStatus, t: number): void {
+  if (task.status !== "running") return;
+  task.status = status;
+  task.doneT = t;
+  const w = S.workById.get(`w:${task.id}`);
+  if (w && w.status === "pending") {
+    w.status = status === "completed" ? "done" : "failed";
+    w.doneT = t;
+    delete w.elapsedS;
+  }
+}
+
+function onTaskEvent(S: RunState, ev: TaskEvent, t: number): void {
+  const taskId = typeof ev.task_id === "string" ? ev.task_id : "";
+  if (!taskId) return;
+  let id = S.taskIds.get(taskId) ?? (typeof ev.tool_use_id === "string" ? ev.tool_use_id : "");
+  if (!id) return;
+  let task = S.tasks.get(id);
+  if (!task && ev.subtype === "task_started") {
+    // background work that is not a sub-agent (a background shell, a workflow): tracked, drawn on its own call
+    const w = S.workById.get(`w:${id}`);
+    task = {
+      id,
+      type: ev.task_type || "task",
+      agentType: ev.subagent_type || "",
+      description: ev.description || w?.label || "",
+      parent: w?.scope ?? "main",
+      depth: depthOf(S, w?.scope ?? "main") + 1,
+      status: "running",
+      background: !!ev.is_backgrounded,
+      t,
+      doneT: null,
+      turn: w?.turn ?? curTurn(S),
+    };
+    S.tasks.set(id, task);
+  }
+  if (!task) return;
+  id = task.id;
+  task.taskId = taskId;
+  S.taskIds.set(taskId, id);
+  const usage = ev.usage
+    ? { tokens: ev.usage.total_tokens ?? 0, toolUses: ev.usage.tool_uses ?? 0, durationMs: ev.usage.duration_ms ?? 0 }
+    : undefined;
+  switch (ev.subtype) {
+    case "task_started":
+      if (ev.is_backgrounded) task.background = true;
+      if (ev.task_type && task.type !== "agent") task.type = ev.task_type;
+      break;
+    case "task_progress":
+      if (usage) task.usage = usage;
+      if (ev.last_tool_name) task.lastTool = ev.last_tool_name;
+      if (ev.summary) task.summary = ev.summary;
+      break;
+    case "task_updated": {
+      const p = ev.patch ?? {};
+      if (p.is_backgrounded !== undefined) task.background = p.is_backgrounded;
+      if (p.description) task.description = p.description;
+      if (p.error) task.error = p.error;
+      const fin = p.status ? FINAL[p.status] : undefined;
+      if (fin) finishTask(S, task, fin, t);
+      break;
+    }
+    case "task_notification": {
+      if (usage) task.usage = usage;
+      if (ev.summary) task.summary = ev.summary;
+      finishTask(S, task, FINAL[ev.status ?? ""] ?? "completed", t);
+      break;
+    }
+    default:
+      return;
+  }
+  touchTask(S, task);
+}
+
+/** An Agent call's result: finished in the foreground, or launched into the background (still running). */
+function agentResult(S: RunState, id: string, structured: unknown, failed: boolean, t: number): void {
+  const task = S.tasks.get(id);
+  if (!task) return;
+  const s = (structured && typeof structured === "object" ? structured : {}) as Record<string, unknown>;
+  if (s.status === "async_launched" || s.status === "remote_launched") {
+    task.background = true;
+    if (typeof s.taskId === "string" && !task.taskId) {
+      task.taskId = s.taskId;
+      S.taskIds.set(s.taskId, id);
+    }
+    // the card's own call is done; the task carries on
+  } else {
+    if (typeof s.totalTokens === "number")
+      task.usage = {
+        tokens: s.totalTokens,
+        toolUses: typeof s.totalToolUseCount === "number" ? s.totalToolUseCount : 0,
+        durationMs: typeof s.totalDurationMs === "number" ? s.totalDurationMs : 0,
+      };
+    finishTask(S, task, failed ? "failed" : "completed", t);
+  }
+  touchTask(S, task);
+}
+
+/** The chain of sub-agent scopes from `scope` up to (not including) main, innermost first. */
+export function scopeChain(S: RunState, scope: string): string[] {
+  const out: string[] = [];
+  let cur = scope;
+  while (cur !== "main" && !out.includes(cur)) {
+    out.push(cur);
+    cur = S.tasks.get(cur)?.parent ?? S.workById.get(`w:${cur}`)?.scope ?? "main";
+  }
+  return out;
+}
+
+/** A result small enough to keep in state, which is cloned for every checkpoint. */
+function keepResult(r: { text: string; structured: unknown; isError: boolean }) {
+  let structured: unknown;
+  try {
+    structured = r.structured !== undefined && JSON.stringify(r.structured).length <= 4000 ? r.structured : undefined;
+  } catch {
+    structured = undefined;
+  }
+  return { text: clip(r.text, 2000), structured, isError: r.isError };
 }
 
 /** Answers and approvals already known from a control response survive the tool result. */

@@ -129,7 +129,7 @@ describe("inputs lane", () => {
       { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "r1", content: "a,b" }] } },
     ];
     const scene = run(events);
-    expect(scene.lanes.inputs).toEqual({ x: 0, cols: 1 });
+    expect(scene.lanes.inputs).toMatchObject({ x: 0, cols: 1 });
     const att = scene.nodes.filter((n) => n.type === "attachment");
     expect(att.map((n) => n.type === "attachment" && [n.name, n.h])).toEqual([
       ["data.csv", 46],

@@ -1,0 +1,299 @@
+/* Integrations: the capability rail, MCP elicitation forms, the toolkit review on a permission card,
+   slash-command autocomplete and command chips. */
+
+/* ---------- capability rail ---------- */
+
+.caprail {
+  position: relative;
+}
+.caprail .chipbtn .glyph-wrap {
+  color: var(--integration);
+}
+.caprail-sum {
+  white-space: nowrap;
+}
+.caprail-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--integration);
+  color: var(--card);
+  font: 600 10px / 16px var(--font-mono);
+  text-align: center;
+}
+.caprail-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.caprail-dot.connected {
+  background: var(--yes);
+}
+.caprail-dot.pending {
+  background: var(--mixed);
+}
+.caprail-dot.needs-auth,
+.caprail-dot.warn {
+  background: var(--gate);
+}
+.caprail-dot.failed {
+  background: var(--no);
+}
+.caprail-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  z-index: 30;
+}
+.caprail-panel h4 {
+  margin: 12px 0 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.caprail-panel p {
+  margin: 0;
+}
+.caprail-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+.caprail-facts dt {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.caprail-facts dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caprail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.caprail-list li {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+}
+.caprail-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.caprail-list .muted {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.caprail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.caprail-setup {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.caprail-setup button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--integration);
+  background: var(--integration);
+  color: var(--card);
+  font-size: 12px;
+}
+.caprail-setup button:disabled {
+  opacity: 0.45;
+}
+
+/* ---------- elicitation form ---------- */
+
+.elicit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.elicit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.elicit-field > label,
+.elicit-field > legend {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+.elicit-field input,
+.elicit-field select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+.elicit-field input[aria-invalid="true"] {
+  border-color: var(--no);
+}
+.elicit-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12.5px;
+}
+.elicit-check input {
+  margin-top: 2px;
+}
+.elicit-check > span {
+  display: flex;
+  flex-direction: column;
+}
+.elicit-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+.elicit-req {
+  color: var(--no);
+}
+.elicit-err {
+  font-size: 11px;
+  color: var(--no);
+}
+
+/* ---------- toolkit review (save_toolkit permission) ---------- */
+
+.toolkit-diff ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.toolkit-diff li {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 11.5px;
+}
+.toolkit-diff code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--font-mono);
+}
+.toolkit-diff .glyph-wrap {
+  color: var(--integration);
+}
+.tk-noicon {
+  flex: none;
+  width: 12px;
+}
+.tk-state {
+  flex: none;
+  width: 10px;
+  font: 600 11px var(--font-mono);
+  color: var(--muted);
+}
+.tk-new .tk-state {
+  color: var(--yes);
+}
+.tk-changed .tk-state {
+  color: var(--mixed);
+}
+.tk-removed {
+  opacity: 0.7;
+}
+.tk-removed .tk-state {
+  color: var(--no);
+}
+.tk-kind {
+  flex: none;
+  color: var(--muted);
+}
+.tk-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.tk-same {
+  opacity: 0.6;
+}
+
+/* ---------- slash commands ---------- */
+
+.slash-menu b {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 12px;
+}
+.slash-menu .glyph-wrap {
+  color: var(--mixed);
+}
+.cmd-chip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 7px 1px 5px;
+  border-radius: 6px;
+  background: var(--agent-soft);
+  color: var(--agent);
+  font: 500 12px var(--font-mono);
+  vertical-align: 1px;
+}
+
+/* rail chips and server tags on restyled cards */
+.caprail-chips .tag {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font: 11px var(--font-mono);
+}
+.call .tag.fx {
+  color: var(--effect);
+}

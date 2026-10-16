@@ -1,13 +1,15 @@
 // Owns live sessions (workspaces of agents) and the agent library. One session is "active": the one the UI follows.
 
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import {
+  type AgentEvent,
   type AgentProfile,
   type ArgusSessionState,
+  CLAIM_INSTRUCTIONS,
   DEFAULT_PROFILE,
-  MARKER_INSTRUCTIONS,
+  parseJsonl,
   RESEARCH_INSTRUCTIONS,
   VISUAL_INSTRUCTIONS,
   VISUAL_KINDS,
@@ -15,11 +17,13 @@ import {
 } from "@argus/core";
 import type { StoredAttachment } from "../attachments.ts";
 import type { Config } from "../config.ts";
-import { ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
+import { ARGUS_READ_ONLY, ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
 import { StanceScorer } from "../stance.ts";
+import { ToolkitStore } from "../toolkit.ts";
 import { AgentLibrary, slugId } from "./library.ts";
+import { listRecordings, type SessionSummary } from "./sessions.ts";
 import type { Runtime } from "./types.ts";
-import { Workspace } from "./workspace.ts";
+import { type History, rosterOf, Workspace } from "./workspace.ts";
 
 /** Per-session choices from the UI; anything unset falls back to the bridge's flags. */
 export interface SessionSettings {
@@ -69,6 +73,8 @@ export class SessionManager {
   private lifecycle = new Set<(ev: ArgusSessionState) => void>();
   active: Workspace | null = null;
   readonly library: AgentLibrary;
+  /** how integration calls are drawn; shared by every session */
+  readonly toolkit: ToolkitStore;
   private cfg: Config;
   private runtime: Runtime;
 
@@ -76,6 +82,7 @@ export class SessionManager {
     this.cfg = cfg;
     this.runtime = runtime;
     this.library = new AgentLibrary(join(cfg.argusHome, "agents.json"));
+    this.toolkit = new ToolkitStore(cfg.toolkitFile, cfg.projectToolkit);
   }
 
   get runtimeName(): string {
@@ -98,11 +105,7 @@ export class SessionManager {
     attachments: StoredAttachment[] = [],
     start: StartOptions = {},
   ): Workspace {
-    const prev = this.active;
-    if (prev && (prev.status === "running" || prev.status === "requires_action"))
-      throw Object.assign(new Error("The current session is still working. Stop it first."), { status: 409 });
-    prev?.close();
-
+    this.takeOver();
     const roster = start.roster?.length ? this.inline(start.roster) : this.roster(start.agents);
     // the composer's settings apply to the agent being addressed
     const lead = (roster.find((a) => a.id === start.to) ?? roster[0]) as AgentProfile;
@@ -113,7 +116,119 @@ export class SessionManager {
     });
 
     const id = this.uniqueId();
-    const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName)];
+    const ws = this.open(id, roster);
+    const to = start.to && ws.agent(start.to) ? start.to : ws.lead;
+    ws.send(prompt, "next", attachments, to);
+    console.log(`session ${id} (${roster.map((a) => a.name).join(", ")}): ${prompt}`);
+    return ws;
+  }
+
+  // ---------- past sessions ----------
+
+  /** Every recorded session, newest first, with whether it is open now. */
+  list(): SessionSummary[] {
+    return listRecordings(this.cfg.runsDir).map((s) => {
+      const open = this.sessions.get(s.id);
+      return open && !open.closed ? { ...s, open: true, status: open.status } : s;
+    });
+  }
+
+  /**
+   * Picks a recorded session up where it left off: the same recording and work folder, each agent resuming its
+   * SDK session when next addressed. A session still open is just made active again.
+   */
+  resume(id: string): Workspace {
+    const open = this.sessions.get(id);
+    if (open && !open.closed) {
+      if (this.active !== open) {
+        this.takeOver();
+        this.active = open;
+        this.announce({ type: "argus", subtype: "session", id, state: open.status });
+      }
+      return open;
+    }
+    const events = this.recording(id);
+    this.takeOver();
+    const ws = this.open(id, rosterOf(events), { events, from: id, fork: false });
+    console.log(`session ${id} resumed`);
+    return ws;
+  }
+
+  /** Starts a new session from a recorded one: its history copied, each agent forking its SDK session. */
+  fork(id: string): Workspace {
+    const live = this.sessions.get(id);
+    if (live && (live.status === "running" || live.status === "requires_action"))
+      throw Object.assign(new Error("That session is still working. Stop it first."), { status: 409 });
+    const events = live ? [...live.events] : this.recording(id);
+    // a fork runs in its original's work folder: the SDK finds the sessions it forks by folder
+    const work = this.list().find((s) => s.id === id)?.work ?? id;
+    this.takeOver();
+    const next = this.uniqueId();
+    const ws = this.open(next, rosterOf(events), { events, from: id, fork: true, work }, work);
+    console.log(`session ${next} forked from ${id}`);
+    return ws;
+  }
+
+  /** Renames or tags a session; recorded as argus/meta so replays show it too. */
+  setMeta(id: string, meta: { title?: string; tags?: string[] }): void {
+    const ev = { type: "argus" as const, subtype: "meta" as const, ...meta };
+    const live = this.sessions.get(id);
+    // on the lead's thread: a session-level event that should add no agent of its own
+    if (live && !live.closed) {
+      live.emit(ev, live.lead);
+      return;
+    }
+    const file = this.file(id);
+    const events = this.recording(id);
+    const last = events.at(-1);
+    const agent = rosterOf(events)[0]?.id;
+    const line = { ...ev, ...(agent ? { agent } : {}), _t: last?._t ?? 0, seq: (last?.seq ?? events.length) + 1 };
+    appendFileSync(file, `${JSON.stringify(line)}\n`);
+  }
+
+  /** Deletes a session's recording and work folder. A session that is working must be stopped first. */
+  delete(id: string): void {
+    const live = this.sessions.get(id);
+    if (live && (live.status === "running" || live.status === "requires_action"))
+      throw Object.assign(new Error("That session is still working. Stop it first."), { status: 409 });
+    const file = this.file(id);
+    const all = listRecordings(this.cfg.runsDir);
+    const folder = all.find((s) => s.id === id)?.work ?? id;
+    live?.close();
+    this.sessions.delete(id);
+    if (this.active === live) this.active = null;
+    rmSync(file, { force: true });
+    // the work folder goes too, unless another session (a fork, or its original) still runs in it
+    if (!all.some((s) => s.id !== id && s.work === folder))
+      rmSync(join(this.cfg.runsDir, "work", folder), { recursive: true, force: true });
+    console.log(`session ${id} deleted`);
+  }
+
+  private file(id: string): string {
+    if (!/^[\w.-]+$/.test(id) || id.includes("..")) throw Object.assign(new Error("No such session."), { status: 404 });
+    const file = join(this.cfg.runsDir, `${id}.jsonl`);
+    if (!existsSync(file) || !statSync(file).isFile())
+      throw Object.assign(new Error("No such session."), { status: 404 });
+    return file;
+  }
+
+  private recording(id: string): AgentEvent[] {
+    const events = parseJsonl(readFileSync(this.file(id), "utf8"));
+    if (!events.length) throw Object.assign(new Error("That recording is empty."), { status: 400 });
+    return events;
+  }
+
+  /** Makes room for a session to become active: an idle one is closed, a busy one refuses. */
+  private takeOver(): void {
+    const prev = this.active;
+    if (prev && (prev.status === "running" || prev.status === "requires_action"))
+      throw Object.assign(new Error("The current session is still working. Stop it first."), { status: 409 });
+    prev?.close();
+  }
+
+  /** Opens a workspace (new, resumed or forked) with the bridge's options, and makes it active. */
+  private open(id: string, roster: AgentProfile[], history?: History, workOf = id): Workspace {
+    const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName), ...ARGUS_READ_ONLY];
     if (this.cfg.allowCode) allowed.push("Bash(python3:*)");
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
     const ws = new Workspace(
@@ -121,17 +236,22 @@ export class SessionManager {
       this.cfg.runsDir,
       this.runtime,
       {
-        // agents share one work folder, so files one makes are there for the others
-        cwd: join(this.cfg.runsDir, "work", id),
+        // agents share one work folder, so files one makes are there for the others; a fork keeps its original's
+        // folder, since its SDK sessions (and the files they refer to) live there
+        cwd: join(this.cfg.runsDir, "work", workOf),
         model: this.cfg.model,
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,
         disallowedTools: OFF_TASK_TOOLS,
-        appendSystemPrompt: [RESEARCH_INSTRUCTIONS, MARKER_INSTRUCTIONS, VISUAL_INSTRUCTIONS].join("\n\n"),
-        mcpServers: { [ARGUS_SERVER]: createArgusServer() },
+        appendSystemPrompt: [RESEARCH_INSTRUCTIONS, CLAIM_INSTRUCTIONS, VISUAL_INSTRUCTIONS].join("\n\n"),
+        // each agent gets its own argus server, wired to its own capabilities
+        serversFor: (hooks) => ({ [ARGUS_SERVER]: createArgusServer(hooks) }),
+        toolkit: this.toolkit,
+        plugins: [this.cfg.pluginDir],
         claudePath: this.cfg.claudePath,
       },
       roster,
+      history,
     );
     this.sessions.set(id, ws);
     this.active = ws;
@@ -146,14 +266,12 @@ export class SessionManager {
       });
     ws.onStatus((state) => this.announce({ type: "argus", subtype: "session", id, state }));
     this.announce({ type: "argus", subtype: "session", id, state: ws.status });
-    const to = start.to && ws.agent(start.to) ? start.to : ws.lead;
-    ws.send(prompt, "next", attachments, to);
-    console.log(`session ${id} (${roster.map((a) => a.name).join(", ")}): ${prompt}`);
     return ws;
   }
 
   closeAll(): void {
     for (const s of this.sessions.values()) s.close();
+    this.toolkit.close();
   }
 
   /** Copies library agents into a new roster. With none named, one general agent with the default id. */
