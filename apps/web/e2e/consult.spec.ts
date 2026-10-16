@@ -8,7 +8,7 @@ test.setTimeout(60_000);
 // Claude plays fixtures/sessions/consult.jsonl and asks Researcher with consult_agent; the bridge sends the
 // question to Researcher, which plays subagents.jsonl to answer, and the answer goes back to Claude.
 test("one agent asks another, and the answer comes back", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   const bar = page.getByRole("tablist", { name: "Agents" });
   await page.getByRole("button", { name: "Add an agent" }).click();
   await page.getByRole("menuitem", { name: /Researcher/ }).click();

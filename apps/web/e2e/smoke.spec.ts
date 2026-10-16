@@ -10,6 +10,29 @@ test("opens on the finished sample run", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Replay this run" })).toBeVisible();
 });
 
+test("opens on the Board, home, and each agent opens into its canvas", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#board")).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" })).toHaveCount(0);
+  await page.locator("#runsel").selectOption("sample");
+
+  await page.locator(".widget .widget-open").first().click();
+  await expect(page.locator("#viewport")).toBeVisible();
+  await expect(page).toHaveURL(/#canvas$/);
+  await expect(page.getByRole("button", { name: /^Board/ })).toBeVisible();
+
+  // Back in the browser and the Board button both go home
+  await page.goBack();
+  await expect(page.locator("#board")).toBeVisible();
+  await page.goForward();
+  await expect(page.locator("#viewport")).toBeVisible();
+  await page.getByRole("button", { name: "Glance", exact: true }).click();
+  await expect(page).toHaveURL(/#glance$/);
+  await page.getByRole("button", { name: /^Board/ }).click();
+  await expect(page.locator("#board")).toBeVisible();
+  await expect(page).not.toHaveURL(/#/);
+});
+
 test("shows the visuals the agent presented, with a tooltip on hover", async ({ page }) => {
   await openSample(page);
   await expect(page.locator(".node.vis-node")).toHaveCount(4);

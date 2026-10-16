@@ -4,7 +4,7 @@ import { endActiveSession } from "./helpers.ts";
 test.afterEach(async ({ request }) => endActiveSession(request));
 
 test("build a team, talk to two agents in one thread, and switch canvases", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   const bar = page.getByRole("tablist", { name: "Agents" });
   await expect(bar.getByRole("tab")).toHaveCount(1);
 
@@ -33,7 +33,7 @@ test("build a team, talk to two agents in one thread, and switch canvases", asyn
   await expect(page.locator(".control.question.pending")).toHaveCount(2, { timeout: 15_000 });
 
   // the board puts both agents waiting on us up front; opening one goes to its canvas
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await page.getByRole("button", { name: /^Board/ }).click();
   await expect(page.locator(".widget.input")).toHaveCount(2);
   await expect(page.locator(".board-summary")).toContainText("2 waiting for you");
   await page.locator(".widget", { hasText: "Analyst" }).getByRole("button", { name: "Analyst" }).click();
@@ -55,7 +55,7 @@ test("build a team, talk to two agents in one thread, and switch canvases", asyn
 });
 
 test("edit an agent on its card and save it to the library", async ({ page, request }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByRole("button", { name: /Open Claude's card/ }).click();
   const card = page.locator(".agent-card");
   await card.getByLabel("Name").fill("Desk Analyst");
@@ -70,7 +70,7 @@ test("edit an agent on its card and save it to the library", async ({ page, requ
 });
 
 test("@ picks who you are talking to", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByRole("button", { name: "Add an agent" }).click();
   await page.getByRole("menuitem", { name: /Researcher/ }).click();
   await page.getByRole("tab", { name: /Claude/ }).click();
@@ -82,7 +82,7 @@ test("@ picks who you are talking to", async ({ page }) => {
 });
 
 test("sub-agent runs show as nested threads, collapsed until opened", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByRole("combobox", { name: "Run" }).selectOption("synthetic");
   const nested = page.locator(".nested", { hasText: "general-purpose" }).first();
   await expect(nested).toBeVisible();
@@ -94,7 +94,7 @@ test("sub-agent runs show as nested threads, collapsed until opened", async ({ p
 });
 
 test("consults show as nested threads and as cards that open the other agent", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByRole("combobox", { name: "Run" }).selectOption("synthetic");
   const consult = page.locator(".nested", { hasText: "Asked" }).first();
   await consult.locator(".nested-head").click();

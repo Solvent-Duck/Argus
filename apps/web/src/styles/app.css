@@ -2047,7 +2047,8 @@ a.cite:hover {
 .waiting-banner {
   position: absolute;
   left: 50%;
-  top: 12px;
+  /* under the toolbars, which can span the canvas */
+  top: 52px;
   transform: translateX(-50%);
   z-index: 23;
   display: inline-flex;
@@ -2632,6 +2633,22 @@ a.chipbtn.download {
 .viewtoggle .chipbtn[aria-pressed="true"] {
   background: var(--agent-soft);
   color: var(--agent);
+}
+/* back to the Board, home, from an agent's work */
+.home-btn {
+  gap: 6px;
+}
+.home-waiting {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--gate);
+  color: var(--card);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
 }
 #glance {
   grid-area: canvas;

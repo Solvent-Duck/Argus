@@ -8,7 +8,7 @@ import { isTyping } from "../canvas/camera.ts";
 import { currentStages, workspace } from "../engine/player.ts";
 import { get, set, useApp } from "../engine/store.ts";
 import { StageCard } from "./StageCard.tsx";
-import { ViewToggle } from "./ViewToggle.tsx";
+import { HomeButton, ViewToggle } from "./ViewToggle.tsx";
 
 export function GlanceView() {
   useApp((s) => s.rev);
@@ -55,6 +55,7 @@ export function GlanceView() {
       }}
     >
       <div className="glance-top">
+        <HomeButton />
         <Rail sc={sc} shownId={shownId} />
         <div className="glance-actions">
           {pinned && (

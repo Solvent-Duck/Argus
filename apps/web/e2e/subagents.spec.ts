@@ -12,7 +12,7 @@ const frame = (page: import("@playwright/test").Page, id: string) =>
 test("sub-agents draw as frames holding their work; nested ones collapse; a background one can be stopped", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Question").fill("subagents: who supplies EV batteries, and where are cobalt prices heading?");
   await page.getByRole("button", { name: "Ask" }).click();
 

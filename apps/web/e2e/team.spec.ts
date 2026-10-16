@@ -9,7 +9,7 @@ test.use({ actionTimeout: 15_000 });
 // Two agents on the fake runtime both replay fixtures/sessions/subagents.jsonl (picked by name from the prompt),
 // so they read the same sources: the team canvas shows both territories, a cursor each, and a commons.
 test("the team canvas shows every agent's work, with Follow, Solo and Hide", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   const bar = page.getByRole("tablist", { name: "Agents" });
   await page.getByRole("button", { name: "Add an agent" }).click();
   await page.getByRole("menuitem", { name: /Researcher/ }).click();

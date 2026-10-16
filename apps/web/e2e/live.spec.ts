@@ -7,7 +7,7 @@ test.afterEach(async ({ request }) => endActiveSession(request));
 // fixtures/sessions/question-multiturn.jsonl: a web search, a question, then a follow-up turn.
 
 test("a live session asks a question, takes the answer, then a follow-up", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await expect(page.locator(".chatmeta")).toContainText("fake runtime");
 
   await page.getByLabel("Question").fill("What is the 2027 Brent forecast?");
@@ -44,7 +44,7 @@ test("a live session asks a question, takes the answer, then a follow-up", async
 });
 
 test("stop interrupts a pending question", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Question").fill("Ask me something");
   await page.getByRole("button", { name: "Ask" }).click();
   await expect(page.locator(".control.question.pending")).toBeVisible({ timeout: 15_000 });

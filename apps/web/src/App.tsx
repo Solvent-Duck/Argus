@@ -4,7 +4,7 @@ import { isTyping } from "./canvas/camera.ts";
 import { Viewport } from "./canvas/Viewport.tsx";
 import { loadDraft } from "./chat/agents.ts";
 import { ChatPanel } from "./chat/ChatPanel.tsx";
-import { markSeen, rememberAgentView, seek, togglePlay, workspace } from "./engine/player.ts";
+import { markSeen, seek, togglePlay, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { set, useApp } from "./engine/store.ts";
 import { GlanceView } from "./glance/GlanceView.tsx";
@@ -26,7 +26,6 @@ export function App() {
   const rev = useApp((s) => s.rev);
   const hidden = useApp((s) => s.hidden);
   useEffect(() => {
-    rememberAgentView(view);
     if (view === "board" || rev < 0) return;
     // the team canvas shows every agent not hidden, so all of them count as seen
     if (view === "team") {

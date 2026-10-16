@@ -6,7 +6,7 @@ import { endActiveSession } from "./helpers.ts";
 test.afterEach(async ({ request }) => endActiveSession(request));
 
 async function firstTurn(page: Page, prompt: string) {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Question").fill(prompt);
   await page.getByRole("button", { name: "Ask" }).click();
   const card = page.locator(".control.question.pending");
@@ -66,7 +66,7 @@ test("rename, resume where it left off, fork, and delete a session", async ({ pa
 });
 
 test("zooming out drops card text to labels, then to coloured blocks", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.locator("#runsel").selectOption("sample");
   const vp = page.locator("#viewport");
   const zoomOut = page.getByRole("button", { name: "Zoom out" });

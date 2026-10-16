@@ -1,5 +1,5 @@
 import { set, setTheme, showAllAgents, type Theme, useApp } from "../engine/store.ts";
-import { ViewToggle } from "../glance/ViewToggle.tsx";
+import { HomeButton, ViewToggle } from "../glance/ViewToggle.tsx";
 import { CapabilityRail } from "./CapabilityRail.tsx";
 import { Glyph } from "./glyphs.tsx";
 
@@ -30,6 +30,7 @@ export function CanvasControls({
   return (
     <>
       <div id="tl-controls" className="overlay">
+        <HomeButton />
         <button
           className="chipbtn"
           type="button"

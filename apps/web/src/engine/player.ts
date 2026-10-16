@@ -17,7 +17,7 @@ import {
   teamId,
   WorkspaceTimeline,
 } from "@argus/core";
-import { agentViewDefault, followAgent, get, set, setView, type View } from "./store.ts";
+import { followAgent, get, preferredAgentView, set, setView } from "./store.ts";
 
 export const workspace = new WorkspaceTimeline();
 /** One builder per agent, so switching agents keeps each canvas's reused bands. */
@@ -260,17 +260,10 @@ export function markSeen(agent: string): void {
   set({ seen: { ...seen, [agent]: workspace.vt } });
 }
 
-/** The view the board returns you to when you open an agent. */
-let lastAgentView: View | null = null;
-
-export function rememberAgentView(view: View): void {
-  if (view !== "board") lastAgentView = view;
-}
-
-/** Opens one agent from the board, in the canvas (or Glance, if that is how you were looking at agents). */
+/** Opens one agent from the board, the way you last looked at an agent's work (canvas, Glance or team canvas). */
 export function openAgent(agent: string): void {
   selectAgent(agent);
-  const view = lastAgentView ?? agentViewDefault();
+  const view = preferredAgentView();
   setView(view);
   // back on the team canvas, zoom in on the agent you picked
   if (view === "team") followAgent(agent);

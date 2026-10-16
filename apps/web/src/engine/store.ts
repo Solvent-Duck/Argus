@@ -7,10 +7,11 @@ import { create } from "zustand";
 export type Mode = "replay" | "live";
 export type Theme = "system" | "light" | "dark";
 /**
- * "canvas" shows one agent's whole run; "team" every agent's on one canvas; "glance" one agent a step at a time;
- * "board" every agent at once, as widgets
+ * "board" is home: every agent at once, as widgets, each opening into its own work. The rest are ways to look at
+ * that work: "canvas" one agent's whole run; "team" every agent's on one canvas; "glance" one agent a step at a time.
  */
-export type View = "canvas" | "team" | "glance" | "board";
+export type View = "board" | AgentView;
+export type AgentView = "canvas" | "team" | "glance";
 
 export interface RunOption {
   value: string;
@@ -115,7 +116,7 @@ export const useApp = create<AppState>(() => ({
   incomingFiles: null,
   draft: [{ ...DEFAULT_PROFILE }],
   expandedAgent: null,
-  view: storedView(),
+  view: viewFromUrl(),
   glancePinned: null,
   sheetOpen: false,
   seen: {},
@@ -126,32 +127,52 @@ export const useApp = create<AppState>(() => ({
 
 export const set = useApp.setState;
 
-/** The remembered view, or Glance on small and touch screens. */
-function storedView(): View {
+function isAgentView(v: unknown): v is AgentView {
+  return v === "canvas" || v === "team" || v === "glance";
+}
+
+/** Home (the Board), unless the address names a way of looking at an agent's work (`#canvas`, `#glance`, `#team`). */
+function viewFromUrl(): View {
+  const hash = typeof location === "object" ? location.hash.slice(1) : "";
+  return isAgentView(hash) ? hash : "board";
+}
+
+/** How you last looked at an agent's work, or Glance on small and touch screens. */
+export function preferredAgentView(): AgentView {
   try {
     const v = localStorage.getItem("argus.view");
-    if (v === "canvas" || v === "team" || v === "glance" || v === "board") return v;
+    if (isAgentView(v)) return v;
   } catch {
     /* fall through to the screen's default */
   }
-  return agentViewDefault();
-}
-
-/** The screen's default way to look at one agent. */
-export function agentViewDefault(): View {
   return typeof matchMedia === "function" && matchMedia("(max-width: 820px), (pointer: coarse)").matches
     ? "glance"
     : "canvas";
 }
 
+/**
+ * Switches views. Going between home and an agent's work is a step in the browser's history, so Back returns to
+ * the Board; switching between ways of looking at the work replaces it.
+ */
 export function setView(view: View): void {
+  const from = get().view;
   set({ view, glancePinned: null });
-  try {
-    localStorage.setItem("argus.view", view);
-  } catch {
-    /* still applies for this visit */
+  if (isAgentView(view)) {
+    try {
+      localStorage.setItem("argus.view", view);
+    } catch {
+      /* still applies for this visit */
+    }
   }
+  if (typeof history !== "object" || view === from) return;
+  const url = view === "board" ? location.pathname + location.search : `#${view}`;
+  if (view === "board" && history.state?.argusFromBoard) history.back();
+  else if (from === "board") history.pushState({ argusFromBoard: true }, "", url);
+  else history.replaceState(history.state, "", url);
 }
+
+if (typeof window === "object")
+  window.addEventListener("popstate", () => set({ view: viewFromUrl(), glancePinned: null }));
 
 function storedFocus(): boolean {
   try {

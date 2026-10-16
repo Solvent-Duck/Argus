@@ -9,7 +9,7 @@ import { endActiveSession } from "./helpers.ts";
 test.afterEach(async ({ request }) => endActiveSession(request));
 
 test("permission prompts: allow one write, deny another with a reason, queue a follow-up", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Question").fill("permission-queue: write some notes");
   await page.getByRole("button", { name: "Ask" }).click();
 
@@ -48,7 +48,7 @@ test("permission prompts: allow one write, deny another with a reason, queue a f
 });
 
 test("plan approval: render the plan, approve with auto-accepted edits", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Permission mode").selectOption("plan");
   await page.getByLabel("Question").fill("plan-approve: add a changelog");
   await page.getByRole("button", { name: "Ask" }).click();
@@ -63,7 +63,7 @@ test("plan approval: render the plan, approve with auto-accepted edits", async (
 });
 
 test("send now stops the current turn and goes first", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Question").fill("Pick a color");
   await page.getByRole("button", { name: "Ask" }).click();
   await expect(page.locator(".control.question.pending")).toBeVisible({ timeout: 15_000 });

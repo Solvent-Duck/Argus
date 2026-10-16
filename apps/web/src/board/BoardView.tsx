@@ -1,11 +1,10 @@
-// The Board: every agent in the workspace at once, for watching them passively. One widget per agent, packed
-// like a masonry wall, the ones that need you biggest and first. Clicking a widget opens that agent.
+// The Board, home: every agent in the workspace at once, for watching them passively. One widget per agent, packed
+// like a masonry wall, the ones that need you biggest and first. Clicking a widget opens that agent's work.
 
 import type { BoardWidget } from "@argus/core";
 import { ThemeButton } from "../canvas/CanvasControls.tsx";
-import { currentBoard } from "../engine/player.ts";
-import { useApp } from "../engine/store.ts";
-import { ViewToggle } from "../glance/ViewToggle.tsx";
+import { currentBoard, workspace } from "../engine/player.ts";
+import { setView, useApp } from "../engine/store.ts";
 import { Widget } from "./Widget.tsx";
 
 export function BoardView() {
@@ -14,12 +13,22 @@ export function BoardView() {
   // whole seconds are enough for "2m ago" and fading thoughts
   const second = useApp((s) => Math.floor(s.vt / 1000));
   const widgets = currentBoard();
+  const team = workspace.roster.length > 1;
   return (
     <section id="board" aria-label="Board: every agent at once">
       <div className="board-top">
         <Summary widgets={widgets} />
         <div className="glance-actions">
-          <ViewToggle />
+          {team && (
+            <button
+              className="chipbtn"
+              type="button"
+              onClick={() => setView("team")}
+              title="Every agent's work on one canvas, with a cursor for each"
+            >
+              Team canvas
+            </button>
+          )}
           <ThemeButton />
         </div>
       </div>

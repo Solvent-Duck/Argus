@@ -7,7 +7,7 @@ import { endActiveSession } from "./helpers.ts";
 test.afterEach(async ({ request }) => endActiveSession(request));
 
 test("elicitation form, capability rail, /setup with toolkit review, and the canvas redraws", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Question").fill("toolkit-setup: find the open login bugs in Linear");
   await page.getByRole("button", { name: "Ask" }).click();
 

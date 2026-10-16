@@ -6,7 +6,7 @@ const file = (name: string) => new URL(`./files/${name}`, import.meta.url).pathn
 test.afterEach(async ({ request }) => endActiveSession(request));
 
 test("attach files, send them with a question, and see them in chat and on the canvas", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Choose files to attach").setInputFiles([file("revenue.csv"), file("red-square.png")]);
   const chips = page.locator(".composer-files .att-chip");
   await expect(chips).toHaveCount(2);
@@ -29,7 +29,7 @@ test("attach files, send them with a question, and see them in chat and on the c
 });
 
 test("removing an attachment before sending drops it", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByLabel("Choose files to attach").setInputFiles([file("revenue.csv")]);
   await expect(page.locator(".composer-files .att-chip")).toHaveCount(1);
   await page.getByRole("button", { name: "Remove revenue.csv" }).click();

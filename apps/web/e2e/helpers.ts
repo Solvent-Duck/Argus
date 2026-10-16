@@ -9,9 +9,12 @@ export async function endActiveSession(request: APIRequestContext): Promise<void
   await request.post(`/api/sessions/${health.active.id}/close`, { headers, data: {} });
 }
 
-/** With a bridge the app opens on a blank chat; the smoke tests look at the bundled sample run. */
+/**
+ * With a bridge the app opens on a blank chat; the smoke tests look at the bundled sample run, on its canvas
+ * (`#canvas` skips the Board, home).
+ */
 export async function openSample(page: Page): Promise<void> {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await expect(page.locator("#runsel")).toHaveValue("new");
   await page.locator("#runsel").selectOption("sample");
 }

@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 test.skip(!!process.env.CI, "frame timing is not reliable on CI runners");
 
 test("pans a 1.3k-event session smoothly", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.getByRole("combobox", { name: "Run" }).selectOption("synthetic");
   await expect(page.locator(".node.call").first()).toBeVisible();
   await page.keyboard.press("Shift+Digit0"); // 100%

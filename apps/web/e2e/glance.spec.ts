@@ -33,7 +33,7 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("Glance is the default and a question can be answered from it", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#glance");
     await expect(page.locator("#glance")).toBeVisible();
 
     await page.getByLabel("Question").fill("What is the 2027 Brent forecast?");
@@ -50,7 +50,7 @@ test.describe("on a phone", () => {
   });
 
   test("the chat is a bottom sheet: a peek and the composer, opened on demand", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#glance");
     await page.locator("#runsel").selectOption("sample");
     const chat = page.locator("#chat");
     await expect(chat).toHaveAttribute("data-sheet", "closed");
@@ -72,7 +72,7 @@ test.describe("on a phone", () => {
   });
 
   test("visuals are a row you swipe through, without changing the step", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#glance");
     await page.locator("#runsel").selectOption("sample");
     await page.locator(".rail-dot.results").click();
     const stage = page.locator("#glance .stage");
