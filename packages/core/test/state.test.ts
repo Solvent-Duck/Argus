@@ -80,4 +80,20 @@ describe("adapter edge cases", () => {
     apply(S, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "nope", content: "x" }] } });
     expect(S.queries).toHaveLength(0);
   });
+
+  it("notes refused writes, spent budgets and messages waiting for a free slot in the chat", () => {
+    const S = freshState();
+    apply(S, { type: "argus", subtype: "queued", id: "a.h1", text: "Go", reason: "capacity", _t: 1 });
+    apply(S, { type: "argus", subtype: "conflict", file: "notes.md", other: "Researcher", kind: "stale_write", _t: 2 });
+    apply(S, { type: "argus", subtype: "budget", spentUsd: 0.25, budgetUsd: 0.1, _t: 3 });
+    expect(S.chat[0]).toMatchObject({ kind: "queued", reason: "capacity" });
+    expect(S.chat[1]).toMatchObject({
+      kind: "marker",
+      text: "Didn't overwrite notes.md: Researcher changed it after this agent last read it",
+    });
+    expect(S.chat[2]).toMatchObject({
+      kind: "marker",
+      text: expect.stringContaining("Spent $0.25 of its $0.10 budget"),
+    });
+  });
 });

@@ -37,7 +37,7 @@ Other entry points:
 
 Agents run as researchers, not with your Claude Code CLI defaults: Opus unless you pick another model, the default output style, a research brief in the system prompt, and Claude Code's coding and admin tools (cron, workflows, worktrees, …) hidden. Your MCP servers, connectors, skills and plugins still load.
 
-Bridge flags (after `npm start --`): `--model` (default `opus`, or `ARGUS_MODEL`), `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--runs-dir`. Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
+Bridge flags (after `npm start --`): `--model` (default `opus`, or `ARGUS_MODEL`), `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--runs-dir`, `--max-busy` (how many of a session's agents may work at once, default 4, or `ARGUS_MAX_BUSY`). Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
 
 **Source scoring** needs `ANTHROPIC_API_KEY` (see [.env.example](.env.example)). A small model labels where each fetched source stands on each claim the agent weighs and which organization its data really comes from. That fills the tallies on claim cards. Without a key everything else works and the tallies stay empty.
 

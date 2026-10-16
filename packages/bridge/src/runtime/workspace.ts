@@ -27,6 +27,7 @@ import type { StoredAttachment } from "../attachments.ts";
 import type { ArgusHooks } from "../mcp/argus-server.ts";
 import type { ToolkitStore } from "../toolkit.ts";
 import { AgentRunner, type RunnerHistory } from "./agent.ts";
+import { FileRegistry } from "./files.ts";
 import { slugId } from "./library.ts";
 import type { ResumeInfo, Runtime, SessionOptions } from "./types.ts";
 
@@ -42,7 +43,11 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
   serversFor?: (hooks: ArgusHooks) => Record<string, McpServerConfig>;
   /** the toolkit every agent's calls are drawn with; streamed as `argus/toolkit` */
   toolkit?: ToolkitStore;
+  /** how many agents may work at once; messages to others wait for a free slot (consults don't) */
+  maxBusy?: number;
 };
+
+export const DEFAULT_MAX_BUSY = 4;
 
 const busyStates: SessionStatus[] = ["starting", "running", "requires_action"];
 
@@ -128,6 +133,19 @@ export class Workspace {
   private claimedCalls = new Set<string>();
   /** how long a consult waits for its answer */
   consultTimeoutMs = 5 * 60_000;
+  /** who read and wrote what in the shared folder */
+  private files: FileRegistry;
+  /** notes agents shared with post_note, and how many of them each agent has read */
+  private notes: { id: string; from: string; text: string }[] = [];
+  private notesRead = new Map<string, number>();
+  /** messages waiting for a free slot (more than `maxBusy` agents would be working) */
+  private held: { id: string; agent: string; text: string; priority: Priority; attachments: StoredAttachment[] }[] = [];
+  private heldSeq = 0;
+  /** what each agent has spent (USD), and the SDK's running total it was last told, to add up across restarts */
+  private spent = new Map<string, number>();
+  private lastCost = new Map<string, number>();
+  /** agents told they are out of budget, until it is raised */
+  private overBudget = new Set<string>();
   private listeners = new Set<Listener>();
   private statusListeners = new Set<(s: SessionStatus) => void>();
   private runtime: Runtime;
@@ -153,6 +171,7 @@ export class Workspace {
     this.id = id;
     this.runtime = runtime;
     this.base = base;
+    this.files = new FileRegistry(base.cwd);
     this.history = history;
     this.roster = roster.map((a) => ({ ...a }));
     mkdirSync(runsDir, { recursive: true });
@@ -167,6 +186,15 @@ export class Workspace {
       // a second's gap marks where the earlier session stopped
       this.start = Date.now() - lastT - 1000;
       this.events.push(...evs);
+      // what the earlier session did still counts: files read and written, notes shared, money spent
+      for (const e of evs) {
+        this.files.observe(e);
+        if (e.type === "argus" && e.subtype === "note" && e.agent)
+          this.notes.push({ id: String(e.id), from: e.agent, text: String(e.text) });
+        if (e.type === "result" && e.agent) this.charge(e.agent, e);
+        if (e.type === "argus" && e.subtype === "queued" && e.reason === "capacity")
+          this.heldSeq = Math.max(this.heldSeq, Number(String(e.id).split(".h")[1]) || 0);
+      }
       if (history.fork) writeFileSync(this.file, evs.map((e) => `${JSON.stringify(e)}\n`).join(""));
       this.emit(
         {
@@ -228,6 +256,7 @@ export class Workspace {
   emit(ev: AgentEvent, agent?: string): void {
     const stamped = { ...ev, ...(agent ? { agent } : {}), _t: Date.now() - this.start, seq: ++this.seq } as AgentEvent;
     this.events.push(stamped);
+    this.files.observe(stamped);
     appendFileSync(this.file, `${JSON.stringify(stamped)}\n`);
     for (const fn of this.listeners) fn(stamped);
   }
@@ -282,6 +311,8 @@ export class Workspace {
     if (!cur) throw httpError(404, "No such agent in this session.");
     const next = { ...cur, ...patch, id };
     this.roster[i] = next;
+    // a new budget is checked afresh at the end of the agent's next turn
+    if ("budgetUsd" in patch) this.overBudget.delete(id);
     this.emitRoster();
     const runner = this.runners.get(id);
     let restartNeeded = false;
@@ -303,6 +334,7 @@ export class Workspace {
     this.runners.delete(id);
     for (const c of [...this.open.values()])
       if (c.to === id) c.finish("They were removed from the session before answering.", "failed");
+    this.held = this.held.filter((h) => h.agent !== id);
     this.roster = this.roster.filter((a) => a.id !== id);
     this.emitRoster();
     this.refreshStatus();
@@ -322,8 +354,107 @@ export class Workspace {
     agent = this.lead,
   ): { agent: string } & ({ turn: number } | { queued: string }) {
     if (this.closed) throw httpError(409, "This session has ended. Start a new one.");
-    if (!this.agent(agent)) throw httpError(404, "No such agent in this session.");
-    return { agent, ...this.runner(agent).send(text, priority, attachments) };
+    const profile = this.agent(agent);
+    if (!profile) throw httpError(404, "No such agent in this session.");
+    if (this.isOverBudget(agent))
+      throw httpError(
+        409,
+        `${profile.name} has spent its $${(profile.budgetUsd ?? 0).toFixed(2)} budget. Raise it on ${profile.name}'s card to keep going.`,
+      );
+    const r = this.runner(agent);
+    if (!r.working && this.busyCount() >= this.maxBusy)
+      return { agent, queued: this.hold(agent, text, priority, attachments) };
+    return { agent, ...r.send(text, priority, attachments) };
+  }
+
+  get maxBusy(): number {
+    return Math.max(1, this.base.maxBusy ?? DEFAULT_MAX_BUSY);
+  }
+
+  /** Agents with a turn in progress. */
+  private busyCount(): number {
+    let n = 0;
+    for (const r of this.runners.values()) if (!r.closed && r.working) n++;
+    return n;
+  }
+
+  /** Holds a message until fewer than `maxBusy` agents are working; shown as queued, waiting for a free slot. */
+  private hold(agent: string, text: string, priority: Priority, attachments: StoredAttachment[]): string {
+    const id = `${agent}.h${++this.heldSeq}`;
+    const item = { id, agent, text, priority, attachments };
+    if (priority === "now") this.held.unshift(item);
+    else this.held.push(item);
+    const refs = attachments.map(({ file, ...ref }) => ref);
+    this.emit(
+      { type: "argus", subtype: "queued", id, text, reason: "capacity", ...(refs.length ? { attachments: refs } : {}) },
+      agent,
+    );
+    return id;
+  }
+
+  /** Sends held messages, oldest first, while there are free slots and their agents are idle. */
+  private release(): void {
+    for (const h of [...this.held]) {
+      if (this.busyCount() >= this.maxBusy) return;
+      const r = this.runners.get(h.agent);
+      if (!r || r.closed || r.working) continue;
+      this.held.splice(this.held.indexOf(h), 1);
+      r.send(h.text, h.priority, h.attachments, undefined, h.id);
+    }
+  }
+
+  private isOverBudget(agent: string): boolean {
+    const budget = this.agent(agent)?.budgetUsd;
+    return !!budget && budget > 0 && (this.spent.get(agent) ?? 0) >= budget;
+  }
+
+  /** What an agent spent this turn, from its result's running total (which starts again when its runner does). */
+  private charge(agent: string, result: AgentEvent): void {
+    const total = (result as { total_cost_usd?: unknown }).total_cost_usd;
+    if (typeof total !== "number" || !Number.isFinite(total)) return;
+    const last = this.lastCost.get(agent) ?? 0;
+    this.spent.set(agent, (this.spent.get(agent) ?? 0) + (total >= last ? total - last : total));
+    this.lastCost.set(agent, total);
+  }
+
+  /** An agent's turn ended: count what it spent, and stop it taking new work if that used up its budget. */
+  private afterTurn(agent: string, result: AgentEvent): void {
+    this.charge(agent, result);
+    if (this.isOverBudget(agent) && !this.overBudget.has(agent)) {
+      this.overBudget.add(agent);
+      this.runners.get(agent)?.cancelAllQueued();
+      for (const h of this.held.filter((x) => x.agent === agent)) this.cancelQueued(h.id);
+      this.emit(
+        {
+          type: "argus",
+          subtype: "budget",
+          spentUsd: this.spent.get(agent) ?? 0,
+          budgetUsd: this.agent(agent)?.budgetUsd ?? 0,
+        },
+        agent,
+      );
+    }
+    // after the runner sends its own next queued message, so the count is right
+    queueMicrotask(() => this.release());
+  }
+
+  // ---------- notes ----------
+
+  postNote(from: string, text: string): string {
+    const id = `${from}.n${this.notes.length + 1}`;
+    this.notes.push({ id, from, text });
+    this.emit({ type: "argus", subtype: "note", id, text }, from);
+    const others = this.roster.length - 1;
+    return `Shared with ${others} teammate${others === 1 ? "" : "s"}. They see it when they read their notes.`;
+  }
+
+  /** The notes teammates posted since `agent` last read them. */
+  readNotes(agent: string): string {
+    const from = this.notesRead.get(agent) ?? 0;
+    this.notesRead.set(agent, this.notes.length);
+    const fresh = this.notes.slice(from).filter((n) => n.from !== agent);
+    if (!fresh.length) return "No new notes from your teammates.";
+    return fresh.map((n) => `From ${this.agent(n.from)?.name ?? n.from}:\n${n.text}`).join("\n\n");
   }
 
   respond(controlId: string, response: ControlResponse): boolean {
@@ -331,6 +462,12 @@ export class Workspace {
   }
 
   cancelQueued(queueId: string): boolean {
+    const i = this.held.findIndex((h) => h.id === queueId);
+    if (i >= 0) {
+      const [h] = this.held.splice(i, 1);
+      if (h) this.emit({ type: "argus", subtype: "dequeued", id: queueId }, h.agent);
+      return true;
+    }
     return this.owner(queueId)?.cancelQueued(queueId) ?? false;
   }
 
@@ -405,6 +542,7 @@ export class Workspace {
     if (!to) throw new Error(`There is no teammate called "${ask}". Your teammates: ${names || "none"}.`);
     if (to === from) throw new Error("That is you. Ask a teammate instead.");
     const toName = this.agent(to)?.name ?? to;
+    if (this.isOverBudget(to)) throw new Error(`${toName} has spent its budget and can't take questions now.`);
 
     // a consult made while answering one goes one level deeper
     let depth = 1;
@@ -515,6 +653,22 @@ export class Workspace {
     };
     const hooks = this.hooksFor(id, () => this.runners.get(id));
     options.argus = hooks;
+    // a write over a teammate's newer change is refused, whatever the permission mode
+    options.preToolUse = (tool, input) => {
+      const stale = this.files.check(id, tool, input, (a) => this.agent(a)?.name ?? a);
+      if (!stale) return null;
+      this.emit(
+        {
+          type: "argus",
+          subtype: "conflict",
+          file: stale.file,
+          other: this.agent(stale.other)?.name ?? stale.other,
+          kind: "stale_write",
+        },
+        id,
+      );
+      return stale.message;
+    };
     if (this.base.serversFor) options.mcpServers = { ...this.base.mcpServers, ...this.base.serversFor(hooks) };
     // an agent of a resumed or forked session picks up its SDK session, once; a restart later starts fresh
     let past: RunnerHistory | undefined;
@@ -534,7 +688,10 @@ export class Workspace {
     this.runners.set(id, r);
     this.emitToolkit(id);
     r.onStatus(() => this.refreshStatus());
-    r.onResult((thread, result) => this.answered(thread, result));
+    r.onResult((thread, result) => {
+      this.answered(thread, result);
+      this.afterTurn(id, result);
+    });
     for (const fn of this.agentListeners) fn(id, r);
     return r;
   }
@@ -552,6 +709,8 @@ export class Workspace {
               const r = await this.consult(agent, ask, question, signal);
               return { text: r.text, ok: r.status === "replied" };
             },
+            postNote: (text: string) => this.postNote(agent, text),
+            readNotes: () => this.readNotes(agent),
           }
         : {}),
       capabilities: async () => {

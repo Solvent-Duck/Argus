@@ -79,6 +79,7 @@ export const CALL_GLYPH: Record<CallKind, GlyphName> = {
   todo: "todo",
   resource: "source",
   consult: "consult",
+  note: "doc",
   meta: "thought",
 };
 

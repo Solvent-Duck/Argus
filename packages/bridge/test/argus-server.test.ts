@@ -144,4 +144,24 @@ describe("argus MCP server", () => {
     expect(asked).toEqual(["Researcher: What is it?", "Slow: What is it?", "Nobody: What is it?"]);
     expect(ARGUS_READ_ONLY).toContain(`mcp__${ARGUS_SERVER}__consult_agent`);
   });
+
+  it("offers post_note and read_notes only with both note hooks", async () => {
+    expect((await (await connect()).listTools()).tools.map((t) => t.name)).not.toContain("post_note");
+    const posted: string[] = [];
+    const client = await connect({
+      postNote: (t) => {
+        posted.push(t);
+        return "Shared with 1 teammate.";
+      },
+      readNotes: () => "From Researcher:\nCATL leads.",
+    });
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["post_note", "read_notes"]),
+    );
+    expect(text(await client.callTool({ name: "post_note", arguments: { text: "Cobalt bottoms in 2026." } }))).toBe(
+      "Shared with 1 teammate.",
+    );
+    expect(text(await client.callTool({ name: "read_notes", arguments: {} }))).toContain("CATL leads.");
+    expect(posted).toEqual(["Cobalt bottoms in 2026."]);
+  });
 });

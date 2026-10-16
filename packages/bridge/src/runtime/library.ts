@@ -19,6 +19,8 @@ export const ProfileFields = z.strictObject({
     .optional(),
   permissionMode: z.enum(MODES).optional(),
   effort: z.enum(EFFORTS).optional(),
+  /** USD; 0 means no budget */
+  budgetUsd: z.number().min(0).max(10_000).optional(),
   color: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)

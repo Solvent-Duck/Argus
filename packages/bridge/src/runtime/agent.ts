@@ -90,6 +90,11 @@ export class AgentRunner {
     return this.turns;
   }
 
+  /** Whether a turn is in progress. */
+  get working(): boolean {
+    return this.busy;
+  }
+
   /** Called when a turn ends, with the consult it answered (if any) and its `result` message. */
   onResult(fn: (thread: string | null, result: AgentEvent) => void): () => void {
     this.resultListeners.add(fn);
@@ -106,9 +111,11 @@ export class AgentRunner {
     attachments: StoredAttachment[] = [],
     /** the consult this turn answers */
     thread?: string,
+    /** a message the workspace held (for a free slot) that this turn now sends */
+    held?: string,
   ): { turn: number } | { queued: string } {
     if (this.closed) throw Object.assign(new Error("This session has ended. Start a new one."), { status: 409 });
-    if (!this.busy) return { turn: this.dispatch(text, priority, attachments, undefined, thread) };
+    if (!this.busy) return { turn: this.dispatch(text, priority, attachments, held, thread) };
     const id = `${this.id}.q${++this.queued}`;
     const item = { id, text, priority, attachments, ...(thread ? { thread } : {}) };
     const refs = attachments.map(({ file, ...ref }) => ref);
@@ -134,6 +141,11 @@ export class AgentRunner {
     this.queue.splice(i, 1);
     this.emit({ type: "argus", subtype: "dequeued", id });
     return true;
+  }
+
+  /** Withdraws every held message (the agent is out of budget, say). */
+  cancelAllQueued(): void {
+    for (const q of [...this.queue]) this.cancelQueued(q.id);
   }
 
   /** Withdraws the turn answering a consult: drops it if it is still held, or stops it if it is running. */

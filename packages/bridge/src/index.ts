@@ -6,7 +6,7 @@
 //   npm start -- --fake               replay a recording instead of calling Claude (no tokens)
 //
 // Flags:  --port 8787  --host 127.0.0.1  --model <id|alias>  --permission-mode default|acceptEdits|plan|auto|dontAsk
-//         --allow-code (python3)  --allow-write  --no-stance  --stance-model claude-haiku-5-5  --runs-dir ./runs
+//         --allow-code (python3)  --allow-write  --no-stance  --stance-model claude-haiku-5-5  --runs-dir ./runs  --max-busy 4
 //         --fake  --scenario <recording.jsonl>  --speed 2
 // Env:    ANTHROPIC_API_KEY (stance scoring only), ARGUS_CLAUDE_PATH (use your own claude binary), ARGUS_RUNTIME=fake,
 //         ARGUS_MODEL, ARGUS_PERMISSION_MODE, ARGUS_RUNS_DIR, ARGUS_SCENARIO, ARGUS_STANCE_MODEL,

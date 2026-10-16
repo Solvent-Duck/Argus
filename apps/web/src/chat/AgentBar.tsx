@@ -197,6 +197,8 @@ function AgentCard({
       model: rest.model || undefined,
       permissionMode: rest.permissionMode || undefined,
       effort: rest.effort || undefined,
+      // 0 clears a budget (JSON can't send undefined)
+      budgetUsd: rest.budgetUsd ?? 0,
     };
   };
 
@@ -342,6 +344,17 @@ function AgentCard({
                   </option>
                 ))}
               </select>
+            </label>
+            <label title="Once it has spent this much, it takes no new turns until you raise it. Checked when a turn ends.">
+              Budget (USD)
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                placeholder="None"
+                value={form.budgetUsd ? form.budgetUsd : ""}
+                onChange={(e) => field("budgetUsd", e.target.value ? Math.max(0, Number(e.target.value)) : undefined)}
+              />
             </label>
           </div>
           <div className="agent-colors" role="radiogroup" aria-label="Color">

@@ -34,6 +34,31 @@ export const sdkRuntime: Runtime = {
         settings: { outputStyle: "default" },
         canUseTool,
         onElicitation,
+        ...(o.preToolUse
+          ? {
+              hooks: {
+                PreToolUse: [
+                  {
+                    hooks: [
+                      async (input) => {
+                        if (input.hook_event_name !== "PreToolUse") return { continue: true };
+                        const reason = o.preToolUse?.(input.tool_name, input.tool_input);
+                        return reason
+                          ? {
+                              hookSpecificOutput: {
+                                hookEventName: "PreToolUse" as const,
+                                permissionDecision: "deny" as const,
+                                permissionDecisionReason: reason,
+                              },
+                            }
+                          : { continue: true };
+                      },
+                    ],
+                  },
+                ],
+              },
+            }
+          : {}),
         // `env` replaces the child's environment, so keep the parent's.
         env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
         pathToClaudeCodeExecutable: o.claudePath,

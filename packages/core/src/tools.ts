@@ -21,6 +21,7 @@ export type CallKind =
   | "todo"
   | "resource"
   | "consult"
+  | "note"
   | "meta";
 
 export type ToolRole = "search" | "read" | "call";
@@ -40,11 +41,12 @@ export type CallExtra =
   /** one agent asking another in the same session; `to` is the other agent's id */
   | { type: "consult"; to: string; question: string; reply?: string };
 
-/**
- * Reserved: the tool an agent will call to ask another agent in its session (input `{agent, question}`).
- * The canvas and chat render it now; the bridge does not offer it to agents yet.
- */
+/** Asks a teammate in the same session and waits for the answer (`{agent, question}`). */
 export const CONSULT_TOOL = "mcp__argus__consult_agent";
+/** Shares a finding with the team without asking anyone (`{text}`). */
+export const POST_NOTE_TOOL = "mcp__argus__post_note";
+/** Reads the notes teammates posted since this agent last read them. */
+export const READ_NOTES_TOOL = "mcp__argus__read_notes";
 
 /** Research lens: the agent declares a claim to weigh sources against (`{claim}`). Replaces `[[axis:]]`. */
 export const CLAIM_TOOL = "mcp__argus__declare_claim";
@@ -353,6 +355,19 @@ BUILTINS[CONSULT_TOOL] = {
     summary: clip(firstLine(r.text), 90),
     extra: { type: "consult", to: str(i.agent), question: clip(str(i.question), 400), reply: clip(r.text, 600) },
   }),
+};
+BUILTINS[POST_NOTE_TOOL] = {
+  role: "call",
+  kind: "note",
+  label: (i) => `Note: ${clip(str(i.text), 70)}`,
+  detail: (i) => str(i.text),
+  result: (r) => ({ summary: clip(firstLine(r.text), 90) }),
+};
+BUILTINS[READ_NOTES_TOOL] = {
+  role: "call",
+  kind: "note",
+  label: () => "Read the team's notes",
+  result: (r) => ({ summary: clip(firstLine(r.text), 90) }),
 };
 BUILTINS[CLAIM_TOOL] = { role: "call", kind: "meta", label: (i) => `Claim: ${str(i.claim)}` };
 BUILTINS[FIGURE_TOOL] = { role: "call", kind: "meta", label: (i) => `Figure: ${str(i.label)}` };

@@ -318,7 +318,7 @@ export function ChatPanel() {
                     </span>
                   )}
                   <span className="queued-meta">
-                    Queued
+                    {m.reason === "capacity" ? "Waiting for a free slot" : "Queued"}
                     {live && session && (
                       <button
                         type="button"

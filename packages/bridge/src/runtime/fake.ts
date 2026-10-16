@@ -6,7 +6,8 @@
 // so `/setup` replays end to end. `stopTask` ends a recorded sub-agent or background task early: the rest of its
 // work (and its nested sub-agents') is skipped and a `stopped` task_notification takes its place. A recorded
 // `consult_agent` call really asks the teammate (through the argus hooks) and plays their answer in place of the
-// recorded one, so agent-to-agent consults run end to end.
+// recorded one, so agent-to-agent consults run end to end; `post_note` and `read_notes` reach the team for real
+// too. `preToolUse` is checked before each recorded call, and a refusal replaces the call's recorded result.
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -15,6 +16,8 @@ import {
   CONSULT_TOOL,
   type ContentBlock,
   isArgus,
+  POST_NOTE_TOOL,
+  READ_NOTES_TOOL,
   SAVE_TOOLKIT_TOOL,
   type SystemInitEvent,
 } from "@argus/core";
@@ -105,7 +108,7 @@ export function fakeRuntime(
       const injected: AgentEvent[] = [];
       /** calls that already have a result, and the scope each call was made in */
       const answered = new Set<string>();
-      /** consult calls answered live, whose recorded results are skipped */
+      /** calls answered live (consults, notes) or refused by preToolUse, whose recorded results are skipped */
       const consulted = new Set<string>();
       const parentOf = new Map<string, string>();
       const track = (ev: AgentEvent) => {
@@ -185,13 +188,15 @@ export function fakeRuntime(
             track(ev);
             yield strip(ev);
             if (ev.type === "assistant") {
-              const denied = await askFor(ev);
+              // like the SDK: PreToolUse runs before the permission prompt, once per call
+              const refusals = refuse(ev);
+              const denied = await askFor(ev, refusals);
               if (denied) {
                 yield denied;
                 skipToResult = true;
               } else {
                 saveToolkits(ev);
-                for await (const reply of consults(ev)) {
+                for await (const reply of live(ev, refusals)) {
                   track(reply);
                   yield reply;
                 }
@@ -213,11 +218,11 @@ export function fakeRuntime(
        * answers the way the recorded user did; if they say no where the recording said yes, the turn is cut
        * short with a denial tool_result.
        */
-      async function askFor(ev: AgentEvent): Promise<AgentEvent | null> {
+      async function askFor(ev: AgentEvent, refusals: Map<string, string>): Promise<AgentEvent | null> {
         const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
         if (!Array.isArray(blocks)) return null;
         for (const b of blocks) {
-          if (b.type !== "tool_use") continue;
+          if (b.type !== "tool_use" || refusals.has(String(b.id))) continue;
           const req = rec?.controls.get(String(b.id));
           if (!req) continue;
           const res = await canUseTool(
@@ -260,20 +265,43 @@ export function fakeRuntime(
         );
       }
 
-      /** Recorded consult_agent calls ask the teammate for real; their answers replace the recorded results. */
-      async function* consults(ev: AgentEvent): AsyncGenerator<AgentEvent> {
-        const consult = options.argus?.consult;
+      /**
+       * Calls the team really answers: consult_agent asks the teammate, post_note and read_notes reach the
+       * session's notes; and any call preToolUse refuses. Their live results replace the recorded ones.
+       */
+      /** The calls in this message preToolUse refuses, with why. */
+      function refuse(ev: AgentEvent): Map<string, string> {
+        const out = new Map<string, string>();
         const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
-        if (!consult || !Array.isArray(blocks)) return;
+        if (!options.preToolUse || !Array.isArray(blocks)) return out;
         for (const b of blocks) {
-          if (b.type !== "tool_use" || b.name !== CONSULT_TOOL) continue;
-          const i = (b.input ?? {}) as { agent?: string; question?: string };
-          let r: { text: string; ok: boolean };
+          if (b.type !== "tool_use") continue;
+          const reason = options.preToolUse(String(b.name), b.input);
+          if (reason) out.set(String(b.id), reason);
+        }
+        return out;
+      }
+
+      async function* live(ev: AgentEvent, refusals: Map<string, string>): AsyncGenerator<AgentEvent> {
+        const hooks = options.argus;
+        const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
+        if (!Array.isArray(blocks)) return;
+        for (const b of blocks) {
+          if (b.type !== "tool_use") continue;
+          const i = (b.input ?? {}) as { agent?: string; question?: string; text?: string };
+          let r: { text: string; ok: boolean } | null = null;
+          const refused = refusals.get(String(b.id));
           try {
-            r = await consult(String(i.agent ?? ""), String(i.question ?? ""), abort.signal);
+            if (refused) r = { text: refused, ok: false };
+            else if (b.name === CONSULT_TOOL && hooks?.consult)
+              r = await hooks.consult(String(i.agent ?? ""), String(i.question ?? ""), abort.signal);
+            else if (b.name === POST_NOTE_TOOL && hooks?.postNote)
+              r = { text: hooks.postNote(String(i.text ?? "")), ok: true };
+            else if (b.name === READ_NOTES_TOOL && hooks?.readNotes) r = { text: hooks.readNotes(), ok: true };
           } catch (err) {
             r = { text: (err as Error).message, ok: false };
           }
+          if (!r) continue;
           if (interrupted) return;
           consulted.add(String(b.id));
           yield {

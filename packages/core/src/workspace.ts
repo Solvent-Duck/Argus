@@ -22,7 +22,7 @@ const EMPTY = new Timeline();
 export const agentOf = (ev: AgentEvent): string =>
   typeof ev.agent === "string" && ev.agent ? ev.agent : DEFAULT_AGENT;
 
-const WORKSPACE_ONLY = new Set(["roster", "consult", "consult_reply", "header"]);
+const WORKSPACE_ONLY = new Set(["roster", "consult", "consult_reply", "note", "header"]);
 const isWorkspaceEvent = (ev: AgentEvent): ev is ArgusEvent =>
   ev.type === "argus" && WORKSPACE_ONLY.has(String(ev.subtype));
 

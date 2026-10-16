@@ -148,7 +148,7 @@ export interface Thought {
 /** `thread`: the consult it answers, for a turn an agent took on another agent's request */
 export type ChatItem = { t: number; thread?: string } & (
   | { kind: "user"; text: string; turn: number; attachments?: AttachmentRef[] }
-  | { kind: "queued"; id: string; text: string; attachments?: AttachmentRef[] }
+  | { kind: "queued"; id: string; text: string; attachments?: AttachmentRef[]; reason?: "capacity" }
   | { kind: "text" | "answer"; text: string }
   | { kind: "control"; id: string }
   /** a note in the conversation: context compacted, a session resumed */
@@ -596,6 +596,21 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         id: ev.id,
         text: ev.text,
         ...(ev.attachments?.length ? { attachments: ev.attachments } : {}),
+        ...(ev.reason ? { reason: ev.reason } : {}),
+      });
+      return;
+    case "conflict":
+      S.chat.push({
+        kind: "marker",
+        text: `Didn't overwrite ${ev.file}: ${ev.other} changed it after this agent last read it`,
+        t,
+      });
+      return;
+    case "budget":
+      S.chat.push({
+        kind: "marker",
+        text: `Spent $${ev.spentUsd.toFixed(2)} of its $${ev.budgetUsd.toFixed(2)} budget; it takes no new turns until the budget is raised`,
+        t,
       });
       return;
     case "dequeued":

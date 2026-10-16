@@ -24,6 +24,11 @@ export interface SessionOptions {
   mcpServers?: Record<string, McpServerConfig>;
   /** what the argus server's `/setup` tools reach; the fake runtime uses it to replay a saved toolkit */
   argus?: ArgusHooks;
+  /**
+   * Checked before every tool call, whatever the permission mode: a reason refuses the call (the agent sees it as
+   * the tool's error). The SDK runtime runs it as a PreToolUse hook; the fake runtime before replaying a call.
+   */
+  preToolUse?: (tool: string, input: unknown) => string | null;
   /** local plugin folders to load (the Argus plugin with the `setup` skill) */
   plugins?: string[];
   /** continue an earlier session: the agent's SDK session id, and what it already did (for the fake runtime) */

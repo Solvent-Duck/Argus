@@ -247,6 +247,7 @@ export class SessionManager {
         // each agent gets its own argus server, wired to its own capabilities
         serversFor: (hooks) => ({ [ARGUS_SERVER]: createArgusServer(hooks) }),
         toolkit: this.toolkit,
+        maxBusy: this.cfg.maxBusy,
         plugins: [this.cfg.pluginDir],
         claudePath: this.cfg.claudePath,
       },

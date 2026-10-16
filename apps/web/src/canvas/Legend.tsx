@@ -13,6 +13,7 @@ const ITEMS: [GlyphName, string][] = [
   ["skill", "Skill"],
   ["agent", "Sub-agent"],
   ["consult", "Asked another agent"],
+  ["doc", "Team note"],
   ["question", "Question / approval"],
   ["todo", "Plan / todos"],
   ["artifact", "Key figure"],

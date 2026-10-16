@@ -26,6 +26,10 @@ export interface ArgusHooks {
   saveToolkit?(entries: unknown, replace: boolean): { saved: number; total: number; file: string };
   /** asks a teammate (by name or id) and waits for their answer; only offered in sessions with a team */
   consult?(agent: string, question: string, signal?: AbortSignal): Promise<{ text: string; ok: boolean }>;
+  /** shares a note with the team; returns what to tell the agent */
+  postNote?(text: string): string;
+  /** the notes teammates posted since this agent last read them, as text */
+  readNotes?(): string;
 }
 
 const DESCRIPTIONS: Record<VisualKind, string> = {
@@ -42,9 +46,14 @@ const GUIDANCE =
   " Pass `ref` for where the numbers came from (a URL you read, or tool:<tool_use id> for something you computed) so the canvas can check it. Reuse an `id` to revise a visual. Keep it to the few visuals that carry the answer.";
 
 /** Tools the session allows without asking. `save_toolkit` is left out on purpose. */
-export const ARGUS_READ_ONLY = ["declare_claim", "cite_figure", "list_capabilities", "consult_agent"].map(
-  (t) => `mcp__${ARGUS_SERVER}__${t}`,
-);
+export const ARGUS_READ_ONLY = [
+  "declare_claim",
+  "cite_figure",
+  "list_capabilities",
+  "consult_agent",
+  "post_note",
+  "read_notes",
+].map((t) => `mcp__${ARGUS_SERVER}__${t}`);
 
 const text = (t: string, isError = false) => ({
   ...(isError ? { isError: true } : {}),
@@ -152,10 +161,30 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
         ),
       ]
     : [];
+  const { postNote, readNotes } = hooks;
+  const notes =
+    postNote && readNotes
+      ? [
+          tool(
+            "post_note",
+            "Share a finding with your teammates without asking anyone: a fact, a source worth reading, a decision, or what you are working on so nobody duplicates it. Teammates see it when they call read_notes. Keep it short and self-contained.",
+            { text: z.string().min(3).max(2000).describe("the note, with any URL or file it rests on") },
+            async (args: { text: string }) => text(postNote(args.text)),
+            { annotations: { readOnlyHint: true }, alwaysLoad: true },
+          ),
+          tool(
+            "read_notes",
+            "Read the notes your teammates posted since you last read them. Check before starting a piece of work, so you build on what they found.",
+            {},
+            async () => text(readNotes()),
+            { annotations: { readOnlyHint: true }, alwaysLoad: true },
+          ),
+        ]
+      : [];
 
   return createSdkMcpServer({
     name: ARGUS_SERVER,
     version: "0.2.0",
-    tools: [...visuals, ...research, ...setup, ...team],
+    tools: [...visuals, ...research, ...setup, ...team, ...notes],
   });
 }

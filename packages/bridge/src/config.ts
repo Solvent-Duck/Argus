@@ -18,6 +18,8 @@ export interface Config {
   allowWrite: boolean;
   stanceModel: string;
   stanceOn: boolean;
+  /** how many of a session's agents may work at once */
+  maxBusy: number;
   /** use this Claude Code binary instead of the one bundled with the SDK */
   claudePath: string | undefined;
   runsDir: string;
@@ -42,6 +44,7 @@ const VALUE_FLAGS = new Set([
   "--permission-mode",
   "--scenario",
   "--speed",
+  "--max-busy",
 ]);
 const MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk"];
 
@@ -73,6 +76,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     allowCode: flag("--allow-code"),
     allowWrite: flag("--allow-write"),
     stanceModel: opt("--stance-model", env.ARGUS_STANCE_MODEL || "claude-haiku-5-5"),
+    maxBusy: Math.max(1, Number(opt("--max-busy", env.ARGUS_MAX_BUSY || "4")) || 4),
     stanceOn: !fake && !flag("--no-stance") && !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
     runsDir,

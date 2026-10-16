@@ -78,6 +78,8 @@ export interface ArgusQueued extends Stamped {
   id: string;
   text: string;
   attachments?: AttachmentRef[];
+  /** why it waits: behind the agent's own turn (absent), or for a free slot among the session's busy agents */
+  reason?: "capacity";
 }
 /** A queued message withdrawn before it was sent. */
 export interface ArgusDequeued extends Stamped {
@@ -175,6 +177,8 @@ export interface AgentProfile {
   color: string;
   /** the library agent it was copied from */
   libraryId?: string;
+  /** stop giving it new turns once it has spent this much (USD, as the SDK reports it at the end of a turn); 0 or absent: no budget */
+  budgetUsd?: number;
 }
 /** The workspace's agents, emitted at start and whenever the roster changes. */
 export interface ArgusRoster extends Stamped {
@@ -197,6 +201,30 @@ export interface ArgusConsult extends Stamped {
   depth?: number;
   /** the asker's consult_agent call */
   tool_use_id?: string;
+}
+/** A finding an agent shared with its team with `post_note`; tagged with the agent that posted it. */
+export interface ArgusNote extends Stamped {
+  type: "argus";
+  subtype: "note";
+  id: string;
+  text: string;
+}
+/** A write the bridge refused: another agent changed the file after this one last read it. */
+export interface ArgusConflict extends Stamped {
+  type: "argus";
+  subtype: "conflict";
+  /** path relative to the session's work folder */
+  file: string;
+  /** the name of the agent that changed it */
+  other: string;
+  kind: "stale_write";
+}
+/** An agent spent its budget and takes no new turns until it is raised. */
+export interface ArgusBudget extends Stamped {
+  type: "argus";
+  subtype: "budget";
+  spentUsd: number;
+  budgetUsd: number;
 }
 export type ConsultStatus = "pending" | "replied" | "failed" | "cancelled" | "timeout";
 export interface ArgusConsultReply extends Stamped {
@@ -310,6 +338,9 @@ export type ArgusEvent =
   | ArgusConsult
   | ArgusConsultReply
   | ArgusUsage
+  | ArgusNote
+  | ArgusConflict
+  | ArgusBudget
   | ArgusToolkit
   | ArgusMeta
   | ArgusPartial
