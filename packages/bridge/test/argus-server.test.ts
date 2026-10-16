@@ -113,4 +113,35 @@ describe("argus MCP server", () => {
     expect(bad.isError).toBe(true);
     expect(saved).toHaveLength(1);
   });
+
+  it("offers consult_agent only with a consult hook, and passes the answer or the refusal back", async () => {
+    expect((await (await connect()).listTools()).tools.map((t) => t.name)).not.toContain("consult_agent");
+    const asked: string[] = [];
+    const client = await connect({
+      consult: async (agent, question) => {
+        asked.push(`${agent}: ${question}`);
+        if (agent === "Nobody") throw new Error('There is no teammate called "Nobody".');
+        return agent === "Slow" ? { text: "Slow did not answer in time.", ok: false } : { text: "42.", ok: true };
+      },
+    });
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain("consult_agent");
+    const ok = await client.callTool({
+      name: "consult_agent",
+      arguments: { agent: "Researcher", question: "What is it?" },
+    });
+    expect(text(ok)).toBe("42.");
+    expect(ok.isError).toBeFalsy();
+    const late = await client.callTool({
+      name: "consult_agent",
+      arguments: { agent: "Slow", question: "What is it?" },
+    });
+    expect(late.isError).toBe(true);
+    const none = await client.callTool({
+      name: "consult_agent",
+      arguments: { agent: "Nobody", question: "What is it?" },
+    });
+    expect(text(none)).toMatch(/no teammate/);
+    expect(asked).toEqual(["Researcher: What is it?", "Slow: What is it?", "Nobody: What is it?"]);
+    expect(ARGUS_READ_ONLY).toContain(`mcp__${ARGUS_SERVER}__consult_agent`);
+  });
 });

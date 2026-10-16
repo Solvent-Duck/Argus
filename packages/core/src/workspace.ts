@@ -9,6 +9,7 @@ import {
   type ArgusConsultReply,
   type ArgusEvent,
   type ArgusRoster,
+  type ConsultStatus,
   DEFAULT_AGENT,
   DEFAULT_PROFILE,
 } from "./events.ts";
@@ -31,6 +32,10 @@ export interface Consult {
   to: string;
   question: string;
   t: number;
+  depth: number;
+  /** the asker's consult_agent call */
+  toolUseId?: string;
+  status: ConsultStatus;
   reply?: { text: string; t: number };
 }
 
@@ -146,12 +151,15 @@ export class WorkspaceTimeline {
     return this.seek(this.vt + dt);
   }
 
-  /** Every agent's chat, merged in time order: one shared thread. */
+  /** Every agent's chat, merged in time order: one shared thread. Turns taken to answer a consult nest under it. */
   thread(): ThreadItem[] {
     const rev = this.rev;
     if (this.threadCache?.rev === rev) return this.threadCache.items;
     const items: ThreadItem[] = [];
-    for (const id of this.order) for (const item of this.agent(id).state.chat) items.push({ agent: id, item });
+    // requests to you stay in the main thread, or nobody could answer them
+    for (const id of this.order)
+      for (const item of this.agent(id).state.chat)
+        if (!item.thread || item.kind === "control") items.push({ agent: id, item });
     items.sort((a, b) => a.item.t - b.item.t);
     this.threadCache = { rev, items };
     return items;
@@ -166,11 +174,23 @@ export class WorkspaceTimeline {
       if (ev.subtype === "roster") roster = (ev as ArgusRoster).agents;
       else if (ev.subtype === "consult") {
         const c = ev as ArgusConsult;
-        consults.set(c.id, { id: c.id, from: c.from, to: c.to, question: c.question, t: c._t ?? 0 });
+        consults.set(c.id, {
+          id: c.id,
+          from: c.from,
+          to: c.to,
+          question: c.question,
+          t: c._t ?? 0,
+          depth: c.depth ?? 1,
+          ...(c.tool_use_id ? { toolUseId: c.tool_use_id } : {}),
+          status: "pending",
+        });
       } else if (ev.subtype === "consult_reply") {
         const r = ev as ArgusConsultReply;
         const c = consults.get(r.id);
-        if (c) c.reply = { text: r.text, t: r._t ?? 0 };
+        if (c) {
+          c.reply = { text: r.text, t: r._t ?? 0 };
+          c.status = r.status ?? "replied";
+        }
       }
     }
     const next = roster ?? [DEFAULT_PROFILE];

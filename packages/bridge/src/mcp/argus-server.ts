@@ -24,6 +24,8 @@ export interface ArgusHooks {
   capabilities?(): Promise<unknown>;
   /** validates and saves toolkit entries; throws with a message for the agent */
   saveToolkit?(entries: unknown, replace: boolean): { saved: number; total: number; file: string };
+  /** asks a teammate (by name or id) and waits for their answer; only offered in sessions with a team */
+  consult?(agent: string, question: string, signal?: AbortSignal): Promise<{ text: string; ok: boolean }>;
 }
 
 const DESCRIPTIONS: Record<VisualKind, string> = {
@@ -39,8 +41,8 @@ const DESCRIPTIONS: Record<VisualKind, string> = {
 const GUIDANCE =
   " Pass `ref` for where the numbers came from (a URL you read, or tool:<tool_use id> for something you computed) so the canvas can check it. Reuse an `id` to revise a visual. Keep it to the few visuals that carry the answer.";
 
-/** Read-only tools the session allows without asking. `save_toolkit` is left out on purpose. */
-export const ARGUS_READ_ONLY = ["declare_claim", "cite_figure", "list_capabilities"].map(
+/** Tools the session allows without asking. `save_toolkit` is left out on purpose. */
+export const ARGUS_READ_ONLY = ["declare_claim", "cite_figure", "list_capabilities", "consult_agent"].map(
   (t) => `mcp__${ARGUS_SERVER}__${t}`,
 );
 
@@ -128,5 +130,32 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
     ),
   ];
 
-  return createSdkMcpServer({ name: ARGUS_SERVER, version: "0.2.0", tools: [...visuals, ...research, ...setup] });
+  const team = hooks.consult
+    ? [
+        tool(
+          "consult_agent",
+          "Ask a teammate in this session a question and wait for their answer, which comes back as this tool's result. Use it when a teammate's role fits the question better than yours, or to check your work with them; don't ask them to repeat work you can do yourself. Ask one clear, self-contained question: they don't see your conversation.",
+          {
+            agent: z.string().min(1).max(80).describe("the teammate's name, as your instructions list it"),
+            question: z.string().min(3).max(4000).describe("what you want from them, with the context they need"),
+          },
+          async (args: { agent: string; question: string }, extra: unknown) => {
+            const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+            try {
+              const r = await (hooks.consult as NonNullable<ArgusHooks["consult"]>)(args.agent, args.question, signal);
+              return text(r.text, !r.ok);
+            } catch (err) {
+              return text((err as Error).message, true);
+            }
+          },
+          { annotations: { readOnlyHint: true }, alwaysLoad: true },
+        ),
+      ]
+    : [];
+
+  return createSdkMcpServer({
+    name: ARGUS_SERVER,
+    version: "0.2.0",
+    tools: [...visuals, ...research, ...setup, ...team],
+  });
 }

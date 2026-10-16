@@ -239,7 +239,7 @@ export type SceneNodeType = SceneNode["type"];
 /** A scene node before layout assigns its rectangle. Distributes over the union. */
 type Unplaced<N = SceneNode> = N extends SceneNode ? Omit<N, keyof Rect> : never;
 
-export type EdgeKind = "feed" | Exclude<Stance, "silent"> | "figure" | "shared";
+export type EdgeKind = "feed" | Exclude<Stance, "silent"> | "figure" | "shared" | "consult";
 export interface SceneEdge {
   id: string;
   kind: EdgeKind;

@@ -145,7 +145,8 @@ export interface Thought {
   msg?: string;
   tokens?: number;
 }
-export type ChatItem = { t: number } & (
+/** `thread`: the consult it answers, for a turn an agent took on another agent's request */
+export type ChatItem = { t: number; thread?: string } & (
   | { kind: "user"; text: string; turn: number; attachments?: AttachmentRef[] }
   | { kind: "queued"; id: string; text: string; attachments?: AttachmentRef[] }
   | { kind: "text" | "answer"; text: string }
@@ -299,6 +300,8 @@ export interface RunState {
   hookRuns: Map<string, { work: string; index: number }>;
   /** SDK task id -> tool_use id */
   taskIds: Map<string, string>;
+  /** consult id -> the turn this agent took to answer it */
+  threads: Map<string, number>;
 }
 
 export function freshState(): RunState {
@@ -338,6 +341,7 @@ export function freshState(): RunState {
     bandRev: [],
     tasks: new Map(),
     taskIds: new Map(),
+    threads: new Map(),
     title: "",
     tags: [],
     rateLimit: null,
@@ -438,6 +442,17 @@ function touchResearch(S: RunState): void {
 }
 
 export function apply(S: RunState, ev: AgentEvent): void {
+  if (typeof ev.thread !== "string" || !ev.thread) {
+    applyEvent(S, ev);
+    return;
+  }
+  // a turn taken on another agent's request: tag what it says, so the shared thread can nest it under the consult
+  const before = new Set(S.chat);
+  applyEvent(S, ev);
+  for (const m of S.chat) if (!before.has(m)) m.thread = ev.thread;
+}
+
+function applyEvent(S: RunState, ev: AgentEvent): void {
   const t = ev._t ?? 0;
   S.seq++;
   S.lastT = Math.max(S.lastT, t);
@@ -555,6 +570,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
     case "turn":
       S.turns++;
       S.prompt = ev.text;
+      if (ev.thread) S.threads.set(ev.thread, S.turns);
       if (ev.queued) S.chat = S.chat.filter((m) => !(m.kind === "queued" && m.id === ev.queued));
       S.chat.push({
         t,

@@ -11,7 +11,7 @@ import { newChat } from "../engine/runs.ts";
 import { set, setHighlight, useApp } from "../engine/store.ts";
 import { AgentBar, Avatar } from "./AgentBar.tsx";
 import { Answer } from "./Answer.tsx";
-import { agentName, agentStatus, useRoster } from "./agents.ts";
+import { agentName, agentStatus, resolveAgent, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
 import { Composer } from "./Composer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
@@ -37,10 +37,14 @@ function buildRows(): Row[] {
   const rows: Row[] = workspace
     .thread()
     .map((x, i) => ({ agent: x.agent, t: x.item.t, key: `${x.agent}:${i}`, kind: "chat", item: x.item }));
-  for (const id of workspace.agentIds())
-    for (const w of workspace.peek(id).state.work)
-      if ((w.kind === "agent" || w.kind === "consult") && w.scope === "main")
+  for (const id of workspace.agentIds()) {
+    const S = workspace.peek(id).state;
+    // a turn taken to answer a consult nests under the consult, sub-agents and all
+    const answering = new Set(S.threads.values());
+    for (const w of S.work)
+      if ((w.kind === "agent" || w.kind === "consult") && w.scope === "main" && !answering.has(w.turn))
         rows.push({ agent: id, t: w.t, key: `${id}:${w.id}`, kind: "nested", work: w });
+  }
   return rows.sort((a, b) => a.t - b.t);
 }
 
@@ -79,7 +83,7 @@ function NestedThread({ agent, work, roster }: { agent: string; work: Work; rost
   const [open, setOpen] = useState(false);
   const consult = work.extra?.type === "consult" ? work.extra : null;
   const steps = consult ? [] : nestedSteps(agent, work.toolId);
-  const target = consult ? roster.find((a) => a.id === consult.to) : undefined;
+  const target = consult ? resolveAgent(consult.to, roster) : undefined;
   // a background sub-agent's call returns at once; its task says whether it is still working
   const task = consult ? undefined : workspace.peek(agent).state.tasks.get(work.toolId);
   const status = task

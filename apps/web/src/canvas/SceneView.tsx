@@ -65,7 +65,7 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
               key={e.id}
               className={cls}
               d={e.d}
-              pathLength={e.kind === "figure" || e.kind === "shared" ? undefined : 1}
+              pathLength={e.kind === "figure" || e.kind === "shared" || e.kind === "consult" ? undefined : 1}
             />
           );
         })}

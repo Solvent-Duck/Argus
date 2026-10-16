@@ -33,6 +33,7 @@ const WORK_VERB: Partial<Record<CallKind, (label: string) => string>> = {
   agent: (l) => `Delegating ${l}`,
   resource: (l) => `Reading ${l}`,
   todo: () => "Updating its plan",
+  consult: (l) => l.replace(/^Asked /, "Asking "),
   // the cursor stays on a question or plan card once you answer, while the agent takes the answer in
   question: () => "Reading your answer",
   plan: () => "Reading your answer",

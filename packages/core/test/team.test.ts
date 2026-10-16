@@ -6,6 +6,7 @@ import {
   buildScene,
   buildTeamScene,
   COMMONS,
+  CONSULT_TOOL,
   DEFAULT_PROFILE,
   freshState,
   TERRITORY,
@@ -109,6 +110,48 @@ describe("team scene", () => {
     const build = () => buildTeamScene([agent("a", sample), agent("b", sample)], END);
     const strip = (s: ReturnType<typeof build>) => ({ nodes: s.nodes, edges: s.edges, territories: s.territories });
     expect(strip(build())).toEqual(strip(build()));
+  });
+});
+
+describe("consults on the team canvas", () => {
+  const asker: AgentEvent[] = [
+    { type: "argus", subtype: "turn", turn: 1, text: "Ask B", _t: 0 },
+    {
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "tu_k1", name: CONSULT_TOOL, input: { agent: "B", question: "What is it?" } },
+        ],
+      },
+      _t: 10,
+    },
+  ];
+  const asked: AgentEvent[] = [
+    { type: "argus", subtype: "turn", turn: 1, text: "A asks you: What is it?", thread: "a.k1", _t: 12 },
+    { type: "assistant", message: { content: [{ type: "text", text: "42." }] }, thread: "a.k1", _t: 20 },
+    { type: "result", subtype: "success", is_error: false, result: "42.", thread: "a.k1", _t: 21 },
+  ];
+
+  it("tags what an agent says while answering, and remembers the turn", () => {
+    const b = agent("b", asked);
+    expect(b.state.threads.get("a.k1")).toBe(1);
+    expect(b.state.chat.length).toBeGreaterThan(0);
+    expect(b.state.chat.every((m) => m.thread === "a.k1")).toBe(true);
+  });
+
+  it("draws an edge from the asker's card to where the teammate answered", () => {
+    const consults = [{ id: "a.k1", from: "a", to: "b", toolUseId: "tu_k1", status: "replied" as const }];
+    const sc = buildTeamScene([agent("a", asker), agent("b", asked)], END, { consults });
+    const edge = sc.edges.find((e) => e.kind === "consult");
+    expect(edge).toMatchObject({ id: "e:consult:a.k1", agent: "a" });
+    const card = sc.byId.get(teamId("a", "w:tu_k1"));
+    expect(edge?.d.startsWith(`M${(card?.x ?? 0) + (card?.w ?? 0)},`)).toBe(true);
+    // no edge when either side is hidden
+    expect(
+      buildTeamScene([agent("a", asker), agent("b", asked)], END, { consults, hidden: new Set(["b"]) }).edges.some(
+        (e) => e.kind === "consult",
+      ),
+    ).toBe(false);
   });
 });
 

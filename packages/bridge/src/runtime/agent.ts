@@ -27,7 +27,11 @@ export class AgentRunner {
   /** turns sent to the agent that have not finished yet (0 or 1: the bridge sends one turn at a time) */
   private busy = false;
   /** messages sent while busy, held until the current turn ends */
-  private queue: { id: string; text: string; priority: Priority; attachments: StoredAttachment[] }[] = [];
+  private queue: { id: string; text: string; priority: Priority; attachments: StoredAttachment[]; thread?: string }[] =
+    [];
+  /** the consult the current turn answers: its events carry it as `thread` */
+  private thread: string | null = null;
+  private resultListeners = new Set<(thread: string | null, result: AgentEvent) => void>();
   private cwd: string;
   private queued = 0;
 
@@ -81,6 +85,17 @@ export class AgentRunner {
     return this.status === "closed";
   }
 
+  /** Turns sent so far. */
+  get turn(): number {
+    return this.turns;
+  }
+
+  /** Called when a turn ends, with the consult it answered (if any) and its `result` message. */
+  onResult(fn: (thread: string | null, result: AgentEvent) => void): () => void {
+    this.resultListeners.add(fn);
+    return () => this.resultListeners.delete(fn);
+  }
+
   /**
    * Sends a user turn. While the agent is busy, `next` holds it until the current turn ends, and `now` stops
    * the current turn and sends it first. The bridge sends one turn at a time, so turns never interleave.
@@ -89,13 +104,22 @@ export class AgentRunner {
     text: string,
     priority: Priority = "next",
     attachments: StoredAttachment[] = [],
+    /** the consult this turn answers */
+    thread?: string,
   ): { turn: number } | { queued: string } {
     if (this.closed) throw Object.assign(new Error("This session has ended. Start a new one."), { status: 409 });
-    if (!this.busy) return { turn: this.dispatch(text, priority, attachments) };
+    if (!this.busy) return { turn: this.dispatch(text, priority, attachments, undefined, thread) };
     const id = `${this.id}.q${++this.queued}`;
-    const item = { id, text, priority, attachments };
+    const item = { id, text, priority, attachments, ...(thread ? { thread } : {}) };
     const refs = attachments.map(({ file, ...ref }) => ref);
-    this.emit({ type: "argus", subtype: "queued", id, text, ...(refs.length ? { attachments: refs } : {}) });
+    this.emit({
+      type: "argus",
+      subtype: "queued",
+      id,
+      text,
+      ...(refs.length ? { attachments: refs } : {}),
+      ...(thread ? { thread } : {}),
+    });
     if (priority === "now") {
       this.queue.unshift(item);
       void this.interrupt();
@@ -112,8 +136,22 @@ export class AgentRunner {
     return true;
   }
 
-  private dispatch(text: string, priority: Priority, attachments: StoredAttachment[] = [], queued?: string): number {
+  /** Withdraws the turn answering a consult: drops it if it is still held, or stops it if it is running. */
+  withdraw(thread: string): void {
+    const held = this.queue.find((q) => q.thread === thread);
+    if (held) this.cancelQueued(held.id);
+    else if (this.thread === thread) void this.interrupt();
+  }
+
+  private dispatch(
+    text: string,
+    priority: Priority,
+    attachments: StoredAttachment[] = [],
+    queued?: string,
+    thread?: string,
+  ): number {
     const turn = ++this.turns;
+    this.thread = thread ?? null;
     const { content, refs } = buildContent(text, attachments, this.cwd);
     this.emit({
       type: "argus",
@@ -191,7 +229,7 @@ export class AgentRunner {
 
   /** Hands an event to the workspace. Also used by side processes (stance scoring) to add this agent's events. */
   emit(ev: AgentEvent): void {
-    this.sink(ev);
+    this.sink(this.thread && !ev.thread ? { ...ev, thread: this.thread } : ev);
   }
 
   private async pump(): Promise<void> {
@@ -215,8 +253,11 @@ export class AgentRunner {
         this.emit(m);
         if (m.type === "result") {
           this.busy = false;
+          const answered = this.thread;
+          this.thread = null;
+          for (const fn of this.resultListeners) fn(answered, m);
           const next = this.queue.shift();
-          if (next && !this.closed) this.dispatch(next.text, next.priority, next.attachments, next.id);
+          if (next && !this.closed) this.dispatch(next.text, next.priority, next.attachments, next.id, next.thread);
           else this.refreshStatus();
         }
       }

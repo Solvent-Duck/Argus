@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 import { endActiveSession } from "./helpers.ts";
 
 test.afterEach(async ({ request }) => endActiveSession(request));
+// two fake agents play their recordings in full first, which can take most of the default 30s
+test.setTimeout(60_000);
+test.use({ actionTimeout: 15_000 });
 
 // Two agents on the fake runtime both replay fixtures/sessions/subagents.jsonl (picked by name from the prompt),
 // so they read the same sources: the team canvas shows both territories, a cursor each, and a commons.
@@ -34,14 +37,17 @@ test("the team canvas shows every agent's work, with Follow, Solo and Hide", asy
   await follow.click();
   await expect(follow).toHaveAttribute("aria-pressed", "true");
 
-  // Solo dims everyone else
+  // Solo dims everyone else (checked on the cursors: off-screen cards may not be mounted while following)
   await researcher.getByRole("button", { name: "Solo" }).click();
-  await expect(page.locator('.node.dim[data-agent="claude"]').first()).toBeAttached();
+  await expect(page.locator('.cursor.dim[data-actor="claude"]')).toBeAttached();
+  await expect(page.locator('.cursor[data-actor="researcher"]')).not.toHaveClass(/\bdim\b/);
   await expect(page.locator('.node.dim[data-agent="researcher"]')).toHaveCount(0);
   await researcher.getByRole("button", { name: "Solo" }).click();
   await expect(page.locator(".node.dim")).toHaveCount(0);
 
-  // Hide takes an agent off the canvas, and with it the commons; Show brings it back
+  // Hide takes an agent off the canvas, and with it the commons; Show brings it back (fit first: following
+  // Researcher, Claude's header is off-screen)
+  await page.getByRole("button", { name: /^(Fit|Following)$/ }).click();
   await page.locator('.node.territory[data-agent="claude"]').getByRole("button", { name: "Hide" }).click();
   await expect(territories).toHaveCount(1);
   await expect(page.locator(".node.commons")).toHaveCount(0);

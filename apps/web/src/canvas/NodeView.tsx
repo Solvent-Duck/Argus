@@ -1,10 +1,10 @@
 import type { CallKind, FrameInfo, SceneNode } from "@argus/core";
 import { type CSSProperties, memo, useLayoutEffect, useRef } from "react";
-import { agentName } from "../chat/agents.ts";
+import { resolveAgent } from "../chat/agents.ts";
 import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
 import { api } from "../engine/api.ts";
 import { selectAgent, setFrame } from "../engine/player.ts";
-import { set, useApp } from "../engine/store.ts";
+import { followAgent, get, set, useApp } from "../engine/store.ts";
 import { VisualNode } from "../visuals/VisualNode.tsx";
 import { Glyph, type GlyphName, toolkitGlyph } from "./glyphs.tsx";
 import { CommonsCard, TerritoryHead } from "./TeamNodes.tsx";
@@ -171,9 +171,7 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
         <>
           <div className="consult-q">{x.question}</div>
           {x.reply && <div className="consult-a">{x.reply}</div>}
-          <button type="button" className="consult-open" onClick={() => selectAgent(x.to)}>
-            Open {agentName(x.to)}
-          </button>
+          <ConsultOpen to={x.to} />
         </>
       )}
       {x?.type === "diff" && n.status !== "pending" ? (
@@ -219,6 +217,25 @@ const TASK_TAG: Record<FrameInfo["status"], string> = {
  * A sub-agent as a frame: its card on top (what it was asked, what it is doing or found, its usage), with its own
  * work laid out below inside the frame's rect. The work is separate nodes; this draws the card and the outline.
  */
+/** Opens the asked agent: following it on the team canvas, or switching the canvas to it. */
+function ConsultOpen({ to }: { to: string }) {
+  const who = resolveAgent(to);
+  if (!who) return null;
+  return (
+    <button
+      type="button"
+      className="consult-open"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (get().view === "team") followAgent(who.id);
+        else selectAgent(who.id);
+      }}
+    >
+      Open {who.name}
+    </button>
+  );
+}
+
 function FrameBody({ n, frame }: { n: Extract<SceneNode, { type: "call" }>; frame: FrameInfo }) {
   const session = useApp((s) => s.session);
   const mode = useApp((s) => s.mode);

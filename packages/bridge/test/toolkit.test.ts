@@ -111,8 +111,10 @@ describe("/setup on the fake runtime", () => {
     const s = mgr.create("toolkit-setup: find the open login bugs in Linear");
     await waitFor(() => s.runnerOf(s.lead)?.init);
     const hooks = (
-      s as unknown as { hooksFor(r: () => unknown): { capabilities(): Promise<Record<string, unknown>> } }
-    ).hooksFor(() => s.runnerOf(s.lead));
+      s as unknown as {
+        hooksFor(agent: string, r: () => unknown): { capabilities(): Promise<Record<string, unknown>> };
+      }
+    ).hooksFor(s.lead, () => s.runnerOf(s.lead));
     const caps = await hooks.capabilities();
     expect(caps.uncovered).toEqual(["mcp__linear__search_issues", "mcp__linear__create_issue", "skill:pdf"]);
     expect(caps.entryRules).toMatchObject({ icons: expect.arrayContaining(["ticket"]) });

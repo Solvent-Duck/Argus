@@ -182,7 +182,10 @@ export interface ArgusRoster extends Stamped {
   subtype: "roster";
   agents: AgentProfile[];
 }
-/** One agent asking another (reserved: rendered now, triggered once agent-to-agent messaging lands). */
+/**
+ * One agent asking another with `consult_agent`. The asked agent answers in a turn whose events carry
+ * `thread: <id>`; its answer goes back to the asker as the tool's result.
+ */
 export interface ArgusConsult extends Stamped {
   type: "argus";
   subtype: "consult";
@@ -190,13 +193,21 @@ export interface ArgusConsult extends Stamped {
   from: string;
   to: string;
   question: string;
+  /** 1 for a consult from an agent you addressed, 2 for one made while answering a consult */
+  depth?: number;
+  /** the asker's consult_agent call */
+  tool_use_id?: string;
 }
+export type ConsultStatus = "pending" | "replied" | "failed" | "cancelled" | "timeout";
 export interface ArgusConsultReply extends Stamped {
   type: "argus";
   subtype: "consult_reply";
   id: string;
+  /** the agent that was asked */
   from: string;
   text: string;
+  /** how the consult ended; absent in older recordings, which only recorded replies */
+  status?: Exclude<ConsultStatus, "pending">;
 }
 
 /**

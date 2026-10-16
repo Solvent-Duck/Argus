@@ -4,12 +4,15 @@
 // round-trip through the real UI. Denying one skips to the end of that turn. Recorded MCP elicitations are
 // re-asked through `onElicitation` at the point they happened, and an approved `save_toolkit` call really saves,
 // so `/setup` replays end to end. `stopTask` ends a recorded sub-agent or background task early: the rest of its
-// work (and its nested sub-agents') is skipped and a `stopped` task_notification takes its place.
+// work (and its nested sub-agents') is skipped and a `stopped` task_notification takes its place. A recorded
+// `consult_agent` call really asks the teammate (through the argus hooks) and plays their answer in place of the
+// recorded one, so agent-to-agent consults run end to end.
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   type AgentEvent,
   type ArgusControlRequest,
+  CONSULT_TOOL,
   type ContentBlock,
   isArgus,
   SAVE_TOOLKIT_TOOL,
@@ -102,6 +105,8 @@ export function fakeRuntime(
       const injected: AgentEvent[] = [];
       /** calls that already have a result, and the scope each call was made in */
       const answered = new Set<string>();
+      /** consult calls answered live, whose recorded results are skipped */
+      const consulted = new Set<string>();
       const parentOf = new Map<string, string>();
       const track = (ev: AgentEvent) => {
         const blocks = (ev as { message?: { content?: unknown } }).message?.content;
@@ -123,9 +128,14 @@ export function fakeRuntime(
         }
         const task = taskOf(ev);
         if (task && stoppedTasks.has(task.task_id)) return true;
-        // the stopped call's own recorded result: a stop already sent one
+        // the stopped call's own recorded result: a stop already sent one; a consult's: the live answer replaced it
         return (
-          ev.type === "user" && list.some((b) => b.type === "tool_result" && stoppedScopes.has(String(b.tool_use_id)))
+          ev.type === "user" &&
+          list.some(
+            (b) =>
+              b.type === "tool_result" &&
+              (stoppedScopes.has(String(b.tool_use_id)) || consulted.has(String(b.tool_use_id))),
+          )
         );
       };
 
@@ -179,7 +189,13 @@ export function fakeRuntime(
               if (denied) {
                 yield denied;
                 skipToResult = true;
-              } else saveToolkits(ev);
+              } else {
+                saveToolkits(ev);
+                for await (const reply of consults(ev)) {
+                  track(reply);
+                  yield reply;
+                }
+              }
             }
           }
           if (interrupted)
@@ -242,6 +258,40 @@ export function fakeRuntime(
           } as Parameters<typeof onElicitation>[0],
           { signal: abort.signal } as Parameters<typeof onElicitation>[1],
         );
+      }
+
+      /** Recorded consult_agent calls ask the teammate for real; their answers replace the recorded results. */
+      async function* consults(ev: AgentEvent): AsyncGenerator<AgentEvent> {
+        const consult = options.argus?.consult;
+        const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
+        if (!consult || !Array.isArray(blocks)) return;
+        for (const b of blocks) {
+          if (b.type !== "tool_use" || b.name !== CONSULT_TOOL) continue;
+          const i = (b.input ?? {}) as { agent?: string; question?: string };
+          let r: { text: string; ok: boolean };
+          try {
+            r = await consult(String(i.agent ?? ""), String(i.question ?? ""), abort.signal);
+          } catch (err) {
+            r = { text: (err as Error).message, ok: false };
+          }
+          if (interrupted) return;
+          consulted.add(String(b.id));
+          yield {
+            type: "user",
+            parent_tool_use_id: (ev as { parent_tool_use_id?: string | null }).parent_tool_use_id ?? null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: String(b.id),
+                  content: r.text,
+                  ...(r.ok ? {} : { is_error: true }),
+                },
+              ],
+            },
+          };
+        }
       }
 
       /** An approved save_toolkit call saves for real, like the argus server would. */

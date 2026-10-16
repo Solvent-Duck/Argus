@@ -65,6 +65,12 @@ export const initials = (name: string) =>
 export const agentName = (id: string, agents: AgentProfile[] = workspace.roster) =>
   agents.find((a) => a.id === id)?.name ?? id;
 
+/** The agent an agent meant by a name or id it wrote (consult_agent takes either), as the bridge resolves it. */
+export function resolveAgent(nameOrId: string, agents: AgentProfile[] = workspace.roster): AgentProfile | undefined {
+  const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "");
+  return agents.find((a) => norm(a.id) === norm(nameOrId) || norm(a.name) === norm(nameOrId));
+}
+
 export const MODES: { value: PermissionModeName; label: string; hint: string }[] = [
   { value: "default", label: "Ask before acting", hint: "Claude asks before anything beyond searching and reading" },
   { value: "acceptEdits", label: "Accept edits", hint: "File edits go ahead; other actions still ask" },

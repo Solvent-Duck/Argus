@@ -10,6 +10,9 @@ import {
   type AgentEvent,
   type AgentProfile,
   type ArgusRoster,
+  CONSULT_TOOL,
+  type ConsultStatus,
+  type ContentBlock,
   type ControlResponse,
   DEFAULT_AGENT,
   PROTOCOL_VERSION,
@@ -42,6 +45,21 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
 };
 
 const busyStates: SessionStatus[] = ["starting", "running", "requires_action"];
+
+/** A consult made while answering one is depth 2; deeper ones are refused. */
+export const MAX_CONSULT_DEPTH = 2;
+/** Consults an agent may make in one turn. */
+export const MAX_CONSULTS_PER_TURN = 3;
+
+type ConsultEnd = Exclude<ConsultStatus, "pending">;
+interface OpenConsult {
+  from: string;
+  to: string;
+  depth: number;
+  finish: (text: string, status: ConsultEnd) => void;
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "");
 
 /** A recording a workspace continues: its events, and whether this is a fork (a new session) or a resume. */
 export interface History {
@@ -101,6 +119,15 @@ export class Workspace {
   private seq = 0;
   private roster: AgentProfile[];
   private runners = new Map<string, AgentRunner>();
+  /** consults waiting for an answer, by id */
+  private open = new Map<string, OpenConsult>();
+  private consultSeq = 0;
+  /** consults made per agent turn (`agent:turn`), for the per-turn limit */
+  private consultsInTurn = new Map<string, number>();
+  /** consult_agent calls already tied to a consult */
+  private claimedCalls = new Set<string>();
+  /** how long a consult waits for its answer */
+  consultTimeoutMs = 5 * 60_000;
   private listeners = new Set<Listener>();
   private statusListeners = new Set<(s: SessionStatus) => void>();
   private runtime: Runtime;
@@ -274,6 +301,8 @@ export class Workspace {
     if (this.roster.length === 1) throw httpError(400, "A session needs at least one agent.");
     this.runners.get(id)?.close();
     this.runners.delete(id);
+    for (const c of [...this.open.values()])
+      if (c.to === id) c.finish("They were removed from the session before answering.", "failed");
     this.roster = this.roster.filter((a) => a.id !== id);
     this.emitRoster();
     this.refreshStatus();
@@ -307,6 +336,12 @@ export class Workspace {
 
   /** Stops one agent's current turn, or every busy agent's. */
   async interrupt(agent?: string): Promise<void> {
+    // an agent stopped while waiting on a teammate stops waiting, and the teammate stops working on it
+    for (const [id, c] of [...this.open])
+      if (!agent || c.from === agent) {
+        this.runners.get(c.to)?.withdraw(id);
+        c.finish("The question was withdrawn: the asking agent was stopped.", "cancelled");
+      }
     const targets = agent ? [this.runners.get(agent)] : [...this.runners.values()];
     await Promise.all(targets.map((r) => (r && busyStates.includes(r.status) ? r.interrupt() : undefined)));
   }
@@ -344,8 +379,122 @@ export class Workspace {
 
   close(): void {
     if (this.closed) return;
+    for (const c of [...this.open.values()]) c.finish("The session was closed.", "cancelled");
     for (const r of this.runners.values()) r.close();
     this.setStatus("closed");
+  }
+
+  // ---------- consults ----------
+
+  /**
+   * `from` asks a teammate (`ask`: a name or id) a question and waits for the answer: a turn sent to the
+   * teammate with `thread` set to the consult's id, queued behind its current turn if it is busy. Refused, with a
+   * reason the asking agent can act on, when it would deadlock, nest too deep or exceed the per-turn limit.
+   */
+  async consult(
+    from: string,
+    ask: string,
+    question: string,
+    signal?: AbortSignal,
+  ): Promise<{ text: string; status: ConsultEnd }> {
+    const to = this.roster.find((a) => norm(a.id) === norm(ask) || norm(a.name) === norm(ask))?.id;
+    const names = this.roster
+      .filter((a) => a.id !== from)
+      .map((a) => a.name)
+      .join(", ");
+    if (!to) throw new Error(`There is no teammate called "${ask}". Your teammates: ${names || "none"}.`);
+    if (to === from) throw new Error("That is you. Ask a teammate instead.");
+    const toName = this.agent(to)?.name ?? to;
+
+    // a consult made while answering one goes one level deeper
+    let depth = 1;
+    for (const c of this.open.values()) if (c.to === from) depth = Math.max(depth, c.depth + 1);
+    if (depth > MAX_CONSULT_DEPTH)
+      throw new Error(
+        "You are answering a teammate's question already and can't pass it further on. Answer with what you know.",
+      );
+    // deadlock: the teammate is (perhaps through others) waiting on this agent
+    const seen = new Set<string>();
+    const waiting = [to];
+    while (waiting.length) {
+      const cur = waiting.pop() as string;
+      if (cur === from)
+        throw new Error(`${toName} is waiting on an answer from you, so they can't answer you now. Answer them first.`);
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      for (const c of this.open.values()) if (c.from === cur) waiting.push(c.to);
+    }
+    const asker = this.runner(from);
+    const turnKey = `${from}:${asker.turn}`;
+    const made = this.consultsInTurn.get(turnKey) ?? 0;
+    if (made >= MAX_CONSULTS_PER_TURN)
+      throw new Error(`You have asked teammates ${made} times this turn, the most allowed. Finish with what you have.`);
+    this.consultsInTurn.set(turnKey, made + 1);
+
+    const id = `${from}.k${++this.consultSeq}`;
+    const toolUseId = this.consultCall(from);
+    this.emit({
+      type: "argus",
+      subtype: "consult",
+      id,
+      from,
+      to,
+      question,
+      depth,
+      ...(toolUseId ? { tool_use_id: toolUseId } : {}),
+    });
+    const fromName = this.agent(from)?.name ?? from;
+    const message = `${fromName}, your teammate, asks you:\n\n${question}\n\nAnswer ${fromName} directly; your reply goes back to them.`;
+
+    return new Promise((resolve) => {
+      const finish = (text: string, status: ConsultEnd) => {
+        if (!this.open.delete(id)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        this.emit({ type: "argus", subtype: "consult_reply", id, from: to, text, status });
+        resolve({ text, status });
+      };
+      const timer = setTimeout(() => {
+        this.runners.get(to)?.withdraw(id);
+        finish(`${toName} did not answer in time.`, "timeout");
+      }, this.consultTimeoutMs);
+      const onAbort = () => {
+        this.runners.get(to)?.withdraw(id);
+        finish("The question was withdrawn.", "cancelled");
+      };
+      this.open.set(id, { from, to, depth, finish });
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        this.runner(to).send(message, "next", [], id);
+      } catch (err) {
+        finish((err as Error).message, "failed");
+      }
+    });
+  }
+
+  /** The asking agent's latest consult_agent call not yet tied to a consult: the call reaches the stream first. */
+  private consultCall(agent: string): string | undefined {
+    for (let i = this.events.length - 1, n = 0; i >= 0 && n < 400; i--, n++) {
+      const ev = this.events[i] as AgentEvent & { message?: { content?: unknown } };
+      if (ev.agent !== agent || ev.type !== "assistant" || !Array.isArray(ev.message?.content)) continue;
+      for (const b of ev.message.content as ContentBlock[])
+        if (b.type === "tool_use" && b.name === CONSULT_TOOL && !this.claimedCalls.has(String(b.id))) {
+          this.claimedCalls.add(String(b.id));
+          return String(b.id);
+        }
+    }
+    return undefined;
+  }
+
+  /** A turn that answered a consult ended: its result is the answer. */
+  private answered(thread: string | null, result: AgentEvent): void {
+    const c = thread ? this.open.get(thread) : undefined;
+    if (!c) return;
+    const r = result as { is_error?: boolean; result?: unknown };
+    const text = typeof r.result === "string" ? r.result.trim() : "";
+    if (r.is_error) c.finish(text || "They stopped before answering.", "failed");
+    else c.finish(text || "(They finished without saying anything.)", "replied");
   }
 
   private owner(prefixedId: string): AgentRunner | undefined {
@@ -364,7 +513,7 @@ export class Workspace {
       ...(profile.effort ? { effort: profile.effort } : {}),
       appendSystemPrompt: [this.base.appendSystemPrompt, identity(profile, this.roster)].filter(Boolean).join("\n\n"),
     };
-    const hooks = this.hooksFor(() => this.runners.get(id));
+    const hooks = this.hooksFor(id, () => this.runners.get(id));
     options.argus = hooks;
     if (this.base.serversFor) options.mcpServers = { ...this.base.mcpServers, ...this.base.serversFor(hooks) };
     // an agent of a resumed or forked session picks up its SDK session, once; a restart later starts fresh
@@ -385,14 +534,26 @@ export class Workspace {
     this.runners.set(id, r);
     this.emitToolkit(id);
     r.onStatus(() => this.refreshStatus());
+    r.onResult((thread, result) => this.answered(thread, result));
     for (const fn of this.agentListeners) fn(id, r);
     return r;
   }
 
-  /** What an agent's argus server can reach: its capabilities, and the toolkit store. */
-  private hooksFor(runner: () => AgentRunner | undefined): ArgusHooks {
+  /**
+   * What an agent's argus server can reach: its capabilities, the toolkit store, and (in a team) its teammates.
+   * An agent that starts alone gets no consult tool; one added later starts with it.
+   */
+  private hooksFor(agent: string, runner: () => AgentRunner | undefined): ArgusHooks {
     const store = this.base.toolkit;
     return {
+      ...(this.roster.length > 1
+        ? {
+            consult: async (ask: string, question: string, signal?: AbortSignal) => {
+              const r = await this.consult(agent, ask, question, signal);
+              return { text: r.text, ok: r.status === "replied" };
+            },
+          }
+        : {}),
       capabilities: async () => {
         const { init, live } = (await runner()?.capabilities()) ?? { init: null, live: null };
         const entries = store?.entries ?? [];
@@ -456,7 +617,9 @@ export function identity(a: AgentProfile, roster: AgentProfile[]): string {
       `You work in a team. The others: ${roster
         .filter((x) => x.id !== a.id)
         .map((x) => `${x.name}${x.role ? ` (${x.role})` : ""}`)
-        .join("; ")}. The user addresses each of you directly.`,
+        .join(
+          "; ",
+        )}. The user addresses each of you directly. To ask a teammate something, call consult_agent with their name and a self-contained question; their answer comes back as the result. Ask when their role fits the question better than yours, not for work you can do yourself.`,
     );
   if (a.instructions.trim()) parts.push(a.instructions.trim());
   return parts.join("\n");

@@ -64,7 +64,7 @@ Collaborator agents on one shared canvas, each with a cursor; sub-agents as nest
 - [x] Land the base: Board committed, P5–P7 merged; sub-agent frames come with P6
 - [x] Agent cursors: per-actor `Scene.cursors` with a verb and status (working, idle, waiting, done), drawn in the agent's colour; follow is the existing Focus mode
 - [x] Team canvas: territories, commons, Follow/Solo/Hide, Board → team canvas
-- [ ] Live consults (`consult_agent`) with cycle, depth, timeout and cancel guards
+- [x] Live consults (`consult_agent`) with deadlock, depth, per-turn, timeout and cancel guards; consult edges on the team canvas
 - [ ] Shared notes, file registry with stale-write denial, concurrency cap, per-agent budgets
 
 ## M1 · Canvas engine

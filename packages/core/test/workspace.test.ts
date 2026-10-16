@@ -77,9 +77,13 @@ describe("WorkspaceTimeline", () => {
       { type: "argus", subtype: "consult_reply", _t: 60, id: "k1", from: "analyst", text: "42" },
     ]);
     ws.seek(55);
-    expect(ws.consults).toEqual([{ id: "k1", from: "lead", to: "analyst", question: "What is 6×7?", t: 50 }]);
+    // an older recording: no depth or status, so depth 1, and a reply means replied
+    expect(ws.consults).toEqual([
+      { id: "k1", from: "lead", to: "analyst", question: "What is 6×7?", t: 50, depth: 1, status: "pending" },
+    ]);
     ws.seek(60);
     expect(ws.consults[0]?.reply).toEqual({ text: "42", t: 60 });
+    expect(ws.consults[0]?.status).toBe("replied");
   });
 
   it("appends live events to the right agent and ignores repeats", () => {

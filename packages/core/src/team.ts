@@ -5,7 +5,7 @@
 
 import type { Bounds } from "./camera.ts";
 import { type CursorStatus, cursorStatus, cursorVerb } from "./cursor.ts";
-import type { AgentProfile } from "./events.ts";
+import type { AgentProfile, ConsultStatus } from "./events.ts";
 import {
   edgePath,
   LANE_ORDER,
@@ -39,10 +39,21 @@ export interface TeamScene extends Scene {
   territories: Territory[];
 }
 
+/** What the team canvas needs to know about a consult to draw it. */
+export interface TeamConsult {
+  id: string;
+  from: string;
+  to: string;
+  toolUseId?: string;
+  status: ConsultStatus;
+}
+
 export interface TeamOptions {
   frames?: SceneOptions["frames"];
   /** agents left off the canvas */
   hidden?: ReadonlySet<string>;
+  /** agent-to-agent consults: an edge from the asker's card to the turn the asked agent took to answer */
+  consults?: readonly TeamConsult[];
 }
 
 /** Inner padding of a territory, its header's height, and the gap between territories. */
@@ -193,6 +204,17 @@ export class TeamSceneBuilder {
         if (d) edges.push({ id: `e:shared:${agent}:${url}`, kind: "shared", d, urls: [url], agent });
       }
     });
+
+    // consults: from the asker's consult card to where the asked agent answered (its turn, or its goal card)
+    for (const c of opts.consults ?? []) {
+      const asked = parts.find((p) => p.a.profile.id === c.to);
+      if (!c.toolUseId || !asked || !parts.some((p) => p.a.profile.id === c.from)) continue;
+      const card = byId.get(teamId(c.from, `w:${c.toolUseId}`));
+      const turn = asked.a.state.threads.get(c.id);
+      const target = (turn !== undefined && byId.get(teamId(c.to, `turn:${turn}`))) || byId.get(teamId(c.to, "goal"));
+      const d = edgePath(card, target);
+      if (d) edges.push({ id: `e:consult:${c.id}`, kind: "consult", d, urls: [], agent: c.from });
+    }
 
     const bounds: Bounds = { x0: 0, y0: 0, x1: Math.max(0, span), y1: 0 };
     for (const t of territories) bounds.y1 = Math.max(bounds.y1, t.y + t.h);

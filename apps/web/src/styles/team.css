@@ -86,6 +86,14 @@
   stroke-width: 1.2;
 }
 
+/* consult: from the asker's card to where the teammate answered */
+.edge.consult {
+  stroke: var(--agent);
+  stroke-dasharray: 6 4;
+  stroke-width: 1.6;
+  opacity: 0.75;
+}
+
 /* Solo: everyone else's work steps back */
 .node.dim,
 .edge.dim {

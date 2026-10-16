@@ -204,7 +204,7 @@ export function currentTeamScene(): TeamScene {
     .join(",");
   const key = `${workspace.rev}|${timers}|${[...hidden].join(",")}`;
   if (!teamCache || teamCache.key !== key || teamCache.frames !== frames)
-    teamCache = { key, frames, scene: team.build(agents, vt, { frames, hidden }) };
+    teamCache = { key, frames, scene: team.build(agents, vt, { frames, hidden, consults: workspace.consults }) };
   return teamCache.scene;
 }
 
