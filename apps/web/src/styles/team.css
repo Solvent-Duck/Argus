@@ -1,0 +1,105 @@
+/* The team canvas: each agent's territory (a tinted backdrop under its work, with a header), the commons strip of
+   sources several agents read, the edges from it, and Solo's dimming. */
+
+.node.territory {
+  z-index: -5;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--territory) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--territory) 22%, var(--line));
+  pointer-events: none;
+}
+.node.territory.st-working,
+.node.territory.st-waiting {
+  border-color: color-mix(in srgb, var(--territory) 55%, var(--line));
+}
+.territory-head {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  pointer-events: auto;
+}
+.territory-head .name {
+  font: 600 16px / 1.2 var(--font-ui);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.territory-head .status {
+  overflow: hidden;
+  font: 13px / 1.2 var(--font-ui);
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.territory.st-waiting .territory-head .status {
+  color: var(--territory);
+  font-weight: 600;
+}
+.territory-head .actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  flex: none;
+}
+
+/* commons: a source card shared by several agents */
+.node.commons {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.commons .lbl {
+  overflow: hidden;
+  font: 500 12.5px / 1.3 var(--font-ui);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.commons .meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 11px / 1.2 var(--font-mono);
+  color: var(--muted);
+}
+.commons .owners {
+  display: flex;
+  margin-left: auto;
+}
+.commons .owners .avatar + .avatar {
+  margin-left: -4px;
+  box-shadow: 0 0 0 1.5px var(--card);
+}
+.edge.shared {
+  stroke: var(--faint);
+  stroke-dasharray: 3 4;
+  stroke-width: 1.2;
+}
+
+/* Solo: everyone else's work steps back */
+.node.dim,
+.edge.dim {
+  opacity: 0.18;
+}
+.node.territory.dim {
+  opacity: 0.5;
+}
+
+/* at the lowest zoom a territory is just its name */
+#viewport[data-lod="pill"] .node.territory > * {
+  visibility: visible;
+}
+#viewport[data-lod="pill"] .territory-head .status,
+#viewport[data-lod="pill"] .territory-head .actions {
+  visibility: hidden;
+}

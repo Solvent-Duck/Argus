@@ -10,11 +10,14 @@ import {
   type Scene,
   SceneBuilder,
   type StageScene,
+  type TeamScene,
+  TeamSceneBuilder,
   THOUGHT_BUBBLE_MS,
   type Timeline,
+  teamId,
   WorkspaceTimeline,
 } from "@argus/core";
-import { agentViewDefault, get, set, setView, type View } from "./store.ts";
+import { agentViewDefault, followAgent, get, set, setView, type View } from "./store.ts";
 
 export const workspace = new WorkspaceTimeline();
 /** One builder per agent, so switching agents keeps each canvas's reused bands. */
@@ -41,6 +44,8 @@ function publish(animate: boolean): void {
   set({ rev: workspace.rev, vt: workspace.vt, total: workspace.total, animate, agent });
 }
 
+const team = new TeamSceneBuilder();
+
 export function load(
   events: AgentEvent[],
   { at = "end", autoplay = false }: { at?: "end" | "start"; autoplay?: boolean } = {},
@@ -48,6 +53,7 @@ export function load(
   pause();
   workspace.load(events);
   builders.clear();
+  team.reset();
   workspace.seek(at === "end" ? workspace.total : 0);
   set({ follow: true, selected: null, highlight: null, seen: {}, agent: workspace.roster[0]?.id ?? get().agent });
   publish(false);
@@ -121,6 +127,7 @@ export function goLive(): void {
   pending = [];
   workspace.clear();
   builders.clear();
+  team.reset();
   set({ mode: "live", follow: true, selected: null, highlight: null, seen: {}, runId: "live" });
   publish(false);
 }
@@ -179,6 +186,37 @@ export function currentScene(): Scene {
   return cache.scene;
 }
 
+let teamCache: { key: string; frames: ReadonlyMap<string, boolean>; scene: TeamScene } | null = null;
+
+/**
+ * Every agent's work on one canvas. Rebuilt when the run, a frame or who is hidden changes, or when any agent's
+ * cursor goes idle or its thought bubble expires.
+ */
+export function currentTeamScene(): TeamScene {
+  const { frames, hidden } = get();
+  const agents = workspace.roster.map((profile) => ({ profile, state: workspace.peek(profile.id).state }));
+  const vt = workspace.vt;
+  const timers = agents
+    .map(({ state }) => {
+      const th = state.thoughts.at(-1);
+      return `${cursorStatus(state, vt)}${th && vt - th.t < THOUGHT_BUBBLE_MS ? "+" : ""}`;
+    })
+    .join(",");
+  const key = `${workspace.rev}|${timers}|${[...hidden].join(",")}`;
+  if (!teamCache || teamCache.key !== key || teamCache.frames !== frames)
+    teamCache = { key, frames, scene: team.build(agents, vt, { frames, hidden }) };
+  return teamCache.scene;
+}
+
+/** The scene the canvas shows: one agent's, or the whole team's. */
+export const viewScene = (): Scene => (get().view === "team" ? currentTeamScene() : currentScene());
+
+/** The selected node's id in the scene the canvas shows (team ids carry the agent). */
+export function viewSelected(): string | null {
+  const { selected, view, agent } = get();
+  return selected && view === "team" ? teamId(agent, selected) : selected;
+}
+
 /** Expands or collapses a sub-agent frame. */
 export function setFrame(id: string, expanded: boolean): void {
   const frames = new Map(get().frames);
@@ -232,6 +270,9 @@ export function rememberAgentView(view: View): void {
 /** Opens one agent from the board, in the canvas (or Glance, if that is how you were looking at agents). */
 export function openAgent(agent: string): void {
   selectAgent(agent);
-  setView(lastAgentView ?? agentViewDefault());
+  const view = lastAgentView ?? agentViewDefault();
+  setView(view);
+  // back on the team canvas, zoom in on the agent you picked
+  if (view === "team") followAgent(agent);
   markSeen(agent);
 }

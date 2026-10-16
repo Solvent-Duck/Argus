@@ -24,10 +24,15 @@ export function App() {
   // looking at an agent's work counts as reviewing it, so the board stops asking
   const agent = useApp((s) => s.agent);
   const rev = useApp((s) => s.rev);
+  const hidden = useApp((s) => s.hidden);
   useEffect(() => {
     rememberAgentView(view);
-    if (view !== "board" && rev >= 0) markSeen(agent);
-  }, [view, agent, rev]);
+    if (view === "board" || rev < 0) return;
+    // the team canvas shows every agent not hidden, so all of them count as seen
+    if (view === "team") {
+      for (const a of workspace.roster) if (!hidden.has(a.id)) markSeen(a.id);
+    } else markSeen(agent);
+  }, [view, agent, rev, hidden]);
 
   // a blocked agent should be noticeable from another tab
   const status = useApp((s) => s.session?.status);

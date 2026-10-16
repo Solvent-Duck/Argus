@@ -1,5 +1,5 @@
 import type { CallKind, FrameInfo, SceneNode } from "@argus/core";
-import { memo, useLayoutEffect, useRef } from "react";
+import { type CSSProperties, memo, useLayoutEffect, useRef } from "react";
 import { agentName } from "../chat/agents.ts";
 import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
 import { api } from "../engine/api.ts";
@@ -7,6 +7,7 @@ import { selectAgent, setFrame } from "../engine/player.ts";
 import { set, useApp } from "../engine/store.ts";
 import { VisualNode } from "../visuals/VisualNode.tsx";
 import { Glyph, type GlyphName, toolkitGlyph } from "./glyphs.tsx";
+import { CommonsCard, TerritoryHead } from "./TeamNodes.tsx";
 
 export interface Point {
   x: number;
@@ -41,6 +42,8 @@ function classFor(n: SceneNode): string {
       return `artifact ${n.trace.level === "untraced" ? "untraced" : n.trace.level === "seen" ? "seen" : ""}`;
     case "visual":
       return `artifact vis-node ${n.visual.kind} ${n.trace.summary?.level ?? ""}`;
+    case "territory":
+      return `territory st-${n.status}`;
     default:
       return n.type;
   }
@@ -219,7 +222,9 @@ const TASK_TAG: Record<FrameInfo["status"], string> = {
 function FrameBody({ n, frame }: { n: Extract<SceneNode, { type: "call" }>; frame: FrameInfo }) {
   const session = useApp((s) => s.session);
   const mode = useApp((s) => s.mode);
-  const agent = useApp((s) => s.agent);
+  const selectedAgent = useApp((s) => s.agent);
+  // on the team canvas a frame belongs to its node's agent, not the one the composer addresses
+  const agent = n.agent ?? selectedAgent;
   const live = mode === "live" && !!session && session.status !== "closed";
   const running = frame.status === "running";
   const u = frame.usage;
@@ -264,7 +269,7 @@ function FrameBody({ n, frame }: { n: Extract<SceneNode, { type: "call" }>; fram
             onPointerDown={keep}
             onClick={(e) => {
               e.stopPropagation();
-              setFrame(n.id, frame.collapsed);
+              setFrame(n.ref ?? n.id, frame.collapsed);
             }}
             title={frame.collapsed ? "Show what this sub-agent did" : "Collapse to its card"}
           >
@@ -468,6 +473,10 @@ function Body({ n }: { n: SceneNode }) {
       );
     case "visual":
       return <VisualNode n={n} />;
+    case "territory":
+      return <TerritoryHead n={n} />;
+    case "commons":
+      return <CommonsCard n={n} />;
     case "thought":
       return n.fresh ? (
         <div className="bubble">
@@ -492,9 +501,11 @@ interface Props {
   enterFrom: Point | null;
   hl: boolean;
   selected: boolean;
+  /** on the team canvas, another agent is shown solo */
+  dim?: boolean;
 }
 
-export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selected }: Props) {
+export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selected, dim }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const target = `translate(${n.x}px,${n.y}px)`;
 
@@ -526,14 +537,24 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     n.type === "visual" ||
     n.type === "figure" ||
     n.type === "attachment" ||
-    n.type === "marker";
+    n.type === "marker" ||
+    n.type === "territory" ||
+    n.type === "commons";
   return (
     <div
       ref={ref}
-      className={`node ${classFor(n)}${hl ? " hl" : ""}${selected ? " selected" : ""}`}
+      className={`node ${classFor(n)}${hl ? " hl" : ""}${selected ? " selected" : ""}${dim ? " dim" : ""}`}
       data-id={n.id}
+      data-agent={n.agent}
       title={n.type === "dot" ? n.title : undefined}
-      style={{ transform: target, width: n.w ? n.w : undefined, height: sized ? n.h : undefined }}
+      style={
+        {
+          transform: target,
+          width: n.w ? n.w : undefined,
+          height: sized ? n.h : undefined,
+          ...(n.type === "territory" ? { "--territory": n.color } : {}),
+        } as CSSProperties
+      }
     >
       <Body n={n} />
     </div>

@@ -155,6 +155,9 @@ interface Base extends Rect {
   scope?: string;
   /** tokens this step consumed: what a result added to the context, or a thought's output */
   tokens?: number;
+  /** on the team canvas: the agent whose work this is, and the node's id in that agent's own scene */
+  agent?: string;
+  ref?: string;
 }
 export type SceneNode = Base &
   (
@@ -213,17 +216,37 @@ export type SceneNode = Base &
       }
     | { type: "visual"; visual: Visual; trace: VisualTrace; rev: number }
     | { type: "thought"; text: string; fresh: boolean }
+    | {
+        /** an agent's area on the team canvas: its header and a backdrop behind its work */
+        type: "territory";
+        agent: string;
+        name: string;
+        role: string;
+        color: string;
+        status: CursorStatus;
+        verb: string;
+      }
+    | {
+        /** a source more than one agent read, in the team canvas's commons strip */
+        type: "commons";
+        url: string;
+        domain: string;
+        title: string;
+        owners: string[];
+      }
   );
 export type SceneNodeType = SceneNode["type"];
 /** A scene node before layout assigns its rectangle. Distributes over the union. */
 type Unplaced<N = SceneNode> = N extends SceneNode ? Omit<N, keyof Rect> : never;
 
-export type EdgeKind = "feed" | Exclude<Stance, "silent"> | "figure";
+export type EdgeKind = "feed" | Exclude<Stance, "silent"> | "figure" | "shared";
 export interface SceneEdge {
   id: string;
   kind: EdgeKind;
   d: string;
   urls: string[];
+  /** on the team canvas, the agent whose work it connects */
+  agent?: string;
 }
 export interface Scene {
   nodes: SceneNode[];
@@ -285,8 +308,21 @@ export function callHeight(w: Pick<Work, "kind" | "extra">): number {
   return 54;
 }
 
-export function edgePath(a: Rect | undefined, b: Rect | undefined, kind: "curve" | "loop" = "curve"): string | null {
+export function edgePath(
+  a: Rect | undefined,
+  b: Rect | undefined,
+  kind: "curve" | "loop" | "down" = "curve",
+): string | null {
   if (!a || !b) return null;
+  if (kind === "down") {
+    // bottom centre of a to top centre of b
+    const x1 = a.x + a.w / 2;
+    const y1 = a.y + a.h;
+    const x2 = b.x + Math.min(b.w / 2, 100);
+    const y2 = b.y;
+    const dy = Math.max(40, (y2 - y1) * 0.5);
+    return `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
+  }
   if (kind === "loop") {
     const x = a.x + a.w;
     const y1 = a.y + a.h / 2;

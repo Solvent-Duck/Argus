@@ -1,4 +1,4 @@
-import { set, setTheme, type Theme, useApp } from "../engine/store.ts";
+import { set, setTheme, showAllAgents, type Theme, useApp } from "../engine/store.ts";
 import { ViewToggle } from "../glance/ViewToggle.tsx";
 import { CapabilityRail } from "./CapabilityRail.tsx";
 import { Glyph } from "./glyphs.tsx";
@@ -26,6 +26,7 @@ export function CanvasControls({
   onZoom: (factor: number) => void;
 }) {
   const legendOpen = useApp((s) => s.legendOpen);
+  const hiddenCount = useApp((s) => (s.view === "team" ? s.hidden.size : 0));
   return (
     <>
       <div id="tl-controls" className="overlay">
@@ -79,6 +80,16 @@ export function CanvasControls({
         >
           Key
         </button>
+        {hiddenCount > 0 && (
+          <button
+            className="chipbtn"
+            type="button"
+            onClick={showAllAgents}
+            title="Put hidden agents back on the canvas"
+          >
+            {hiddenCount} hidden · Show
+          </button>
+        )}
       </div>
       <div id="tr-controls" className="overlay">
         <CapabilityRail />

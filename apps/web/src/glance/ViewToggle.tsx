@@ -1,8 +1,13 @@
+import { workspace } from "../engine/player.ts";
 import { setView, useApp } from "../engine/store.ts";
 
-/** Switches between the whole-run canvas, the one-step-at-a-time Glance view, and the every-agent Board. */
+/**
+ * Switches between the whole-run canvas, the team canvas (when there is a team), the one-step-at-a-time Glance
+ * view, and the every-agent Board.
+ */
 export function ViewToggle() {
   const view = useApp((s) => s.view);
+  const team = useApp(() => workspace.roster.length > 1);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar
     <div className="viewtoggle" role="group" aria-label="View">
@@ -15,6 +20,17 @@ export function ViewToggle() {
       >
         Canvas
       </button>
+      {(team || view === "team") && (
+        <button
+          className="chipbtn"
+          type="button"
+          aria-pressed={view === "team"}
+          onClick={() => setView("team")}
+          title="Every agent's work on one canvas, with a cursor for each"
+        >
+          Team
+        </button>
+      )}
       <button
         className="chipbtn"
         type="button"

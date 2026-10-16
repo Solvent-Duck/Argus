@@ -1,8 +1,8 @@
-import type { Bounds, Scene } from "@argus/core";
+import type { Bounds, Scene, TeamScene } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../chat/agents.ts";
 import { revealControl } from "../chat/reveal.ts";
-import { currentScene, play, selectAgent, workspace } from "../engine/player.ts";
+import { play, selectAgent, viewScene, viewSelected, workspace } from "../engine/player.ts";
 import { get, set, setFollow, setHighlight, useApp } from "../engine/store.ts";
 import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
@@ -11,8 +11,13 @@ import { Glyph } from "./glyphs.tsx";
 import { Legend } from "./Legend.tsx";
 import { SceneView } from "./SceneView.tsx";
 
-/** What the camera frames while following. */
-const framed = (s: Scene): Bounds => (get().focus ? s.focus : s.bounds);
+/** What the camera frames while following: the whole run, the active work, or one agent's on the team canvas. */
+function framed(s: Scene): Bounds {
+  const { focus, followAgent } = get();
+  if (!focus) return s.bounds;
+  const t = followAgent ? (s as Partial<TeamScene>).territories?.find((x) => x.agent === followAgent) : undefined;
+  return t ? t.focus : s.focus;
+}
 
 /** Quantise the visible rect so panning re-renders only when it crosses a tile edge. */
 const TILE = 400;
@@ -45,10 +50,15 @@ export function Viewport() {
 
   // the scene is cached by rev (and frame state) in the player; vt only matters when a thought bubble expires
   const frames = useApp((s) => s.frames);
+  const view = useApp((s) => s.view);
+  const hidden = useApp((s) => s.hidden);
+  const followAgent = useApp((s) => s.followAgent);
   void rev;
   void vt;
   void frames;
-  const scene = currentScene();
+  void view;
+  void hidden;
+  const scene = viewScene();
 
   useLayoutEffect(() => {
     const vp = vpRef.current;
@@ -71,7 +81,7 @@ export function Viewport() {
       });
     });
     const ro = new ResizeObserver(() => {
-      if (get().follow) cam.fit(framed(currentScene()), 0);
+      if (get().follow) cam.fit(framed(viewScene()), 0);
       setVisible(quantise(cam.visible));
     });
     ro.observe(vp);
@@ -85,25 +95,26 @@ export function Viewport() {
   }, []);
 
   // follow the work: refit after each change while following (focus mode frames just the active part)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focus and the followed agent change what `framed` picks
   useEffect(() => {
     if (!follow) return;
-    const target = focus ? scene.focus : scene.bounds;
+    const target = framed(scene);
     const t = setTimeout(() => camRef.current?.fit(target, animate ? 650 : 0), animate ? 80 : 0);
     return () => clearTimeout(t);
-  }, [scene, follow, focus, animate]);
+  }, [scene, follow, focus, followAgent, animate]);
 
   const fit = useCallback(() => {
     setFollow(false);
-    camRef.current?.fit(currentScene().bounds);
+    camRef.current?.fit(viewScene().bounds);
   }, []);
   const focusActive = useCallback(() => {
     setFollow(true);
-    camRef.current?.fit(currentScene().focus);
+    camRef.current?.fit(viewScene().focus);
   }, []);
 
   const zoomToSelection = useCallback(() => {
-    const id = get().selected;
-    const n = id ? currentScene().byId.get(id) : undefined;
+    const id = viewSelected();
+    const n = id ? viewScene().byId.get(id) : undefined;
     if (!n || !camRef.current) return;
     set({ follow: false });
     camRef.current.fit({
@@ -144,7 +155,7 @@ export function Viewport() {
   // hover a card to light up the sentences it fed; click to select
   const nodeAt = (t: EventTarget | null) => {
     const el = (t as HTMLElement | null)?.closest?.<HTMLElement>(".node[data-id]");
-    return el ? currentScene().byId.get(el.dataset.id ?? "") : undefined;
+    return el ? viewScene().byId.get(el.dataset.id ?? "") : undefined;
   };
   const onOver = (e: { target: EventTarget | null }) => {
     const n = nodeAt(e.target);
@@ -159,7 +170,10 @@ export function Viewport() {
       return;
     }
     const n = nodeAt(e.target);
-    set({ selected: n && n.type !== "colhead" ? n.id : null });
+    const selectable = n && n.type !== "colhead" && n.type !== "territory" && n.type !== "commons";
+    // on the team canvas a card belongs to an agent: select it in that agent's own terms, and address that agent
+    if (n?.agent) set({ agent: n.agent, selected: selectable ? (n.ref ?? n.id) : null });
+    else set({ selected: selectable ? n.id : null });
     // a card the agent is blocked on: take the user to its question or approval in the chat
     if (n?.type === "call" && n.waiting) revealControl(n.waiting);
   };

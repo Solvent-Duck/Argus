@@ -3,7 +3,7 @@
 
 import { type Bounds, intersects, type Scene, type SceneNode } from "@argus/core";
 import { useLayoutEffect, useRef } from "react";
-import { workspace } from "../engine/player.ts";
+import { viewSelected, workspace } from "../engine/player.ts";
 import { useApp } from "../engine/store.ts";
 import { Cursor } from "./Cursor.tsx";
 import { NodeView, type Point } from "./NodeView.tsx";
@@ -17,25 +17,31 @@ const hits = (urls: readonly string[], hl: ReadonlySet<string> | null) => !!hl &
 export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | null }) {
   const animate = useApp((s) => s.animate);
   const highlight = useApp((s) => s.highlight);
-  const selected = useApp((s) => s.selected);
+  useApp((s) => s.selected);
+  useApp((s) => s.view);
+  const selected = viewSelected();
+  const solo = useApp((s) => s.solo);
+  /** on the team canvas, everything but the solo agent's work fades */
+  const dim = (agent: string | undefined) => !!solo && !!agent && agent !== solo;
   // Render reads these; a layout effect records what was shown, so StrictMode double renders agree.
   const seen = useRef(new Set<string>());
   const seenEdges = useRef(new Set<string>());
-  const lastCursor = useRef<Point>({ x: -60, y: -120 });
+  const lastCursors = useRef(new Map<string, Point>());
 
   useLayoutEffect(() => {
     // rebuilding from the current scene also forgets ids that left it (rewinds), so they animate again
     seen.current = new Set(scene.nodes.map((n) => n.id));
     seenEdges.current = new Set(scene.edges.map((e) => e.id));
-    lastCursor.current = { x: scene.cursor.x, y: scene.cursor.y };
+    lastCursors.current = new Map(scene.cursors.map((c) => [c.actor, { x: c.x, y: c.y }]));
   }, [scene]);
 
-  // where a new node grows in from: its producer, or where the cursor was before this update
+  // where a new node grows in from: its producer, or where its agent's cursor was before this update
   const enterFrom = (n: SceneNode): Point | null => {
     if (!animate || seen.current.has(n.id)) return null;
-    if (!n.from || n.from === "cursor") return lastCursor.current;
+    const cursor = lastCursors.current.get(n.agent ?? scene.cursors[0]?.actor ?? "") ?? { x: -60, y: -120 };
+    if (!n.from || n.from === "cursor") return cursor;
     const src = scene.byId.get(n.from);
-    return src ? { x: src.x, y: src.y } : lastCursor.current;
+    return src ? { x: src.x, y: src.y } : cursor;
   };
 
   // the grid index finds visible cards without scanning every node; thoughts are few and zero-size, so check them directly
@@ -53,8 +59,15 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
       <svg id="edges" aria-hidden="true">
         {scene.edges.map((e) => {
           const fresh = !seenEdges.current.has(e.id);
-          const cls = `edge ${e.kind}${fresh && animate ? " draw" : ""}${hits(e.urls, highlight) ? " hl" : ""}`;
-          return <path key={e.id} className={cls} d={e.d} pathLength={e.kind === "figure" ? undefined : 1} />;
+          const cls = `edge ${e.kind}${fresh && animate ? " draw" : ""}${hits(e.urls, highlight) ? " hl" : ""}${dim(e.agent) ? " dim" : ""}`;
+          return (
+            <path
+              key={e.id}
+              className={cls}
+              d={e.d}
+              pathLength={e.kind === "figure" || e.kind === "shared" ? undefined : 1}
+            />
+          );
         })}
       </svg>
       <div id="nodes">
@@ -65,11 +78,20 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
             enterFrom={enterFrom(n)}
             hl={hits(n.urls, highlight)}
             selected={selected === n.id}
+            dim={dim(n.agent)}
           />
         ))}
         {scene.cursors.map((c) => {
           const who = roster.find((a) => a.id === c.actor);
-          return <Cursor key={c.actor} c={c} name={who?.name ?? c.actor} color={who?.color || "var(--agent)"} />;
+          return (
+            <Cursor
+              key={c.actor}
+              c={c}
+              name={who?.name ?? c.actor}
+              color={who?.color || "var(--agent)"}
+              dim={dim(c.actor)}
+            />
+          );
         })}
       </div>
     </div>

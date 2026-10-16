@@ -5,7 +5,7 @@ import { CURSOR_IDLE_MS, type SceneCursor } from "@argus/core";
 import { type CSSProperties, useEffect, useState } from "react";
 import { useApp } from "../engine/store.ts";
 
-export function Cursor({ c, name, color }: { c: SceneCursor; name: string; color: string }) {
+export function Cursor({ c, name, color, dim }: { c: SceneCursor; name: string; color: string; dim?: boolean }) {
   const live = useApp((s) => s.mode === "live");
   // Live, the clock stops at the latest event, so a quiet agent goes idle on a wall-clock timer instead.
   const [stale, setStale] = useState(false);
@@ -20,7 +20,7 @@ export function Cursor({ c, name, color }: { c: SceneCursor; name: string; color
 
   return (
     <div
-      className="node cursor"
+      className={`node cursor${dim ? " dim" : ""}`}
       data-actor={c.actor}
       data-status={status}
       style={

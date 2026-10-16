@@ -6,8 +6,11 @@ import { create } from "zustand";
 
 export type Mode = "replay" | "live";
 export type Theme = "system" | "light" | "dark";
-/** "canvas" shows the whole run at once; "glance" shows it one step at a time; "board" shows every agent at once */
-export type View = "canvas" | "glance" | "board";
+/**
+ * "canvas" shows one agent's whole run; "team" every agent's on one canvas; "glance" one agent a step at a time;
+ * "board" every agent at once, as widgets
+ */
+export type View = "canvas" | "team" | "glance" | "board";
 
 export interface RunOption {
   value: string;
@@ -71,6 +74,10 @@ export interface AppState {
   sheetOpen: boolean;
   /** when you last looked at each agent's work (run time); newer answers wait on the board for review */
   seen: Readonly<Record<string, number>>;
+  /** team canvas: the agent the camera follows (with Focus), the one shown alone, and those left off */
+  followAgent: string | null;
+  solo: string | null;
+  hidden: ReadonlySet<string>;
 }
 
 const storedTheme = (): Theme => {
@@ -112,6 +119,9 @@ export const useApp = create<AppState>(() => ({
   glancePinned: null,
   sheetOpen: false,
   seen: {},
+  followAgent: null,
+  solo: null,
+  hidden: new Set(),
 }));
 
 export const set = useApp.setState;
@@ -120,7 +130,7 @@ export const set = useApp.setState;
 function storedView(): View {
   try {
     const v = localStorage.getItem("argus.view");
-    if (v === "canvas" || v === "glance" || v === "board") return v;
+    if (v === "canvas" || v === "team" || v === "glance" || v === "board") return v;
   } catch {
     /* fall through to the screen's default */
   }
@@ -153,7 +163,7 @@ function storedFocus(): boolean {
 
 /** Follows the work, framing either the whole run or just the active part; remembered across visits. */
 export function setFollow(focus: boolean): void {
-  set({ follow: true, focus });
+  set({ follow: true, focus, followAgent: null });
   try {
     localStorage.setItem("argus.focus", focus ? "1" : "0");
   } catch {
@@ -183,4 +193,30 @@ export function setTheme(theme: Theme): void {
 export function addRun(opt: RunOption, select = false): void {
   const runs = get().runs.some((r) => r.value === opt.value) ? get().runs : [...get().runs, opt];
   set(select ? { runs, runId: opt.value } : { runs });
+}
+
+// ---------- team canvas ----------
+
+/** Frames one agent's active work on the team canvas and keeps following it. */
+export function followAgent(agent: string): void {
+  set({ follow: true, focus: true, followAgent: agent, agent });
+}
+
+/** Shows one agent's territory at full strength and dims the rest; again to show everyone. */
+export function toggleSolo(agent: string): void {
+  set({ solo: get().solo === agent ? null : agent });
+}
+
+/** Leaves an agent off the team canvas until `showAllAgents`. */
+export function hideAgent(agent: string): void {
+  const { hidden, solo, followAgent: followed } = get();
+  set({
+    hidden: new Set([...hidden, agent]),
+    solo: solo === agent ? null : solo,
+    followAgent: followed === agent ? null : followed,
+  });
+}
+
+export function showAllAgents(): void {
+  set({ hidden: new Set() });
 }

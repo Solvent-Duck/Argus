@@ -8,6 +8,7 @@ export * from "./spatial.ts";
 export * from "./stages.ts";
 export * from "./state.ts";
 export * from "./synthetic.ts";
+export * from "./team.ts";
 export * from "./text.ts";
 export * from "./timeline.ts";
 export * from "./toolkit.ts";
