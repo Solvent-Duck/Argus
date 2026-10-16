@@ -42,6 +42,8 @@ export interface RuntimeHandle {
   setPermissionMode(mode: PermissionMode): Promise<void>;
   setModel(model?: string): Promise<void>;
   supportedModels(): Promise<ModelChoice[]>;
+  /** stops a sub-agent or background task by its SDK task id; it ends with a `stopped` task_notification */
+  stopTask?(taskId: string): Promise<void>;
   /** live capability details the init message does not carry: MCP tools with annotations, commands, agents */
   capabilities?(): Promise<LiveCapabilities>;
   close(): void;

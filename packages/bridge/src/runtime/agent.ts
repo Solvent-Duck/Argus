@@ -130,6 +130,12 @@ export class AgentRunner {
     await this.handle.interrupt();
   }
 
+  /** Stops one of this agent's sub-agents or background tasks. */
+  async stopTask(taskId: string): Promise<void> {
+    if (!this.handle.stopTask) throw Object.assign(new Error("This runtime cannot stop tasks."), { status: 501 });
+    await this.handle.stopTask(taskId);
+  }
+
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     await this.handle.setPermissionMode(mode);
     this.emit({ type: "argus", subtype: "settings", permissionMode: mode });

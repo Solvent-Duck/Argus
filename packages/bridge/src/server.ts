@@ -6,6 +6,7 @@
 //   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?}   start a session
 //   POST /api/sessions/:id/messages          {text, priority?, attachments?}   send a turn
 //   POST /api/sessions/:id/interrupt                             stop the current turn
+//   POST /api/sessions/:id/tasks/:taskId/stop {agent?}           stop a sub-agent or background task
 //   POST /api/sessions/:id/close                                 end the session
 //   POST /api/sessions/:id/controls/:cid     {response}          answer a permission prompt, question, plan...
 //   POST /api/sessions/:id/queue/:qid/cancel                     withdraw a held message
@@ -235,7 +236,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     const m =
-      /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|settings|models|agents|controls\/([a-z0-9-]+\.c\d+)|queue\/([a-z0-9-]+\.q\d+)\/cancel))?$/.exec(
+      /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|settings|models|agents|controls\/([a-z0-9-]+\.c\d+)|queue\/([a-z0-9-]+\.q\d+)\/cancel|tasks\/([\w-]{1,80})\/stop))?$/.exec(
         path,
       );
     const am = /^\/api\/sessions\/([\w.-]+)\/agents\/([a-z0-9-]+)(\/save)?$/.exec(path);
@@ -283,7 +284,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
         return json(res, 200, { id: s.id });
       }
       if (m) {
-        const [, id = "", action, controlId, queueId] = m;
+        const [, id = "", action, controlId, queueId, taskId] = m;
         if (req.method === "GET" && action === "models")
           return json(res, 200, await session(id).supportedModels(agentParam(url.searchParams.get("agent"))));
         if (req.method === "GET" && action === "agents") return json(res, 200, session(id).agents());
@@ -311,6 +312,10 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
                 agentParam(body.agent) ?? s.lead,
               ),
             );
+          }
+          if (taskId) {
+            await s.stopTask(taskId, agentParam(body.agent) ?? s.lead);
+            return json(res, 200, { ok: true });
           }
           if (action === "interrupt") {
             await s.interrupt(agentParam(body.agent));

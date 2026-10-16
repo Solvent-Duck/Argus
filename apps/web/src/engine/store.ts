@@ -49,6 +49,8 @@ export interface AppState {
   /** source URLs lit up across canvas and chat */
   highlight: ReadonlySet<string> | null;
   selected: string | null;
+  /** sub-agent frames the user expanded (true) or collapsed (false), by node id */
+  frames: ReadonlyMap<string, boolean>;
   legendOpen: boolean;
   theme: Theme;
   notice: string | null;
@@ -91,6 +93,7 @@ export const useApp = create<AppState>(() => ({
   focus: storedFocus(),
   highlight: null,
   selected: null,
+  frames: new Map(),
   legendOpen: true,
   theme: storedTheme(),
   notice: null,

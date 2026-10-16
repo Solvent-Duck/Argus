@@ -40,9 +40,11 @@ export function Viewport() {
   const [visible, setVisible] = useState<Bounds | null>(null);
   const [zoom, setZoom] = useState(1);
 
-  // the scene is cached by rev in the player; vt only matters when a thought bubble expires
+  // the scene is cached by rev (and frame state) in the player; vt only matters when a thought bubble expires
+  const frames = useApp((s) => s.frames);
   void rev;
   void vt;
+  void frames;
   const scene = currentScene();
 
   useLayoutEffect(() => {

@@ -101,6 +101,9 @@ export const api = {
     return r.ok ? r.json() : [];
   },
   interrupt: (id: string, agent?: string) => post(`/api/sessions/${id}/interrupt`, agent ? { agent } : {}),
+  /** Stops a sub-agent or background task by its SDK task id. */
+  stopTask: (id: string, taskId: string, agent?: string) =>
+    post(`/api/sessions/${id}/tasks/${encodeURIComponent(taskId)}/stop`, agent ? { agent } : {}),
   close: (id: string) => post(`/api/sessions/${id}/close`),
   respond: (id: string, controlId: string, response: ControlResponse) =>
     post(`/api/sessions/${id}/controls/${controlId}`, { response }),

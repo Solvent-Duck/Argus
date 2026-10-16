@@ -160,6 +160,36 @@ export interface Control {
   response: ControlResponse | undefined;
   t: number;
 }
+export type TaskStatus = "running" | "completed" | "failed" | "stopped";
+/**
+ * A sub-agent (an `Agent`/`Task` call) or other background task. Everything a sub-agent does carries its call's
+ * tool_use id as its scope, so `id` is both the call and the scope. Fed by the call and its result, and by the
+ * SDK's task_started / task_progress / task_updated / task_notification messages.
+ */
+export interface AgentTask {
+  /** the tool_use id that started it */
+  id: string;
+  /** the SDK's task id, once task_started arrives; what stopTask takes */
+  taskId?: string;
+  /** "agent", or the SDK's task type for other background work (e.g. a background shell) */
+  type: string;
+  agentType: string;
+  description: string;
+  /** the scope it was started from: "main", or the sub-agent it is nested in */
+  parent: string;
+  /** 1 for a sub-agent of the main agent, 2 for one of those agents' own sub-agents, ... */
+  depth: number;
+  status: TaskStatus;
+  background: boolean;
+  usage?: { tokens: number; toolUses: number; durationMs: number };
+  lastTool?: string;
+  /** progress summary while running, the final summary when done */
+  summary?: string;
+  error?: string;
+  t: number;
+  doneT: number | null;
+  turn: number;
+}
 export interface Capabilities {
   tools: string[];
   mcpServers: { name: string; status: string; source?: string }[];
@@ -228,6 +258,10 @@ export interface RunState {
   tokens: TokenUsage;
   /** per-turn revision counters (index = turn); the scene reuses a turn's nodes until its counter moves */
   bandRev: number[];
+  /** sub-agents and background tasks, by the tool_use id that started them */
+  tasks: Map<string, AgentTask>;
+  /** SDK task id -> tool_use id */
+  taskIds: Map<string, string>;
 }
 
 export function freshState(): RunState {
@@ -264,6 +298,8 @@ export function freshState(): RunState {
     seq: 0,
     tokens: freshTokens(),
     bandRev: [],
+    tasks: new Map(),
+    taskIds: new Map(),
   };
 }
 
@@ -418,6 +454,10 @@ export function apply(S: RunState, ev: AgentEvent): void {
     const id = (ev as { elicitation_id?: unknown }).elicitation_id;
     for (const c of S.controls.values())
       if (c.kind === "elicitation" && id && c.meta.elicitationId === id) c.meta = { ...c.meta, completed: true };
+    return;
+  }
+  if (ev.type === "system" && typeof ev.subtype === "string" && ev.subtype.startsWith("task_")) {
+    onTaskEvent(S, ev as TaskEvent, t);
     return;
   }
   if (ev.type === "tool_progress") {
@@ -701,7 +741,9 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
   const name = b.name || "tool";
   const input = b.input ?? {};
   const info = describeTool(name, input, S.toolkit);
-  const turn = curTurn(S);
+  // a sub-agent's work stays in the band its frame is in, even when it runs on in the background past that turn
+  const root = scope === "main" ? undefined : S.tasks.get(scopeChain(S, scope).at(-1) ?? "");
+  const turn = root?.turn ?? curTurn(S);
   const ref = { name, input: liteInput(input), info, turn };
   touch(S, turn);
   // research lens: claims and key figures are tool calls on the argus server, drawn as claims and figures
@@ -776,6 +818,7 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
     ...(info.urls ? { urls: info.urls } : {}),
   };
   if (w.extra?.type === "todos") S.todos = w.extra.items;
+  if (info.kind === "agent") startTask(S, b.id, input, scope, t, turn);
   S.work.push(w);
   S.workById.set(w.id, w);
   S.tools.set(b.id, { kind: "work", ref: w.id, ...ref });
@@ -836,9 +879,174 @@ function onToolResult(
     delete w.elapsedS;
     if (r.extra) w.extra = keepAnswers(w.extra, r.extra);
     if (r.urls?.length) w.urls = [...new Set([...(w.urls ?? []), ...r.urls])];
+    if (w.kind === "agent") agentResult(S, b.tool_use_id, structured, failed, t);
     if (w.extra?.type === "todos") S.todos = w.extra.items;
     touch(S, w.turn);
   }
+}
+
+// ---------- sub-agents and background tasks ----------
+
+interface TaskEvent {
+  type: "system";
+  subtype: string;
+  task_id?: string;
+  tool_use_id?: string;
+  description?: string;
+  subagent_type?: string;
+  task_type?: string;
+  is_backgrounded?: boolean;
+  usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number };
+  last_tool_name?: string;
+  summary?: string;
+  status?: string;
+  patch?: { status?: string; description?: string; error?: string; is_backgrounded?: boolean };
+}
+
+/** The scope's nesting depth: 0 for main. */
+function depthOf(S: RunState, scope: string): number {
+  return scope === "main" ? 0 : (S.tasks.get(scope)?.depth ?? 1);
+}
+
+function startTask(S: RunState, id: string, input: Record<string, unknown>, scope: string, t: number, turn: number) {
+  if (S.tasks.has(id)) return;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  S.tasks.set(id, {
+    id,
+    type: "agent",
+    agentType: str(input.subagent_type) || "general-purpose",
+    description: str(input.description),
+    parent: scope,
+    depth: depthOf(S, scope) + 1,
+    status: "running",
+    background: input.run_in_background === true,
+    t,
+    doneT: null,
+    turn,
+  });
+}
+
+/** Marks a task's band (and every enclosing frame's band) as changed. */
+function touchTask(S: RunState, task: AgentTask): void {
+  touch(S, task.turn);
+  const w = S.workById.get(`w:${task.id}`);
+  if (w) touch(S, w.turn);
+}
+
+const FINAL: Record<string, TaskStatus> = {
+  completed: "completed",
+  failed: "failed",
+  stopped: "stopped",
+  killed: "stopped",
+};
+
+function finishTask(S: RunState, task: AgentTask, status: TaskStatus, t: number): void {
+  if (task.status !== "running") return;
+  task.status = status;
+  task.doneT = t;
+  const w = S.workById.get(`w:${task.id}`);
+  if (w && w.status === "pending") {
+    w.status = status === "completed" ? "done" : "failed";
+    w.doneT = t;
+    delete w.elapsedS;
+  }
+}
+
+function onTaskEvent(S: RunState, ev: TaskEvent, t: number): void {
+  const taskId = typeof ev.task_id === "string" ? ev.task_id : "";
+  if (!taskId) return;
+  let id = S.taskIds.get(taskId) ?? (typeof ev.tool_use_id === "string" ? ev.tool_use_id : "");
+  if (!id) return;
+  let task = S.tasks.get(id);
+  if (!task && ev.subtype === "task_started") {
+    // background work that is not a sub-agent (a background shell, a workflow): tracked, drawn on its own call
+    const w = S.workById.get(`w:${id}`);
+    task = {
+      id,
+      type: ev.task_type || "task",
+      agentType: ev.subagent_type || "",
+      description: ev.description || w?.label || "",
+      parent: w?.scope ?? "main",
+      depth: depthOf(S, w?.scope ?? "main") + 1,
+      status: "running",
+      background: !!ev.is_backgrounded,
+      t,
+      doneT: null,
+      turn: w?.turn ?? curTurn(S),
+    };
+    S.tasks.set(id, task);
+  }
+  if (!task) return;
+  id = task.id;
+  task.taskId = taskId;
+  S.taskIds.set(taskId, id);
+  const usage = ev.usage
+    ? { tokens: ev.usage.total_tokens ?? 0, toolUses: ev.usage.tool_uses ?? 0, durationMs: ev.usage.duration_ms ?? 0 }
+    : undefined;
+  switch (ev.subtype) {
+    case "task_started":
+      if (ev.is_backgrounded) task.background = true;
+      if (ev.task_type && task.type !== "agent") task.type = ev.task_type;
+      break;
+    case "task_progress":
+      if (usage) task.usage = usage;
+      if (ev.last_tool_name) task.lastTool = ev.last_tool_name;
+      if (ev.summary) task.summary = ev.summary;
+      break;
+    case "task_updated": {
+      const p = ev.patch ?? {};
+      if (p.is_backgrounded !== undefined) task.background = p.is_backgrounded;
+      if (p.description) task.description = p.description;
+      if (p.error) task.error = p.error;
+      const fin = p.status ? FINAL[p.status] : undefined;
+      if (fin) finishTask(S, task, fin, t);
+      break;
+    }
+    case "task_notification": {
+      if (usage) task.usage = usage;
+      if (ev.summary) task.summary = ev.summary;
+      finishTask(S, task, FINAL[ev.status ?? ""] ?? "completed", t);
+      break;
+    }
+    default:
+      return;
+  }
+  touchTask(S, task);
+}
+
+/** An Agent call's result: finished in the foreground, or launched into the background (still running). */
+function agentResult(S: RunState, id: string, structured: unknown, failed: boolean, t: number): void {
+  const task = S.tasks.get(id);
+  if (!task) return;
+  const s = (structured && typeof structured === "object" ? structured : {}) as Record<string, unknown>;
+  if (s.status === "async_launched" || s.status === "remote_launched") {
+    task.background = true;
+    if (typeof s.taskId === "string" && !task.taskId) {
+      task.taskId = s.taskId;
+      S.taskIds.set(s.taskId, id);
+    }
+    // the card's own call is done; the task carries on
+  } else {
+    if (typeof s.totalTokens === "number")
+      task.usage = {
+        tokens: s.totalTokens,
+        toolUses: typeof s.totalToolUseCount === "number" ? s.totalToolUseCount : 0,
+        durationMs: typeof s.totalDurationMs === "number" ? s.totalDurationMs : 0,
+      };
+    finishTask(S, task, failed ? "failed" : "completed", t);
+  }
+  touchTask(S, task);
+}
+
+/** The chain of sub-agent scopes from `scope` up to (not including) main, innermost first. */
+export function scopeChain(S: RunState, scope: string): string[] {
+  const out: string[] = [];
+  let cur = scope;
+  while (cur !== "main" && !out.includes(cur)) {
+    out.push(cur);
+    cur = S.tasks.get(cur)?.parent ?? S.workById.get(`w:${cur}`)?.scope ?? "main";
+  }
+  return out;
 }
 
 /** A result small enough to keep in state, which is cloned for every checkpoint. */

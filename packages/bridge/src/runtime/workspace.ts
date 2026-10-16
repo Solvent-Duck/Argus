@@ -216,6 +216,13 @@ export class Workspace {
     await Promise.all(targets.map((r) => (r && busyStates.includes(r.status) ? r.interrupt() : undefined)));
   }
 
+  /** Stops a sub-agent or background task of an agent (the lead by default). */
+  async stopTask(taskId: string, agent = this.lead): Promise<void> {
+    const r = this.runners.get(agent);
+    if (!r || r.closed) throw httpError(409, "That agent is not running.");
+    await r.stopTask(taskId);
+  }
+
   async setPermissionMode(mode: PermissionMode, agent = this.lead): Promise<void> {
     await this.updateAgent(agent, { permissionMode: mode });
     // a runner not started yet still records the change, so the UI shows it

@@ -79,7 +79,20 @@ function NestedThread({ agent, work, roster }: { agent: string; work: Work; rost
   const consult = work.extra?.type === "consult" ? work.extra : null;
   const steps = consult ? [] : nestedSteps(agent, work.toolId);
   const target = consult ? roster.find((a) => a.id === consult.to) : undefined;
-  const status = work.status === "pending" ? "working" : work.status === "failed" ? "failed" : "done";
+  // a background sub-agent's call returns at once; its task says whether it is still working
+  const task = consult ? undefined : workspace.peek(agent).state.tasks.get(work.toolId);
+  const status = task
+    ? {
+        running: task.background ? "working in background" : "working",
+        completed: "done",
+        failed: "failed",
+        stopped: "stopped",
+      }[task.status]
+    : work.status === "pending"
+      ? "working"
+      : work.status === "failed"
+        ? "failed"
+        : "done";
   const show = (nodeId: string) => {
     selectAgent(agent);
     set({ selected: nodeId, follow: false });

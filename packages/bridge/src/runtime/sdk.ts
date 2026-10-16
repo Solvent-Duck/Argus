@@ -42,6 +42,7 @@ export const sdkRuntime: Runtime = {
         await q.interrupt();
       },
       setPermissionMode: (mode) => q.setPermissionMode(mode),
+      stopTask: (taskId) => q.stopTask(taskId),
       setModel: (model) => q.setModel(model),
       supportedModels: async () =>
         (await q.supportedModels()).map((m) => ({

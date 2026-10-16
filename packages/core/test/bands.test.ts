@@ -17,6 +17,10 @@ const CARDS = new Set(["query", "source", "choice", "call", "figure", "turn"]);
 const cards = (nodes: SceneNode[]) => nodes.filter((n) => CARDS.has(n.type));
 const overlap = (a: SceneNode, b: SceneNode) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** A sub-agent frame holds its own work: being inside it is not an overlap. */
+const holds = (a: SceneNode, b: SceneNode) =>
+  a.type === "call" && !!a.frame && b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h;
+const clash = (a: SceneNode, b: SceneNode) => overlap(a, b) && !holds(a, b) && !holds(b, a);
 const run = (events: AgentEvent[]) => {
   const S = freshState();
   for (const ev of events) apply(S, ev);
@@ -32,7 +36,7 @@ describe("turn bands", () => {
     expect(b2?.y).toBe((b1?.y ?? 0) + (b1?.h ?? 0) + BAND_GAP);
     expect(scene.nodes.filter((n) => n.type === "turn").map((n) => n.type === "turn" && n.text)).toHaveLength(2);
     const cs = cards(scene.nodes);
-    for (const a of cs) for (const b of cs) if (a !== b) expect(overlap(a, b), `${a.id} overlaps ${b.id}`).toBe(false);
+    for (const a of cs) for (const b of cs) if (a !== b) expect(clash(a, b), `${a.id} overlaps ${b.id}`).toBe(false);
   });
 
   it("keeps single-turn runs looking as before: no turn header", () => {
@@ -49,7 +53,7 @@ describe("turn bands", () => {
     const idx = new SpatialIndex(cs);
     for (const a of cs)
       for (const b of idx.search({ x0: a.x, y0: a.y, x1: a.x + a.w, y1: a.y + a.h }))
-        if (a !== b) expect(overlap(a, b), `${a.id}/${b.id}`).toBe(false);
+        if (a !== b) expect(clash(a, b), `${a.id}/${b.id}`).toBe(false);
   });
 
   it("tags sub-agent work with its scope", () => {

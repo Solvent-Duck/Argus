@@ -39,7 +39,10 @@ Multi-turn sessions, MCP and connectors, skills, subagents, permission prompts, 
 
 - [x] P1–P4: runtime and protocol, model and layout v2, interactive control, files
 - [x] P5: integrations and `/setup`: toolkit schema and registry, `argus` server tools (`declare_claim`, `cite_figure`, `list_capabilities`, `save_toolkit`) replacing the text markers, the Argus plugin's `setup` skill, capability rail, elicitation forms, slash autocomplete
-- [ ] P6: subagents and background tasks
+- [~] P6: subagents and background tasks
+  - [x] Task model from the SDK's task messages; sub-agent frames, nested and collapsible; background badge; stop from the canvas (`stopTask`); fake-runtime fixture and e2e
+  - [ ] Argus-side `agents` definitions (sub-agents from Claude Code settings already load)
+  - [ ] Load a sub-agent's history with `getSubagentMessages` (needs session resume, P7)
 - [ ] P7: sessions and polish
 
 ## Glance view
@@ -60,7 +63,7 @@ A minimal, one-step-at-a-time alternative to the canvas for a quick read or a ph
 - [~] **Perf harness**: synthetic runs (`syntheticSession`) and a local pan-frame-time check; CI budgets still to do
 - [ ] **Minimap** with viewport rectangle and click-to-jump
 - [ ] **Edge routing** that avoids cards; bundle parallel stance edges
-- [ ] **Layout v2**: nested frames for sub-agents (`Task`/`Agent` tool), multi-turn runs, and branches; columns that wrap instead of growing tall
+- [~] **Layout v2**: nested frames for sub-agents (`Task`/`Agent` tool) ✓, multi-turn runs ✓, columns that wrap ✓; branches still to do
 - [ ] Self-hosted fonts; snap the camera to device pixels at rest for crisp text
 
 ## M2 · Interaction

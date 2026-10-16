@@ -1,0 +1,120 @@
+/* Sub-agent frames: a sub-agent's card with its own work laid out inside, nested to any depth.
+   The frame node sits under the nodes it contains; its card is the top FRAME.head (66px). */
+
+/* frames sit under every other node, deeper frames above the frames they are nested in */
+.node.call.frame {
+  z-index: -3;
+  padding: 0;
+  gap: 0;
+  overflow: visible;
+  background: color-mix(in srgb, var(--agent-soft) 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--agent) 35%, var(--line));
+  border-radius: 12px;
+  box-shadow: none;
+}
+.node.call.frame.depth-2 {
+  z-index: -2;
+  background: color-mix(in srgb, var(--agent-soft) 70%, transparent);
+}
+.node.call.frame.depth-3 {
+  z-index: -1;
+  background: color-mix(in srgb, var(--agent-soft) 90%, transparent);
+}
+.node.call.frame.collapsed {
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.node.call.frame.bg {
+  border-style: dashed;
+}
+.node.call.frame.task-running {
+  border-color: var(--agent);
+}
+.node.call.frame.task-failed,
+.node.call.frame.task-stopped {
+  border-color: color-mix(in srgb, var(--no) 55%, var(--line));
+}
+/* three rows in 66px: title, what it is doing or found, then steps, usage and Stop */
+.frame-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  height: 66px;
+  padding: 7px 12px;
+  box-sizing: border-box;
+}
+.frame-head > * {
+  flex: none;
+}
+.frame-head .top {
+  height: 16px;
+}
+.frame-head .glyph-wrap {
+  color: var(--agent);
+}
+.frame-head .tag.task {
+  margin-left: 6px;
+}
+.frame-head .tag.bg {
+  color: var(--agent);
+}
+.call.frame .tag.task.running {
+  color: var(--agent);
+}
+.call.frame .tag.task.completed {
+  color: var(--yes);
+}
+.call.frame .tag.task.failed,
+.call.frame .tag.task.stopped {
+  color: var(--no);
+}
+.frame-head .out {
+  height: 14px;
+  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.frame-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  font: 10.5px var(--font-mono);
+  color: var(--faint);
+}
+.frame-stats {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frame-toggle,
+.frame-stop {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--muted);
+  font: 500 10.5px var(--font-mono);
+  cursor: pointer;
+}
+.frame-toggle:hover,
+.frame-stop:hover {
+  border-color: var(--muted);
+  color: var(--ink);
+}
+.frame-stop {
+  margin-left: auto;
+  color: var(--no);
+}
+.frame-stop .glyph-wrap svg {
+  width: 9px;
+  height: 9px;
+}
