@@ -223,6 +223,30 @@ Phases 0, 1 and 2 are built. Where the build differs from the plan above:
 - **The envelope is a snapshot.** A permission whose tool call matches a presented message (every recipient is the message's, at least one `to`, the same subject) carries that message as it stood when asked, so the card shows what was approved even after later revisions. Approval itself doesn't mark it sent; the matched call succeeding does, so a denied or failed send stays a draft. When the call's body differs from the draft, the card warns and shows the difference instead of letting the envelope stand in for other words.
 - **Fixture.** `scripts/make-deliverable-fixture.ts` writes `fixtures/sessions/deliverable.jsonl` (a diligence run: line, status heatmap, findings table); `e2e/deliverables.spec.ts` plays it. `scripts/make-sourcing-fixture.ts` writes `fixtures/sessions/sourcing.jsonl` (screened companies revised by id, findings, an intro email drafted twice and sent through a permission prompt); `e2e/objects.spec.ts` plays it.
 
+### Phase 3: the glance eval (2026-10-17)
+
+The harness is built on hand-written fixtures rather than real agent runs: `scripts/glance/`.
+
+- `tasks.ts`: 20 tasks on 5 Boards of 4 agents (diligence, sourcing, research, financials, email), each at one moment: finished, working or waiting on you. Each says what the agent read and said, what it would put in its deliverable, and one fact a reader should get from the Board.
+- `build.ts`: two multi-agent recordings per Board, one with deliverables and one text only (the same work), plus 56 multiple-choice questions with answers: who needs you, who is blocked, each recommendation, how far along each agent is, and each agent's fact. Every recording is replayed through core first to check each agent ends where its task says.
+- `shoot.ts`: photographs each Board in a fresh browser at 1440×1000 (only what fits on screen counts), at full size and at half size.
+- `score.ts`: asks a model each Board's questions from its screenshot, with "Not shown" always an option, and writes `report.md`. It runs through the Agent SDK like the bridge, so it uses your Claude Code login (no API key): about 20 turns with no tools, $0.63 on the first run. `--dry-run` checks the pipeline without the model.
+
+`npm run eval:glance` runs all three; outputs go to `eval-results/glance/` (ignored).
+
+**First run (2026-10-17, `claude-opus-5-5`):**
+
+| | Full size | Half size |
+|---|---|---|
+| Text only | 59% (33/56) | 59% (33/56) |
+| With deliverables | 100% (56/56) | 98% (55/56) |
+
+- Every text-only miss was "Not shown", and all were about agents still working or waiting: their recommendation, progress and findings exist only in the deliverable until they answer. For finished agents the text Board did about as well, since the answer says it.
+- Deliverable widgets are taller, so some fall below the fold on a 1000px window, but the bottom line sits at the top of each widget and stayed visible: no question was lost to the fold.
+- Half size changed nothing for the text Board: the model reads small text a person skimming would not. So this measures what the Board shows, not how fast it reads.
+- At 100% the eval no longer tells layouts apart, so it can't yet answer phase 3's question (grammar alone vs. hand-made layouts), nor whether the views add anything over the bottom line and steps. Next: a third condition with deliverables but no views, questions that need the chart (which cell is red, which way a trend runs, who ranks second), and the timed human version.
+- The step list on a finished deliverable repeats the progress bar; worth trimming.
+
 ## Phases
 
 Each phase ships on its own and leaves the Board better than before.

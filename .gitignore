@@ -11,3 +11,5 @@ apps/web/test-results/
 apps/web/playwright-report/
 # per-user Claude Code settings
 .claude/settings.local.json
+# glance eval outputs (scripts/glance)
+/eval-results/
