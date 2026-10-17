@@ -63,6 +63,8 @@ export interface BoardDeliverable {
   title: string;
   /** the preset's name, e.g. "Diligence" */
   kind?: string;
+  /** built by the bridge's distiller from the answer, not declared by the agent */
+  distilled: boolean;
   goal: string;
   /** `fresh`: changed since you last looked */
   bottom: (BottomLine & { fresh: boolean }) | null;
@@ -132,6 +134,7 @@ function widget(p: AgentProfile, S: RunState, vt: number, seen: number): BoardWi
     id: d.id,
     title: d.title,
     ...(d.preset ? { kind: presetById(d.preset)?.title ?? d.preset } : {}),
+    distilled: d.origin === "distilled",
     goal: d.goal,
     bottom: d.bottom && { ...d.bottom, fresh: looked && d.bottom.t > seen },
     steps: d.steps.map((s) => ({ ...s, fresh: looked && s.t > seen && s.t > d.t })),

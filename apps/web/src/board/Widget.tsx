@@ -73,6 +73,11 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
           {w.size !== "s" && d ? (
             <p className="widget-producing" title={w.prompt}>
               {d.kind && <span className="widget-kind">{d.kind}</span>}
+              {d.distilled && (
+                <span className="widget-kind distilled" title="Built from the agent's answer after the turn">
+                  Distilled
+                </span>
+              )}
               {d.title}
               {d.others > 0 && <span className="widget-others"> · +{d.others} more</span>}
             </p>
@@ -80,6 +85,14 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
             w.size !== "s" && w.prompt && <p className="widget-prompt">{w.prompt}</p>
           )}
 
+          {/* a small widget drops the title line, but not the word that says the agent didn't write this */}
+          {w.size === "s" && d?.distilled && (
+            <p className="widget-producing">
+              <span className="widget-kind distilled" title="Built from the agent's answer after the turn">
+                Distilled
+              </span>
+            </p>
+          )}
           {d?.bottom && <BottomLine bottom={d.bottom} fresh={d.bottom.fresh} />}
 
           {(w.size !== "s" || w.attention === "empty") && !(d?.bottom && done) && (

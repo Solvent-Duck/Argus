@@ -224,6 +224,8 @@ export type SceneNode = Base &
         goal: string;
         /** the preset's name, e.g. "Diligence" */
         kind?: string;
+        /** built by the bridge's distiller from the answer, not declared by the agent */
+        distilled?: boolean;
         bottom: BottomLine | null;
         steps: Step[];
         progress: Progress;
@@ -865,6 +867,7 @@ export class SceneBuilder {
                 title: d.title,
                 goal: d.goal,
                 ...(d.preset ? { kind: presetById(d.preset)?.title ?? d.preset } : {}),
+                ...(d.origin === "distilled" ? { distilled: true } : {}),
                 bottom: d.bottom,
                 steps: d.steps,
                 progress: progressOf(d),

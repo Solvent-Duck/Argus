@@ -127,6 +127,7 @@ function Facts({ n }: { n: SceneNode }) {
   } else if (n.type === "deliverable") {
     const p = n.progress;
     rows.push(["Steps", `${p.done} of ${p.total} done${p.blocked ? `, ${p.blocked} blocked` : ""}`]);
+    if (n.distilled) rows.push(["Origin", "Distilled from the answer after the turn; the agent did not declare it"]);
     if (n.goal) rows.push(["Goal", n.goal]);
     if (n.bottom) rows.push(["Bottom line", `${n.bottom.verdict ? `${n.bottom.verdict} · ` : ""}${n.bottom.line}`]);
   } else if (n.type === "choice") {

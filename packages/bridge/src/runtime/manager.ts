@@ -19,6 +19,7 @@ import {
 } from "@argus/core";
 import type { StoredAttachment } from "../attachments.ts";
 import type { Config } from "../config.ts";
+import { Distiller } from "../distill.ts";
 import { ARGUS_READ_ONLY, ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
 import { StanceScorer } from "../stance.ts";
 import { ToolkitStore } from "../toolkit.ts";
@@ -272,6 +273,16 @@ export class SessionManager {
         });
         ws.onEvent((ev) => ev.agent === agent && scorer.observe(ev));
         runner.onStatus((st) => st === "closed" && scorer.stop());
+      });
+    if (this.cfg.distillOn)
+      ws.onAgentStart((agent, runner) => {
+        const distiller = new Distiller({
+          model: this.cfg.distillModel,
+          emit: (ev) => !runner.closed && runner.emit(ev),
+          log: (m) => console.warn(m),
+        });
+        ws.onEvent((ev) => ev.agent === agent && distiller.observe(ev));
+        runner.onStatus((st) => st === "closed" && distiller.stop());
       });
     ws.onStatus((state) => this.announce({ type: "argus", subtype: "session", id, state }));
     this.announce({ type: "argus", subtype: "session", id, state: ws.status });

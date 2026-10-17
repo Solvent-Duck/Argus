@@ -13,6 +13,7 @@ import {
   UPDATE_TASK_TOOL,
   updateDeliverable,
 } from "./deliverable.ts";
+import { distilledOps, distilledSchema } from "./distill.ts";
 import {
   type AgentEvent,
   type ArgusEvent,
@@ -733,6 +734,17 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       }
       const firstAxis = Object.keys(ev.stances).find((a) => S.axisByText.has(a) && ev.stances[a] !== "silent");
       if (firstAxis) S.cursor = `a:${firstAxis}`;
+      return;
+    }
+    case "deliverable": {
+      const parsed = distilledSchema.safeParse(ev.data);
+      const ops = parsed.success ? distilledOps(parsed.data, ev.id) : null;
+      if (!ops) return;
+      const d = beginDeliverable(S.deliverables, ops.begin, t, curTurn(S));
+      d.origin = "distilled";
+      updateDeliverable(S.deliverables, ops.update, t);
+      for (const v of ops.visuals) showVisual(S, v, t, d.turn);
+      touch(S, d.turn);
       return;
     }
     case "toolkit":

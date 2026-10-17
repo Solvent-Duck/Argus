@@ -69,7 +69,17 @@ export function DeliverableCard({ n }: { n: Extract<SceneNode, { type: "delivera
   return (
     <div className="dl-card">
       <div className="dl-head" style={{ height: DELIVERABLE_ROWS.head }}>
-        <div className="dl-kicker">{n.kind ?? "Deliverable"}</div>
+        <div className="dl-kicker">
+          {n.kind ?? "Deliverable"}
+          {n.distilled && (
+            <span
+              className="dl-distilled"
+              title="Built from the agent's answer after the turn, not declared by the agent"
+            >
+              distilled
+            </span>
+          )}
+        </div>
         <div className="dl-title" title={n.title}>
           {n.title}
         </div>

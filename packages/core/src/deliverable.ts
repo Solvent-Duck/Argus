@@ -137,6 +137,8 @@ export interface Deliverable {
   goal: string;
   /** the preset it was begun with, if any */
   preset?: string;
+  /** "distilled" when the bridge built it from the answer rather than the agent declaring it */
+  origin?: "distilled";
   /** the turn it was begun in; it stays in that band */
   turn: number;
   t: number;

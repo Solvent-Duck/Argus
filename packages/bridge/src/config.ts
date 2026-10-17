@@ -18,6 +18,9 @@ export interface Config {
   allowWrite: boolean;
   stanceModel: string;
   stanceOn: boolean;
+  /** build a deliverable from the answer when a turn ends without one (distill.ts) */
+  distillModel: string;
+  distillOn: boolean;
   /** how many of a session's agents may work at once */
   maxBusy: number;
   /** use this Claude Code binary instead of the one bundled with the SDK */
@@ -39,6 +42,7 @@ const VALUE_FLAGS = new Set([
   "--port",
   "--host",
   "--stance-model",
+  "--distill-model",
   "--runs-dir",
   "--model",
   "--permission-mode",
@@ -78,6 +82,9 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     stanceModel: opt("--stance-model", env.ARGUS_STANCE_MODEL || "claude-haiku-5-5"),
     maxBusy: Math.max(1, Number(opt("--max-busy", env.ARGUS_MAX_BUSY || "4")) || 4),
     stanceOn: !fake && !flag("--no-stance") && !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
+    distillModel: opt("--distill-model", env.ARGUS_DISTILL_MODEL || "claude-haiku-5-5"),
+    // runs on the Agent SDK's Claude Code login, like the agents, so it needs no API key; never under --fake
+    distillOn: !fake && !flag("--no-distill") && env.ARGUS_DISTILL !== "0",
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
     runsDir,
     argusHome,

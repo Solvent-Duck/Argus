@@ -50,6 +50,7 @@ bridge.server.listen(cfg.port, cfg.host, () => {
       : `  runtime: Agent SDK${cfg.model ? ` (${cfg.model})` : ""}, permission mode ${cfg.permissionMode}`,
   );
   console.log(`  stance scoring: ${cfg.stanceOn ? `on (${cfg.stanceModel})` : "off"}`);
+  console.log(`  distiller: ${cfg.distillOn ? `on (${cfg.distillModel})` : "off"}`);
   console.log(`  recordings: ${cfg.runsDir}`);
   const tk = sessions.toolkit;
   console.log(`  toolkit: ${tk.entries.length} entries${tk.files.length ? ` from ${tk.files.join(", ")}` : ""}`);

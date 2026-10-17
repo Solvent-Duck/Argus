@@ -184,6 +184,13 @@
   text-transform: uppercase;
   color: var(--agent);
 }
+.dl-distilled {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px dashed currentColor;
+  color: var(--muted);
+}
 .dl-title {
   font-size: 14px;
   font-weight: 600;
@@ -227,6 +234,10 @@
   color: var(--muted);
   background: var(--panel);
   vertical-align: 1px;
+}
+.widget-kind.distilled {
+  background: transparent;
+  border: 1px dashed var(--line);
 }
 .widget-others {
   color: var(--faint);

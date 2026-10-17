@@ -296,6 +296,15 @@ The harness is built on hand-written fixtures rather than real agent runs: `scri
 - `/setup` writes `produces` for email, CRM and sourcing, tracker and spreadsheet tools (one example each in the skill), and `list_capabilities` lists the rules.
 - Not done: re-running mappings over earlier calls when a toolkit arrives mid-session (the adapter keeps their clipped results, so it is possible); mapping a call into an existing view's rows rather than replacing it.
 
+### Phase 7: the distiller (2026-10-17)
+
+- When a turn ends without a deliverable, the bridge's `Distiller` asks a model to build one from the prompt, the answer, the sources the agent read and the figures it cited, and records it as `argus/deliverable` with `origin: "distilled"`. The adapter validates it with the agent's own parsers and folds it in with every step done.
+- It runs through the Agent SDK on the Claude Code login (the same way the glance scorer does), not the raw API, so it works wherever the agents do. Default model `claude-haiku-5-5`, like the stance scorer; `--distill-model` changes it, `--no-distill` or `ARGUS_DISTILL=0` turns it off, and it never runs under `--fake`.
+- Guardrails: it skips answers under 200 characters, failed turns, answers to a teammate's consult and turns that declared their own deliverable; the model may say an answer isn't worth a card; a verdict survives only if the answer's own words support it; spelled-out units are shortened so views survive validation; anything the parsers reject is dropped before recording.
+- Labels: "distilled" on the canvas card's kicker, a dashed "Distilled" tag on the Board widget (the compact widget too) and an "Origin" row in the Inspector.
+- A real call (one Haiku turn) confirmed the CLI accepts the output schema and that the result stays within the answer. That run is what showed the unit problem.
+- Differences from the plan: the switch is a bridge flag, not yet per session in the UI.
+
 ## Phases
 
 Each phase ships on its own and leaves the Board better than before.

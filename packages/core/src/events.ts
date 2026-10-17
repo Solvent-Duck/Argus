@@ -209,6 +209,17 @@ export interface ArgusNote extends Stamped {
   id: string;
   text: string;
 }
+/**
+ * A deliverable the bridge's distiller built from a turn's answer, for a turn that ended without one. `data` is
+ * `Distilled` (distill.ts); the adapter validates it like the agent's own calls. Tagged with the agent.
+ */
+export interface ArgusDeliverable extends Stamped {
+  type: "argus";
+  subtype: "deliverable";
+  id: string;
+  origin: "distilled";
+  data: Record<string, unknown>;
+}
 /** A write the bridge refused: another agent changed the file after this one last read it. */
 export interface ArgusConflict extends Stamped {
   type: "argus";
@@ -339,6 +350,7 @@ export type ArgusEvent =
   | ArgusConsultReply
   | ArgusUsage
   | ArgusNote
+  | ArgusDeliverable
   | ArgusConflict
   | ArgusBudget
   | ArgusToolkit
