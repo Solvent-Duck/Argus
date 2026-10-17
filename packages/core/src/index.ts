@@ -6,6 +6,7 @@ export * from "./degrade.ts";
 export * from "./deliverable.ts";
 export * from "./events.ts";
 export * from "./jsonl.ts";
+export * from "./objects.ts";
 export * from "./scene.ts";
 export * from "./spatial.ts";
 export * from "./stages.ts";

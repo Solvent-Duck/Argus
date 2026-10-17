@@ -4,6 +4,9 @@
 //    validate and acknowledge; the canvas draws from the tool call in the event stream, so a recording replays the
 //    same visuals with no server involved. The older present_metric, _bar and _donut stay readable in recordings
 //    but are no longer offered: present_view covers them.
+//  - present_entities, present_findings, present_message: objects with fixed looks (companies and people with a fit
+//    score, risks with a severity, a drafted message). Lists merge by item id, so the agent sends only what changed;
+//    a send whose recipients and subject match a message shows that envelope on its permission card.
 //  - begin_task, update_task: the deliverable, a checklist and bottom line the Board shows while the agent works.
 //  - declare_claim, cite_figure: the research lens (claims to weigh sources against, key figures in the answer).
 //  - list_capabilities, save_toolkit: what the agent can use, and saving toolkit entries for it. Saving is not
@@ -20,6 +23,12 @@ import {
   beginTaskShape,
   chooseView,
   describe,
+  entitiesShape,
+  findingsShape,
+  mergeSummary,
+  messageShape,
+  type ObjectKind,
+  parseObject,
   parseTaskOp,
   parseVisual,
   toolkitEntrySchema,
@@ -65,6 +74,9 @@ const GUIDANCE =
 /** Tools the session allows without asking. `save_toolkit` is left out on purpose. */
 export const ARGUS_READ_ONLY = [
   "present_view",
+  "present_entities",
+  "present_findings",
+  "present_message",
   "begin_task",
   "update_task",
   "declare_claim",
@@ -117,6 +129,54 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
     },
     { annotations: { readOnlyHint: true }, alwaysLoad: true },
   );
+
+  // objects: the item ids each list holds, so a call can be answered with what it added, revised or removed
+  const lists = new Map<string, Set<string>>();
+  const object = (name: string, kind: ObjectKind, description: string, shape: Record<string, unknown>) =>
+    tool(
+      name,
+      description,
+      shape as AnyZodRawShape,
+      async (args: Record<string, unknown>) => {
+        const r = parseObject(kind, args);
+        if (!r.ok) return text(`Not shown. Fix and call again:\n${r.error}`, true);
+        const v = r.visual;
+        const again = shown.has(v.id);
+        shown.add(v.id);
+        if (v.kind === "message")
+          return text(
+            `${again ? "Revised" : "Drafted"} on the canvas: "${v.title}" (${v.id}, ${v.status}). When you send it, the person approving the send sees this envelope; send it with the same recipients and subject.`,
+          );
+        const before = lists.get(v.id) ?? new Set<string>();
+        const summary = mergeSummary(before, v);
+        const after = new Set(before);
+        for (const id of v.remove ?? []) after.delete(id);
+        for (const x of v.items) after.add(x.id);
+        lists.set(v.id, after);
+        return text(`${summary}: "${v.title}" (${v.id}).`);
+      },
+      { annotations: { readOnlyHint: true }, alwaysLoad: true },
+    );
+  const objects = [
+    object(
+      "present_entities",
+      "entity",
+      "Show companies, people, funds or products on the canvas as cards, each with a name, a one-line subtitle, up to 4 facts, refs and, when you are screening, a fit score (0-100) with the reason. Items are keyed by id: call again with the same list id and only the new or changed items, or ids in remove. Best fits are shown first.",
+      entitiesShape,
+    ),
+    object(
+      "present_findings",
+      "finding",
+      "Show risks, issues or red flags on the canvas, each with a severity (critical, high, medium, low, info), a one or two sentence statement, an area, evidence refs and a status (open or mitigated). Items are keyed by id: call again with only the new or changed findings. The worst open findings are shown first.",
+      findingsShape,
+    ),
+    object(
+      "present_message",
+      "message",
+      "Show a message you will send on the canvas as an envelope: channel, recipients, subject, the ask (the one thing you want from them, in a line), a deadline, and the body. Present it before sending; the person approving the send sees this envelope, with what changed since your previous draft. Reuse the id to revise.",
+      messageShape,
+    ),
+  ];
 
   // deliverables this agent has begun, so an update to an unknown id can be refused with a fix
   const begun = new Set<string>();
@@ -257,6 +317,6 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
   return createSdkMcpServer({
     name: ARGUS_SERVER,
     version: "0.2.0",
-    tools: [view, ...visuals, ...tasks, ...research, ...setup, ...team, ...notes],
+    tools: [view, ...visuals, ...objects, ...tasks, ...research, ...setup, ...team, ...notes],
   });
 }

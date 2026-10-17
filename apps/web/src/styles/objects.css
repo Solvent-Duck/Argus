@@ -1,0 +1,336 @@
+/* Objects: entities, findings and messages. Fixed looks, so a company card or a red flag reads the same on the
+   canvas, the Board and the Inspector. Severity wears the reserved status colours, always with a glyph; the fit
+   ring uses the first series colour; text wears the app's text tokens. Row positions come from core's layouts. */
+
+.obj-list > *,
+.env > * {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+}
+.obj-more {
+  padding: 0 14px;
+  height: 20px;
+  font: 400 10.5px / 20px var(--font-mono);
+  color: var(--muted);
+}
+
+/* ---------- entity ---------- */
+.ent {
+  padding: 8px 14px 0;
+  border-top: 1px solid var(--line);
+}
+.ent:first-child {
+  border-top: 0;
+}
+.ent-fit {
+  position: absolute;
+  left: 14px;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(var(--series-1) var(--fit), var(--viz-grid) 0);
+}
+.ent-fit::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--card);
+}
+.ent-fit b {
+  position: relative;
+  font: 600 11px / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.ent-fit.none b {
+  color: var(--faint);
+}
+.ent-text {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  min-width: 0;
+}
+.ent-text > div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ent-name {
+  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.ent-kind {
+  margin-right: 5px;
+  font-style: normal;
+  font-size: 9px;
+  color: var(--faint);
+  vertical-align: 1px;
+}
+.ent-sub,
+.ent-facts,
+.ent-why {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted);
+}
+.ent-facts {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.ent-why {
+  font-style: italic;
+}
+
+/* ---------- finding ---------- */
+.fnd-head {
+  top: 0;
+  padding: 3px 14px 0;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font: 500 10.5px / 1 var(--font-mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.fnd-count {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.fnd-count.sev-critical {
+  color: var(--ink);
+  font-weight: 600;
+}
+.sev {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  font: 700 9px / 1 var(--font-mono);
+  font-style: normal;
+  color: #fff;
+  letter-spacing: -0.04em;
+}
+.sev-medium,
+.sev-low,
+.sev-info {
+  color: #15181c;
+}
+.fnd-count .sev {
+  font-size: 7px;
+}
+.fnd {
+  padding: 8px 14px 0;
+  border-top: 1px solid var(--line);
+}
+.fnd > .sev {
+  position: absolute;
+  left: 14px;
+  top: 9px;
+}
+.fnd-text {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+}
+.fnd-line {
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fnd[data-severity="critical"] .fnd-line {
+  font-weight: 600;
+}
+.fnd-meta {
+  display: flex;
+  gap: 8px;
+  font: 400 10px / 14px var(--font-mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.fnd-sev {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.fnd-ok {
+  color: var(--yes);
+}
+.fnd.mitigated .fnd-line {
+  color: var(--muted);
+}
+.fnd.mitigated > .sev {
+  opacity: 0.45;
+}
+
+/* ---------- message ---------- */
+.msg-status {
+  display: inline-block;
+  margin-right: 7px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font: 500 9.5px / 1 var(--font-mono);
+  color: var(--muted);
+  vertical-align: 1px;
+}
+.msg-status.needs-approval {
+  border-color: var(--gate);
+  color: var(--gate);
+}
+.msg-status.sent {
+  border-color: var(--yes);
+  color: var(--yes);
+}
+.vis.message::after {
+  /* the envelope flap: a thin fold across the top */
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 0;
+  height: 0;
+  border-top: 2px dashed var(--line);
+  pointer-events: none;
+}
+.vis.message.sent::after {
+  border-top-style: solid;
+  border-top-color: var(--yes);
+}
+.env-field {
+  height: 18px;
+  padding: 0 14px;
+  display: flex;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.env-label {
+  flex: none;
+  width: 48px;
+  font: 400 10px / 18px var(--font-mono);
+  color: var(--muted);
+}
+.env-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.env-ask {
+  margin: 0 14px;
+  left: 0;
+  right: 0;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  border-left: 3px solid var(--agent);
+  border-radius: 0 6px 6px 0;
+  background: var(--agent-soft);
+}
+.env-ask .env-label {
+  width: auto;
+  line-height: 16px;
+}
+.env-ask b {
+  font-size: 13px;
+  line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.env-deadline {
+  font: 500 10.5px / 17px var(--font-mono);
+  color: var(--gate);
+}
+.env-body {
+  padding: 0 14px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted);
+}
+.env-body > div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.env-changed {
+  padding: 0 14px;
+  height: 20px;
+  font: 400 10px / 20px var(--font-mono);
+  color: var(--mixed);
+}
+
+/* the envelope on a send's permission card, in flow */
+.env-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-top: 2px dashed var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+.env-card-head {
+  display: flex;
+  align-items: center;
+}
+.env-card-fields {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+.env-card-fields div {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px;
+}
+.env-card-fields dt {
+  font: 400 10.5px / 1.6 var(--font-mono);
+  color: var(--muted);
+}
+.env-card-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.env-card-ask {
+  display: grid;
+  padding: 6px 10px;
+  border-left: 3px solid var(--agent);
+  border-radius: 0 6px 6px 0;
+  background: var(--agent-soft);
+}
+.env-card-ask .env-label {
+  width: auto;
+  line-height: 16px;
+}
+.env-card-ask b {
+  font-size: 14px;
+  line-height: 1.35;
+}
+.env-card-body summary {
+  cursor: pointer;
+  font: 400 11px / 1.6 var(--font-mono);
+  color: var(--muted);
+}
+.env-card-text {
+  margin: 6px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  font: 400 12px / 1.45 var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.env-mismatch {
+  color: var(--no);
+  font-weight: 500;
+}

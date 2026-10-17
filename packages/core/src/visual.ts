@@ -4,6 +4,7 @@
 // input schema, so each kind is its own tool; `visualInputShapes` gives the bridge the fields minus `kind`.
 
 import { z } from "zod";
+import type { ObjectVisual } from "./objects.ts";
 
 /** MCP name prefix of the tools; the adapter matches on it. */
 export const VISUAL_TOOL_PREFIX = "mcp__argus__present_";
@@ -219,8 +220,11 @@ export interface TableVisual {
   view: ViewMeta;
 }
 
-/** Anything the canvas can draw: a `present_<kind>` visual (maybe resolved from a view) or a grammar-only mark. */
-export type Visual = (PresentVisual & { view?: ViewMeta }) | LineVisual | HeatmapVisual | TableVisual;
+/**
+ * Anything the canvas can draw: a `present_<kind>` visual (maybe resolved from a view), a grammar-only mark, or an
+ * object (objects.ts) with its fixed look.
+ */
+export type Visual = (PresentVisual & { view?: ViewMeta }) | LineVisual | HeatmapVisual | TableVisual | ObjectVisual;
 export type DrawKind = Visual["kind"];
 
 export const VISUAL_KINDS = visualSchema.options.map((o) => o.shape.kind.value) as VisualKind[];
@@ -276,5 +280,7 @@ export function refsOf(v: Visual): string[] {
   if (v.kind === "metric" || v.kind === "callout") out.push(v.ref);
   if (v.kind === "bar") for (const s of v.series) out.push(s.ref);
   if (v.kind === "donut") for (const s of v.slices) out.push(s.ref);
+  if (v.kind === "entity") for (const x of v.items) out.push(...(x.refs ?? []));
+  if (v.kind === "finding") for (const x of v.items) out.push(...(x.evidence ?? []));
   return [...new Set(out.filter((r): r is string => !!r))];
 }

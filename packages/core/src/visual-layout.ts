@@ -1,6 +1,15 @@
 // Size and geometry for visuals. Pure functions of the spec: the DOM renderer draws what these return,
 // and a canvas or export renderer could do the same. Colours and fonts are the renderer's business.
 
+import {
+  type EntityItem,
+  type EntityVisual,
+  entityOrder,
+  type FindingItem,
+  type FindingVisual,
+  findingOrder,
+  type MessageVisual,
+} from "./objects.ts";
 import type { Rect } from "./scene.ts";
 import {
   type BarVisual,
@@ -24,7 +33,16 @@ const LEGEND_H = 22;
 export const METRIC_ROWS = { value: 44, delta: 22, spark: 36 } as const;
 
 /** Widths of the fixed-width kinds; heatmaps and tables size to their columns (`visualWidth`). */
-export const VISUAL_WIDTH = { metric: 236, bar: 360, donut: 320, callout: 320, line: 360 } as const;
+export const VISUAL_WIDTH = {
+  metric: 236,
+  bar: 360,
+  donut: 320,
+  callout: 320,
+  line: 360,
+  entity: 340,
+  finding: 360,
+  message: 360,
+} as const;
 
 export function visualWidth(v: Visual): number {
   if (v.kind === "heatmap") return heatmapLayout(v).w;
@@ -44,8 +62,8 @@ const BAR_VERTICAL_PLOT_H = 170;
 
 /** Height of the title row: the headline wraps to up to three lines, sized for a conservative character width. */
 export function titleHeight(v: Visual): number {
-  // a callout's tone tag takes the room of about ten characters on the first line
-  const len = v.title.length + (v.kind === "callout" ? 10 : 0);
+  // a callout's tone tag takes the room of about ten characters on the first line, a message's status pill fourteen
+  const len = v.title.length + (v.kind === "callout" ? 10 : v.kind === "message" ? 14 : 0);
   const perLine = Math.floor((visualWidth(v) - 28) / 7.2);
   return 9 + Math.min(TITLE_MAX_LINES, Math.ceil(len / perLine)) * TITLE_LINE_H + 8;
 }
@@ -60,8 +78,12 @@ export function noteHeight(v: Visual): number {
   return Math.min(NOTE_MAX_LINES, Math.ceil(v.note.length / perLine)) * NOTE_LINE_H + 6;
 }
 
-/** The provenance row. A callout that cites nothing is a conclusion, not data, so it has none. */
+/**
+ * The provenance row. A callout that cites nothing is a conclusion, not data, so it has none; nor does a message,
+ * which is the agent's own words.
+ */
 export function footerHeight(v: Visual): number {
+  if (v.kind === "message") return 0;
   return v.kind === "callout" && !refsOf(v).length ? 0 : FOOTER_H;
 }
 
@@ -99,6 +121,12 @@ export function visualSize(v: Visual): { w: number; h: number } {
       return { w, h: titleHeight(v) + LEGEND_H + heatmapLayout(v).bodyH + note + footer };
     case "table":
       return { w, h: titleHeight(v) + tableLayout(v).bodyH + note + footer };
+    case "entity":
+      return { w, h: titleHeight(v) + entityLayout(v).bodyH + note + footer };
+    case "finding":
+      return { w, h: titleHeight(v) + findingLayout(v).bodyH + note + footer };
+    case "message":
+      return { w, h: titleHeight(v) + messageLayout(v).bodyH + note + footer };
   }
 }
 
@@ -559,4 +587,154 @@ export function tableLayout(v: Pick<TableVisual, "columns" | "rows" | "bars" | "
     shown,
     more,
   };
+}
+
+// ---------- text ----------
+
+/**
+ * Words wrapped to lines of at most `chars` characters, keeping the text's own line breaks; past `maxLines` the
+ * last line ends in an ellipsis. Layout and renderer both call it, so the drawing is exactly as tall as measured.
+ */
+export function wrapText(text: string, chars: number, maxLines = Number.POSITIVE_INFINITY): string[] {
+  const lines: string[] = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const w = word.length > chars ? `${word.slice(0, chars - 1)}…` : word;
+      if (line && line.length + 1 + w.length > chars) {
+        lines.push(line);
+        line = w;
+      } else line = line ? `${line} ${w}` : w;
+    }
+    lines.push(line);
+  }
+  while (lines.length > 1 && !lines.at(-1)) lines.pop();
+  if (lines.length <= maxLines) return lines;
+  const out = lines.slice(0, maxLines);
+  const last = out[maxLines - 1] ?? "";
+  out[maxLines - 1] = `${last.length >= chars ? last.slice(0, chars - 1).trimEnd() : last}…`;
+  return out;
+}
+
+// ---------- objects ----------
+
+const OBJ = { pad: 8, line: 15, name: 18, more: 20, show: 8, head: 24 } as const;
+
+/** One drawn row of a list object: the item, its top within the body, its height and its wrapped text. */
+export interface ObjectRow<T> {
+  item: T;
+  y: number;
+  h: number;
+  lines: string[];
+}
+
+export interface ListLayout<T> {
+  /** height of the summary strip above the rows (finding counts); 0 when there is none */
+  headH: number;
+  rows: ObjectRow<T>[];
+  /** items not drawn, counted under the list */
+  more: number;
+  bodyH: number;
+}
+
+/** Score badge width; the text column starts after it. */
+export const ENTITY_BADGE = 36;
+const ENTITY_CHARS = Math.floor((VISUAL_WIDTH.entity - 28 - ENTITY_BADGE - 10) / 6.4);
+
+/** "HQ Austin · Revenue $40M" */
+export function entityFacts(x: EntityItem): string {
+  return Object.entries(x.attributes ?? {})
+    .map(([k, v]) => `${k} ${typeof v === "number" ? formatValue(v) : v}`)
+    .join(" · ");
+}
+
+/** Entities best fit first, each row as tall as its subtitle, facts and the reason for its score need. */
+export function entityLayout(v: Pick<EntityVisual, "items">): ListLayout<EntityItem> {
+  const order = entityOrder(v.items);
+  let y = 4;
+  const rows = order.slice(0, OBJ.show).map((item) => {
+    const why = item.fit?.why ? wrapText(item.fit.why, ENTITY_CHARS, 2) : [];
+    const lines = (item.subtitle ? 1 : 0) + (item.attributes && Object.keys(item.attributes).length ? 1 : 0);
+    const h = Math.max(ENTITY_BADGE + 8, OBJ.pad + OBJ.name + (lines + why.length) * OBJ.line + 6);
+    const row = { item, y, h, lines: why };
+    y += h;
+    return row;
+  });
+  const more = order.length - rows.length;
+  return { headH: 0, rows, more, bodyH: y + (more > 0 ? OBJ.more : 0) + 4 };
+}
+
+/** Glyph column width; the statement starts after it. */
+export const FINDING_GLYPH = 26;
+const FINDING_CHARS = Math.floor((VISUAL_WIDTH.finding - 28 - FINDING_GLYPH) / 6.6);
+
+/** Findings worst first under a strip of counts by severity; each statement wraps to up to three lines. */
+export function findingLayout(v: Pick<FindingVisual, "items">): ListLayout<FindingItem> {
+  const order = findingOrder(v.items);
+  let y = OBJ.head;
+  const rows = order.slice(0, OBJ.show).map((item) => {
+    const lines = wrapText(item.statement, FINDING_CHARS, 3);
+    const h = OBJ.pad + lines.length * 16 + 14 + 8;
+    const row = { item, y, h, lines };
+    y += h;
+    return row;
+  });
+  const more = order.length - rows.length;
+  return { headH: OBJ.head, rows, more, bodyH: y + (more > 0 ? OBJ.more : 0) + 4 };
+}
+
+const ASK_CHARS = Math.floor((VISUAL_WIDTH.message - 28 - 16) / 7.4);
+const BODY_CHARS = Math.floor((VISUAL_WIDTH.message - 28) / 6.4);
+const MSG = { field: 18, askLabel: 16, askLine: 19, deadline: 17, bodyLine: 15, bodyLines: 4, changed: 20 } as const;
+
+export interface MessageLayout {
+  /** To, Cc and Subject rows, top to bottom */
+  fields: { label: string; value: string; y: number }[];
+  ask: { y: number; h: number; lines: string[] };
+  /** body preview, folded to a few lines; null when the body is folded away entirely */
+  body: { y: number; lines: string[] } | null;
+  /** the "changed since the last draft" row, when the draft was revised */
+  changed: { y: number } | null;
+  bodyH: number;
+}
+
+/** "a@x.com, b@y.com +2" within roughly `chars` characters. */
+export function recipientText(list: readonly string[], chars: number): string {
+  let out = "";
+  for (let i = 0; i < list.length; i++) {
+    const next = out ? `${out}, ${list[i]}` : (list[i] ?? "");
+    if (next.length > chars && out) return `${out} +${list.length - i}`;
+    out = next;
+  }
+  return out;
+}
+
+/** The envelope: who it is to, the subject, the ask in bold, then the body folded to a few lines. */
+export function messageLayout(v: MessageVisual): MessageLayout {
+  let y = 6;
+  const fields: MessageLayout["fields"] = [];
+  const field = (label: string, value: string) => {
+    fields.push({ label, value, y });
+    y += MSG.field;
+  };
+  field("To", recipientText(v.to, 44));
+  if (v.cc.length) field("Cc", recipientText(v.cc, 44));
+  if (v.subject) field("Subject", v.subject);
+  y += 6;
+  const lines = wrapText(v.ask, ASK_CHARS, 3);
+  const askH = 8 + MSG.askLabel + lines.length * MSG.askLine + (v.deadline ? MSG.deadline : 0) + 6;
+  const ask = { y, h: askH, lines };
+  y += askH + 8;
+  let body: MessageLayout["body"] = null;
+  if (v.body) {
+    const bl = wrapText(v.body, BODY_CHARS, MSG.bodyLines);
+    body = { y, lines: bl };
+    y += bl.length * MSG.bodyLine + 6;
+  }
+  let changed: MessageLayout["changed"] = null;
+  if (v.previous && v.body) {
+    changed = { y };
+    y += MSG.changed;
+  }
+  return { fields, ask, body, changed, bodyH: y + 4 };
 }

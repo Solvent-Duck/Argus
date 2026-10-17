@@ -154,17 +154,29 @@ export interface Delta {
   text: string;
 }
 
-/** What changed in a deliverable after `since`, given each visual's last change time. */
-export function deltaSince(d: Deliverable, changedAt: (visual: string) => number, since: number): Delta {
+/**
+ * What changed in a deliverable after `since`, given each visual's last change time. `said` puts a changed panel in
+ * words of its own (an object's "+3 findings, 1 critical"); panels it has nothing for count as views.
+ */
+export function deltaSince(
+  d: Deliverable,
+  changedAt: (visual: string) => number,
+  since: number,
+  said: (visual: string) => string | null = () => null,
+): Delta {
   const steps = d.steps.filter((s) => s.t > since && s.t > d.t);
   const done = steps.filter((s) => s.status === "done").length;
   const bottom = !!d.bottom && d.bottom.t > since;
-  const views = d.panels.filter((p) => changedAt(p) > since).length;
+  const changed = d.panels.filter((p) => changedAt(p) > since);
+  const words = changed.map(said);
+  const views = changed.length;
+  const plain = words.filter((w) => !w).length;
   const parts = [
     done && `+${done} done`,
     steps.length - done && `${steps.length - done} step${steps.length - done === 1 ? "" : "s"} moved`,
     bottom && "new bottom line",
-    views && `${views} view${views === 1 ? "" : "s"}`,
+    ...words.filter(Boolean),
+    plain && `${plain} view${plain === 1 ? "" : "s"}`,
   ].filter(Boolean);
   return {
     steps: steps.length,

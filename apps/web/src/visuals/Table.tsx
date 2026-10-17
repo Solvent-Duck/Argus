@@ -1,7 +1,17 @@
 // The same numbers as a plain table, visible only to screen readers. Tooltips and labels never gate a value:
 // anything drawn is also here.
 
-import { cellText, deltaText, formatPct, formatValue, metricText, type Visual } from "@argus/core";
+import {
+  cellText,
+  deltaText,
+  entityFacts,
+  entityOrder,
+  findingOrder,
+  formatPct,
+  formatValue,
+  metricText,
+  type Visual,
+} from "@argus/core";
 
 export function ScreenReaderTable({ v }: { v: Visual }) {
   if (v.kind === "callout") return null;
@@ -101,6 +111,42 @@ export function ScreenReaderTable({ v }: { v: Visual }) {
                   ))}
                 </tr>
               ))}
+            </>
+          )}
+          {v.kind === "entity" &&
+            entityOrder(v.items).map((x) => (
+              <tr key={x.id}>
+                <th scope="row">{x.name}</th>
+                <td>{x.subtitle ?? ""}</td>
+                <td>{x.fit ? `Fit ${Math.round(x.fit.score)} of 100${x.fit.why ? `: ${x.fit.why}` : ""}` : ""}</td>
+                <td>{entityFacts(x)}</td>
+              </tr>
+            ))}
+          {v.kind === "finding" &&
+            findingOrder(v.items).map((x) => (
+              <tr key={x.id}>
+                <th scope="row">{x.severity}</th>
+                <td>{x.statement}</td>
+                <td>{x.area ?? ""}</td>
+                <td>{x.status}</td>
+              </tr>
+            ))}
+          {v.kind === "message" && (
+            <>
+              <tr>
+                <th scope="row">To</th>
+                <td>{v.to.join(", ")}</td>
+              </tr>
+              {v.subject && (
+                <tr>
+                  <th scope="row">Subject</th>
+                  <td>{v.subject}</td>
+                </tr>
+              )}
+              <tr>
+                <th scope="row">Ask</th>
+                <td>{v.ask}</td>
+              </tr>
             </>
           )}
           {v.kind === "donut" &&

@@ -7,6 +7,7 @@ import { isWorking } from "./cursor.ts";
 import { degradeVisual } from "./degrade.ts";
 import { type BottomLine, type Deliverable, deltaSince, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AgentProfile } from "./events.ts";
+import { isObject, objectDelta } from "./objects.ts";
 import { buildStages, type Stage, type StageItem } from "./stages.ts";
 import { type Control, figureTrace, type RunState, type ShownVisual, visualTrace } from "./state.ts";
 import { stripMarkers } from "./text.ts";
@@ -136,7 +137,15 @@ function widget(p: AgentProfile, S: RunState, vt: number, seen: number): BoardWi
   let delta: BoardWidget["delta"] = null;
   if (looked) {
     if (d) {
-      const x = deltaSince(d, (id) => byId(id)?.changedT ?? -1, seen);
+      const x = deltaSince(
+        d,
+        (id) => byId(id)?.changedT ?? -1,
+        seen,
+        (id) => {
+          const sv = byId(id);
+          return sv && isObject(sv.visual) ? objectDelta(sv.visual, seen, sv.changedT) : null;
+        },
+      );
       if (x.count) delta = { count: x.count, text: x.text };
     } else {
       const n = S.visuals.filter((v) => v.changedT > seen).length;

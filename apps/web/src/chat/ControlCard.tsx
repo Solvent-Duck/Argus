@@ -8,9 +8,12 @@ import {
   type ControlResponse,
   DEFAULT_AGENT,
   domainOf,
+  draftDiff,
   parseToolkit,
   type Question,
   SAVE_TOOLKIT_TOOL,
+  sendBody,
+  sendDiffers,
   splitMcpName,
 } from "@argus/core";
 import { useState } from "react";
@@ -18,6 +21,7 @@ import { Glyph, toolkitGlyph } from "../canvas/glyphs.tsx";
 import { api } from "../engine/api.ts";
 import { agentView } from "../engine/player.ts";
 import { set, useApp } from "../engine/store.ts";
+import { EnvelopeCard } from "../objects/Envelope.tsx";
 import { agentName } from "./agents.ts";
 import { ElicitationForm } from "./ElicitationForm.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -213,6 +217,55 @@ function describePermission(
 }
 
 /**
+ * A send of a message the agent presented: the envelope it drafted instead of the raw input, so the approver reads
+ * the ask, the recipients and what changed since the previous draft. If the call would send other words than the
+ * draft, the card says so and shows the difference; the raw input is always one click away.
+ */
+function describeSend(
+  tool: string,
+  input: Record<string, unknown>,
+  m: NonNullable<Control["envelope"]>["message"],
+): { title: string; preview: React.ReactNode } {
+  const mcp = splitMcpName(tool);
+  const differs = sendDiffers(input, m);
+  return {
+    title: `Send ${m.subject ? `“${m.subject}”` : "a message"} to ${m.to.join(", ")}${mcp ? ` with ${mcp.server.replace(/^claude[._ ]?ai[._ ]/i, "")}` : ""}`,
+    preview: (
+      <>
+        <EnvelopeCard m={m} />
+        {differs && (
+          <div className="control-note env-mismatch">
+            The text being sent differs from this draft:
+            <EnvelopeDiff before={m.body} after={sendBody(input) ?? ""} />
+          </div>
+        )}
+        <details className="control-note-box">
+          <summary>Tool input</summary>
+          <KeyValues input={input} />
+        </details>
+      </>
+    ),
+  };
+}
+
+function EnvelopeDiff({ before, after }: { before: string; after: string }) {
+  return (
+    <pre className="control-diff">
+      {draftDiff(before, after)
+        .filter((d) => d.op !== "same")
+        .map((d, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
+          <span key={i} className={d.op}>
+            {d.op === "add" ? "+ " : "− "}
+            {d.text}
+            {"\n"}
+          </span>
+        ))}
+    </pre>
+  );
+}
+
+/**
  * The entries `/setup` wants to save, each marked new, changed or unchanged against the toolkit in force. Once
  * answered, the toolkit in force may already include them, so the entries are listed without the comparison.
  */
@@ -281,7 +334,9 @@ function KeyValues({ input }: { input: Record<string, unknown> }) {
 function PermissionCard({ c, live, busy, answer }: CardProps) {
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState("");
-  const { title, preview } = describePermission(c.tool, c.input, c.status === "pending");
+  const { title, preview } = c.envelope
+    ? describeSend(c.tool, c.input, c.envelope.message)
+    : describePermission(c.tool, c.input, c.status === "pending");
   const server = c.meta.mcpServer as { name?: string; source?: string } | undefined;
   const why = str(c.meta.decisionReason);
   const blocked = str(c.meta.blockedPath);

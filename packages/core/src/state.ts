@@ -26,6 +26,14 @@ import {
   type Stance,
   type ToolUseBlock,
 } from "./events.ts";
+import {
+  type MessageVisual,
+  mergeObject,
+  messageSentBy,
+  type ObjectVisual,
+  objectKindOfTool,
+  parseObject,
+} from "./objects.ts";
 import { axesIn, clip, domainOf, figuresIn, stripMarkers, textOf } from "./text.ts";
 import type { ToolkitEntry } from "./toolkit.ts";
 import {
@@ -199,6 +207,8 @@ export interface Control {
   status: "pending" | "answered" | "cancelled";
   response: ControlResponse | undefined;
   t: number;
+  /** for a permission to send a message the agent presented: that message, as it stood when asked */
+  envelope?: { id: string; message: MessageVisual };
 }
 export type TaskStatus = "running" | "completed" | "failed" | "stopped";
 /**
@@ -291,6 +301,8 @@ export interface RunState {
   deliverables: Deliverable[];
   /** validated task calls waiting for their tool_result */
   pendingTasks: Map<string, TaskOp>;
+  /** calls that send a message object the agent presented (tool_use id -> its visual id); sent once they succeed */
+  sends: Map<string, string>;
   thoughts: Thought[];
   chat: ChatItem[];
   todos: Todo[];
@@ -349,6 +361,7 @@ export function freshState(): RunState {
     pendingVisuals: new Map(),
     deliverables: [],
     pendingTasks: new Map(),
+    sends: new Map(),
     thoughts: [],
     chat: [],
     todos: [],
@@ -658,7 +671,9 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       S.session = { id: ev.id, status: ev.state };
       if (ev.error) S.error = ev.error;
       return;
-    case "control_request":
+    case "control_request": {
+      // a send of a message the agent presented: the card draws the envelope as it stood when asked
+      const sent = ev.kind === "permission" ? messageSentBy(S.visuals, ev.tool ?? "", ev.input ?? {}) : undefined;
       S.controls.set(ev.id, {
         id: ev.id,
         kind: ev.kind,
@@ -669,6 +684,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         status: "pending",
         response: undefined,
         t,
+        ...(sent ? { envelope: { id: sent.id, message: sent.visual as MessageVisual } } : {}),
       });
       S.chat.push({ kind: "control", id: ev.id, t });
       linkControl(S, ev.tool_use_id, (w) => {
@@ -676,6 +692,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
         w.waiting = ev.id;
       });
       return;
+    }
     case "control_response": {
       const c = S.controls.get(ev.id);
       if (c) {
@@ -803,9 +820,14 @@ function addFigure(S: RunState, label: string, value: string, ref: string, t: nu
   if (S.phase !== "done") S.phase = "conclude";
 }
 
-function showVisual(S: RunState, v: Visual, t: number, turn: number): void {
-  const id = `v:${v.id}`;
+function showVisual(S: RunState, next: Visual, t: number, turn: number): void {
+  const id = `v:${next.id}`;
   const prev = S.visuals.find((x) => x.id === id);
+  // objects merge into the one they revise: list items by id, a message keeping its previous draft
+  const v =
+    next.kind === "entity" || next.kind === "finding" || next.kind === "message"
+      ? mergeObject(prev?.visual as ObjectVisual | undefined, next, t)
+      : next;
   if (prev) {
     prev.visual = v;
     prev.rev++;
@@ -816,7 +838,7 @@ function showVisual(S: RunState, v: Visual, t: number, turn: number): void {
     touch(S, turn);
   }
   // a view joins the deliverable it names; any other visual joins the latest deliverable of its turn
-  const key = v.view?.deliverable;
+  const key = v.view?.deliverable ?? ("deliverable" in v ? v.deliverable : undefined);
   const owner =
     S.deliverables.find((x) => x.panels.includes(id)) ??
     (key ? S.deliverables.find((x) => x.key === key) : S.deliverables.findLast((x) => x.turn === (prev?.turn ?? turn)));
@@ -828,6 +850,20 @@ function showVisual(S: RunState, v: Visual, t: number, turn: number): void {
   }
   S.cursor = id;
   if (S.phase !== "done") S.phase = "conclude";
+}
+
+function markSent(S: RunState, id: string, t: number): void {
+  const sv = S.visuals.find((x) => x.id === id);
+  if (sv?.visual.kind !== "message" || sv.visual.status === "sent") return;
+  sv.visual = { ...sv.visual, status: "sent" } satisfies MessageVisual;
+  sv.rev++;
+  sv.changedT = t;
+  touch(S, sv.turn);
+  for (const d of S.deliverables)
+    if (d.panels.includes(id)) {
+      d.changedT = t;
+      d.rev++;
+    }
 }
 
 function applyTask(S: RunState, op: TaskOp, t: number, turn: number): void {
@@ -893,6 +929,14 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
     S.tools.set(b.id, { kind: "visual", ref: b.id, ...ref });
     return;
   }
+  // objects (entities, findings, messages): validated now, merged into the canvas once the call succeeds
+  const objectKind = objectKindOfTool(name);
+  if (objectKind) {
+    const parsed = parseObject(objectKind, input, t);
+    if (parsed.ok) S.pendingVisuals.set(b.id, parsed.visual);
+    S.tools.set(b.id, { kind: "visual", ref: b.id, ...ref });
+    return;
+  }
   // the deliverable: begin_task and update_task, applied once the call succeeds
   if (name === BEGIN_TASK_TOOL || name === UPDATE_TASK_TOOL) {
     const parsed = parseTaskOp(name, input);
@@ -900,6 +944,9 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
     S.tools.set(b.id, { kind: "task", ref: b.id, ...ref });
     return;
   }
+  // a call that sends a message the agent presented: the envelope it matches turns sent once the call succeeds
+  const sends = messageSentBy(S.visuals, name, input);
+  if (sends) S.sends.set(b.id, sends.id);
   if (info.role === "search") {
     const q: Query = {
       id: `q:${b.id}`,
@@ -976,6 +1023,11 @@ function onToolResult(
   const r = describeResult(tool.name, tool.input, raw, tool.info, S.toolkit);
   if (tool.kind === "work" && (tool.info.kind === "integration" || tool.info.server || tool.name === "Skill"))
     tool.result = keepResult(raw);
+  const sent = S.sends.get(b.tool_use_id);
+  if (sent) {
+    S.sends.delete(b.tool_use_id);
+    if (!failed) markSent(S, sent, t);
+  }
   if (tool.kind === "query") {
     const q = S.queries.find((x) => x.id === tool.ref);
     if (!q) return;
@@ -1344,7 +1396,7 @@ export function visualTrace(S: RunState, sv: ShownVisual): VisualTrace {
     return {
       refs,
       summary:
-        sv.visual.kind === "callout"
+        sv.visual.kind === "callout" || sv.visual.kind === "message"
           ? null
           : { level: "untraced", text: "untraced · no source given", target: undefined },
     };

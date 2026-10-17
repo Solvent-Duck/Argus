@@ -2,6 +2,9 @@
 // Positions come from core's `visualRows` so the node is exactly as tall as its content.
 
 import { type SceneNode, visualRows, visualSize } from "@argus/core";
+import { EntityList } from "../objects/EntityList.tsx";
+import { MessageBody, messageTag, StatusPill } from "../objects/Envelope.tsx";
+import { FindingList } from "../objects/FindingList.tsx";
 import { BarChart } from "./BarChart.tsx";
 import { Callout, toneLabel } from "./Callout.tsx";
 import { DataTable } from "./DataTable.tsx";
@@ -19,9 +22,18 @@ export function VisualNode({ n }: { n: Pick<VisualSceneNode, "visual" | "trace">
   const rows = visualRows(v);
   const summary = n.trace.summary;
   return (
-    <div className={`vis ${v.kind}${v.kind === "callout" ? ` ${v.tone}` : ""}`} style={{ width: w, height: h }}>
+    <div
+      className={`vis ${v.kind}${v.kind === "callout" ? ` ${v.tone}` : ""}${v.kind === "message" ? ` ${v.status}` : ""}`}
+      style={{ width: w, height: h }}
+    >
       <div className="vis-title" style={{ top: rows.title.y, height: rows.title.h }} title={v.title}>
         {v.kind === "callout" && <span className="vis-tag">{toneLabel(v)}</span>}
+        {v.kind === "message" && (
+          <>
+            <span className="vis-tag">{messageTag(v)}</span>
+            <StatusPill status={v.status} />
+          </>
+        )}
         <span className="vis-headline">{v.title}</span>
       </div>
       {v.kind === "metric" && <Metric v={v} w={w} rows={rows} />}
@@ -31,6 +43,9 @@ export function VisualNode({ n }: { n: Pick<VisualSceneNode, "visual" | "trace">
       {v.kind === "line" && <LineChart v={v} w={w} h={h} rows={rows} />}
       {v.kind === "heatmap" && <Heatmap v={v} w={w} rows={rows} />}
       {v.kind === "table" && <DataTable v={v} rows={rows} />}
+      {v.kind === "entity" && <EntityList v={v} rows={rows} />}
+      {v.kind === "finding" && <FindingList v={v} rows={rows} />}
+      {v.kind === "message" && <MessageBody v={v} rows={rows} />}
       {v.note && rows.note && (
         <div className="vis-note" style={{ top: rows.note.y, height: rows.note.h }} title={v.note}>
           {v.note}

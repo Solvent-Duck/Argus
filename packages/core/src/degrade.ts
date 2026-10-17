@@ -2,12 +2,13 @@
 // matters (order, emphasis), and these rules keep that when there is less room. Pure; returns the visual itself
 // when nothing needs to change, so callers can memoise on identity.
 
+import { entityOrder, findingOrder } from "./objects.ts";
 import type { HeatmapVisual, Tone, Visual } from "./visual.ts";
 
 /** `card`: the canvas, Glance and the Inspector. `tile`: a Board widget's shape slot. */
 export type VisualSize = "card" | "tile";
 
-const TILE = { bars: 6, tableRows: 5, heatRows: 8 } as const;
+const TILE = { bars: 6, tableRows: 5, heatRows: 8, entities: 3, findings: 4 } as const;
 const TONE_RANK: Record<Tone, number> = { critical: 0, serious: 1, warning: 2, neutral: 3, seq: 3, good: 4 };
 
 const withNote = (note: string | undefined, add: string) => (note ? `${add} · ${note}` : add).slice(0, 240);
@@ -44,6 +45,30 @@ export function degradeVisual(v: Visual, size: VisualSize): Visual {
         cells: keep.map((i) => v.cells[i] ?? []),
         note: withNote(v.note, `${TILE.heatRows} of ${v.rows.length} rows, worst first`),
       };
+    }
+    case "entity": {
+      if (v.items.length <= TILE.entities) return v;
+      const top = new Set(entityOrder(v.items).slice(0, TILE.entities));
+      return {
+        ...v,
+        items: v.items.filter((x) => top.has(x)),
+        note: withNote(v.note, `Top ${TILE.entities} of ${v.items.length} by fit`),
+      };
+    }
+    case "finding": {
+      if (v.items.length <= TILE.findings) return v;
+      const worst = new Set(findingOrder(v.items).slice(0, TILE.findings));
+      return {
+        ...v,
+        items: v.items.filter((x) => worst.has(x)),
+        note: withNote(v.note, `${TILE.findings} of ${v.items.length}, worst first`),
+      };
+    }
+    case "message": {
+      // the envelope and the ask carry it; the body folds away
+      if (!v.body && !v.previous) return v;
+      const { previous: _, ...rest } = v;
+      return { ...rest, body: "" };
     }
     default:
       return v;

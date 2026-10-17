@@ -1,4 +1,4 @@
-import { VIEW_TOOL, visualKindOfTool, visualToolName } from "@argus/core";
+import { ENTITIES_TOOL, FINDINGS_TOOL, MESSAGE_TOOL, VIEW_TOOL, visualKindOfTool, visualToolName } from "@argus/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
@@ -29,10 +29,16 @@ const view = {
 };
 
 describe("argus MCP server", () => {
-  it("offers present_view and present_callout, each with an object input schema", async () => {
+  it("offers present_view, present_callout and the objects, each with an object input schema", async () => {
     const all = (await (await connect()).listTools()).tools;
     const tools = all.filter((t) => t.name.startsWith("present_"));
-    expect(tools.map((t) => t.name).sort()).toEqual(["present_callout", "present_view"]);
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "present_callout",
+      "present_entities",
+      "present_findings",
+      "present_message",
+      "present_view",
+    ]);
     expect(all.map((t) => t.name)).toEqual(
       expect.arrayContaining([
         "begin_task",
@@ -55,7 +61,14 @@ describe("argus MCP server", () => {
   it("names its tools the way the adapter will see them", async () => {
     expect(visualKindOfTool(`mcp__${ARGUS_SERVER}__present_callout`)).toBe("callout");
     expect(ARGUS_READ_ONLY).toEqual(
-      expect.arrayContaining(["mcp__argus__present_view", "mcp__argus__begin_task", "mcp__argus__update_task"]),
+      expect.arrayContaining([
+        "mcp__argus__present_view",
+        "mcp__argus__begin_task",
+        "mcp__argus__update_task",
+        ENTITIES_TOOL,
+        FINDINGS_TOOL,
+        MESSAGE_TOOL,
+      ]),
     );
     expect(ARGUS_READ_ONLY).not.toContain("mcp__argus__save_toolkit");
     expect(visualToolName("bar")).toBe("mcp__argus__present_bar");
@@ -88,6 +101,43 @@ describe("argus MCP server", () => {
     const client = await connect();
     const r = await client.callTool({ name: "present_callout", arguments: { id: "d", title: "Mix" } });
     expect(r.isError).toBe(true);
+  });
+
+  it("merges list objects by id and says what each call changed", async () => {
+    const client = await connect();
+    const items = [
+      { id: "a", name: "Acme", fit: { score: 80, why: "In band" } },
+      { id: "b", name: "Beta", kind: "person", subtitle: "CEO, Beta" },
+    ];
+    const first = await client.callTool({ name: "present_entities", arguments: { id: "t", title: "Targets", items } });
+    expect(text(first)).toBe('Added 2 (2 in the list): "Targets" (t).');
+    const second = await client.callTool({
+      name: "present_entities",
+      arguments: { id: "t", title: "Targets", items: [{ id: "c", name: "Cora" }, items[0]], remove: ["b"] },
+    });
+    expect(text(second)).toBe('Added 1, revised 1, removed 1 (2 in the list): "Targets" (t).');
+    const bad = await client.callTool({
+      name: "present_findings",
+      arguments: {
+        id: "f",
+        title: "Flags",
+        items: [{ id: "x", severity: "high", statement: "s", evidence: ["nope"] }],
+      },
+    });
+    expect(bad.isError).toBe(true);
+    expect(text(bad)).toMatch(/ref must be an http\(s\) URL/);
+  });
+
+  it("drafts a message and asks for a subject on email", async () => {
+    const client = await connect();
+    const msg = { id: "m", to: ["dana@x.example"], ask: "A call", body: "Hi Dana" };
+    const noSubject = await client.callTool({ name: "present_message", arguments: msg });
+    expect(noSubject.isError).toBe(true);
+    expect(text(noSubject)).toMatch(/subject: an email needs a subject/);
+    const ok = await client.callTool({ name: "present_message", arguments: { ...msg, subject: "Intro" } });
+    expect(text(ok)).toMatch(/^Drafted on the canvas: "Intro" \(m, draft\)/);
+    const again = await client.callTool({ name: "present_message", arguments: { ...msg, subject: "Intro" } });
+    expect(text(again)).toMatch(/^Revised/);
   });
 
   it("starts and updates a task, refusing updates to one it never began", async () => {

@@ -115,6 +115,25 @@ tool_use present_view {fields, rows, intent, mark?, encoding?, emphasis?, delive
 - **Degradation** (`degrade.ts`). `degradeVisual(v, "tile")` shrinks a visual for a Board widget: the top bars (or latest, on an ordered axis), a heatmap's worst rows, emphasised table rows first. The agent never designs for the Board.
 - `present_metric`, `_bar` and `_donut` are no longer offered but still replay from older recordings; `present_callout` stays.
 
+## Objects
+
+Objects are the things work is about, with fixed schemas and fixed looks, so a company card or a red flag reads the same everywhere (`objects.ts`). Views are flexible by design; objects deliberately are not.
+
+```
+tool_use present_entities | present_findings | present_message {id, …, deliverable?}
+   │  argus server: parseObject → "Added 2, revised 1 (5 in the list)", or `path: message` errors
+   ▼
+ apply (state.ts): parseObject, hold in `pendingVisuals`, on success mergeObject into the visual with that id
+```
+
+- **Entity** (`present_entities`): a list of companies, people, funds or products, each with a subtitle, up to 4 facts, refs and an optional fit score (0–100) with the reason. Drawn as chips with a ring that fills with the score, best fit first.
+- **Finding** (`present_findings`): risks and issues with a severity (`critical`, `high`, `medium`, `low`, `info`), an area, a statement, evidence refs and a status (`open`, `mitigated`). Drawn worst open first under a strip of counts; severity takes the reserved `--status-*` colours and always a glyph.
+- **Message** (`present_message`): channel, to, cc, subject, the ask, deadline, tone, status (`draft`, `needs-approval`, `sent`) and the body. Drawn as an envelope with the ask in bold and the body folded to a few lines; a revision keeps the replaced body as `previous`.
+- **Keyed lists.** Entity and finding items are keyed by `id`: a call carries only new or changed items (and `remove` ids), and `mergeObject` folds it in, stamping each item with when it changed. `objectDelta` says what changed in the objects' own words ("+4 findings, 1 critical", "message sent") for the Board's since-you-looked chip.
+- **Messages are permissions.** `sendsMessage` matches a tool call to a presented message by recipients (every recipient named is the message's, and at least one `to`) and subject. The adapter snapshots the matched message onto the permission `Control` as `envelope`, and `ControlCard` draws it instead of the raw MCP input: the ask, recipients, subject and a line diff against the previous draft. If the call would send a body other than the draft (`sendDiffers`), the card warns and shows the difference; the raw input stays one click away. When the matched call succeeds, the message turns `sent`.
+- Objects join deliverables through `deliverable`, like views. Sizes and row geometry are in `visual-layout.ts` (`entityLayout`, `findingLayout`, `messageLayout`, `wrapText`); tiles keep the top 3 entities by fit, the 4 worst findings, and a message's envelope without its body (`degrade.ts`). Renderers are in `web/objects/`.
+- `OBJECT_INSTRUCTIONS` tells the agent when to reach for each, to send only changed items, and to present a message before sending it.
+
 ## Deliverables
 
 A deliverable is the work product of a task, declared up front so the Board shows its shape before the answer exists (`deliverable.ts`).
@@ -130,6 +149,7 @@ A deliverable is the work product of a task, declared up front so the Board show
 Two additions to its system prompt, both in core:
 
 - `VISUAL_INSTRUCTIONS`: `present_view` and `present_callout` exist; describe the data rather than the chart, present results as they settle, use at most six views, give every row a `ref`, and still answer in words.
+- `OBJECT_INSTRUCTIONS`: entities, findings and messages for the things the work is about; send only changed items; present a message before sending it.
 - `TASK_INSTRUCTIONS`: declare the deliverable with `begin_task` and keep its steps and bottom line current with `update_task`.
 - `CLAIM_INSTRUCTIONS`, the research lens: call `mcp__argus__declare_claim` when it settles on a claim worth weighing sources against (at most four), and `mcp__argus__cite_figure` with a label, value and ref for each key figure the answer rests on (at most six).
 

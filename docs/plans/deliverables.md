@@ -213,13 +213,15 @@ Agent-declared and tool-mapped deliverables come from tool calls in the stream, 
 
 ## Status (2026-10-17)
 
-Phases 0 and 1 are built. Where the build differs from the plan above:
+Phases 0, 1 and 2 are built. Where the build differs from the plan above:
 
 - **Replay re-resolves.** The adapter runs the chooser again on the recorded input instead of reading a resolved view from the tool result. The chooser is deterministic, so a replay draws what the agent saw; a later change to the rules redraws old recordings with the new rules.
 - **Existing renderers kept.** `metric`, `bar` and `arc` resolve to the existing `present_*` shapes and renderers rather than being rebuilt on the grammar; the view's meta (emphasis, warnings, refs) rides along. `present_metric`, `_bar` and `_donut` are no longer offered to the agent, and still replay.
 - **P0 objects.** The outline is the checklist, and the verdict lives in `update_task`'s `bottom_line`; there are no separate `present_checklist` or `present_verdict` tools. `arrange` is just `lead` for now; panels keep arrival order.
 - **Sizes.** `card` and `tile` exist (`degradeVisual`); `glyph` and `full` don't yet. Glance and the chat answer don't show the deliverable yet.
-- **Fixture.** `scripts/make-deliverable-fixture.ts` writes `fixtures/sessions/deliverable.jsonl` (a diligence run: line, status heatmap, findings table); `e2e/deliverables.spec.ts` plays it.
+- **Objects are visuals.** `entity`, `finding` and `message` live in `objects.ts` and join the `Visual` union, so they reuse the visual pipeline (pending until the call succeeds, `S.visuals`, provenance, tiles, the canvas and Board) rather than a separate `S.objects`. Their tools are plural for lists (`present_entities`, `present_findings`) and singular for `present_message`. Severities are `critical`, `high`, `medium`, `low`, `info`; a fit score is 0–100.
+- **The envelope is a snapshot.** A permission whose tool call matches a presented message (every recipient is the message's, at least one `to`, the same subject) carries that message as it stood when asked, so the card shows what was approved even after later revisions. Approval itself doesn't mark it sent; the matched call succeeding does, so a denied or failed send stays a draft. When the call's body differs from the draft, the card warns and shows the difference instead of letting the envelope stand in for other words.
+- **Fixture.** `scripts/make-deliverable-fixture.ts` writes `fixtures/sessions/deliverable.jsonl` (a diligence run: line, status heatmap, findings table); `e2e/deliverables.spec.ts` plays it. `scripts/make-sourcing-fixture.ts` writes `fixtures/sessions/sourcing.jsonl` (screened companies revised by id, findings, an intro email drafted twice and sent through a permission prompt); `e2e/objects.spec.ts` plays it.
 
 ## Phases
 

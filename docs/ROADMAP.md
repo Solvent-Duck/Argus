@@ -74,7 +74,8 @@ Every task gets a work product with a visual shape that fills in as the agent wo
 - [x] P0: `begin_task` / `update_task`, steps and verdict, Board regions (bottom line, progress, since you looked), deliverable card on the canvas
 - [x] P1: grammar core: view spec, chooser and rules, tile degradation, `present_view`; `metric`/`bar`/`arc` resolve to the existing renderers, new `line`/`area`, `heatmap`, `table`
   - [ ] glyph size (territory headers, low zoom); deliverable in Glance and in the chat answer
-- [ ] P2: objects: `entity`, `finding`, `message` (envelope on the send permission card)
+- [x] P2: objects: `entity` (chips with a fit score), `finding` (severity with status colour and glyph), `message` (envelope with the ask), keyed list merges, the envelope on a matching send's permission card, "+N findings, M critical" since you looked
+  - [ ] the same pattern for other effects with an object behind them (a CRM update shows the entity before and after)
 - [ ] P3: head-to-head glance eval, grammar alone vs. hand-made layouts
 - [ ] P4: `point`, `area`, `waterfall`, `funnel`, `timeline`, `facet`; unmet-intent report
 - [ ] P5: presets as data (research, financials, diligence, sourcing, memo, email)
