@@ -10,6 +10,8 @@ import {
   CLAIM_INSTRUCTIONS,
   DEFAULT_PROFILE,
   OBJECT_INSTRUCTIONS,
+  PRESET_IDS,
+  type Preset,
   parseJsonl,
   RESEARCH_INSTRUCTIONS,
   TASK_INSTRUCTIONS,
@@ -21,6 +23,7 @@ import type { StoredAttachment } from "../attachments.ts";
 import type { Config } from "../config.ts";
 import { Distiller } from "../distill.ts";
 import { ARGUS_READ_ONLY, ARGUS_SERVER, createArgusServer } from "../mcp/argus-server.ts";
+import { PresetStore } from "../presets.ts";
 import { StanceScorer } from "../stance.ts";
 import { ToolkitStore } from "../toolkit.ts";
 import { AgentLibrary, slugId } from "./library.ts";
@@ -78,6 +81,7 @@ export class SessionManager {
   readonly library: AgentLibrary;
   /** how integration calls are drawn; shared by every session */
   readonly toolkit: ToolkitStore;
+  readonly presets: PresetStore;
   private cfg: Config;
   private runtime: Runtime;
 
@@ -86,6 +90,7 @@ export class SessionManager {
     this.runtime = runtime;
     this.library = new AgentLibrary(join(cfg.argusHome, "agents.json"));
     this.toolkit = new ToolkitStore(cfg.toolkitFile, cfg.projectToolkit);
+    this.presets = new PresetStore(cfg.presetsFile, cfg.projectPresets);
   }
 
   get runtimeName(): string {
@@ -252,10 +257,14 @@ export class SessionManager {
           VISUAL_INSTRUCTIONS,
           OBJECT_INSTRUCTIONS,
           TASK_INSTRUCTIONS,
-        ].join("\n\n"),
+          teamPresets(this.presets.presets),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
         // each agent gets its own argus server, wired to its own capabilities
         serversFor: (hooks) => ({ [ARGUS_SERVER]: createArgusServer(hooks) }),
         toolkit: this.toolkit,
+        presets: this.presets,
         maxBusy: this.cfg.maxBusy,
         plugins: [this.cfg.pluginDir],
         claudePath: this.cfg.claudePath,
@@ -292,6 +301,7 @@ export class SessionManager {
   closeAll(): void {
     for (const s of this.sessions.values()) s.close();
     this.toolkit.close();
+    this.presets.close();
   }
 
   /** Copies library agents into a new roster. With none named, one general agent with the default id. */
@@ -332,4 +342,19 @@ export class SessionManager {
       id = `${base}-${n}`;
     return id;
   }
+}
+
+/** The team's own presets, named in the prompt so the agent knows it can use them (built-ins are in TASK_INSTRUCTIONS). */
+function teamPresets(list: readonly Preset[]): string {
+  const own = list.filter((p) => !PRESET_IDS.includes(p.id));
+  const changed = list.filter((p) => PRESET_IDS.includes(p.id));
+  if (!list.length) return "";
+  return [
+    own.length
+      ? `Your team also has these presets for begin_task: ${own.map((p) => `${p.id} (${p.use})`).join("; ")}.`
+      : "",
+    changed.length ? `Your team has its own version of: ${changed.map((p) => p.id).join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

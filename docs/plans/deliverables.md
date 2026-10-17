@@ -305,6 +305,15 @@ The harness is built on hand-written fixtures rather than real agent runs: `scri
 - A real call (one Haiku turn) confirmed the CLI accepts the output schema and that the result stays within the answer. That run is what showed the unit problem.
 - Differences from the plan: the switch is a bridge flag, not yet per session in the UI.
 
+### Phase 8: team presets (2026-10-17)
+
+- A team's presets live in `~/.argus/presets.json` and `./argus.presets.json` (project wins by id); either can add presets or replace a built-in by id. `parsePresets` holds them to the same rules as the built-ins, including that each view example draws as its mark, so a saved preset can't suggest a chart the grammar would draw differently.
+- The bridge's `PresetStore` shares `store.ts` with the toolkit (the old toolkit store became a generic merged-file store). Each agent's stream gets `argus/presets` when it starts and whenever the files change, so the adapter and recordings resolve team presets; their names head the canvas card and the Board widget like the built-ins'.
+- `begin_task` checks the preset against the built-ins and the team's (the schema can no longer know the list), refusing an unknown one with every known id. The system prompt names the team's presets when a session starts.
+- `/setup` writes presets only when asked, through `save_presets`, which needs the user's approval: its card lists each preset's steps and panels (the lead marked, each panel's mark shown), new, changed or kept, and flags one that replaces a built-in. The fake runtime replays an approved save for real, so `e2e/presets.spec.ts` covers save → stream → use.
+
+All eight phases are built. What's left is in the roadmap's open items: a glyph size, the deliverable in Glance and the chat answer, harder eval Boards with a timed human version, re-producing earlier calls when a toolkit arrives, a per-session distiller switch, and a default preset per agent.
+
 ## Phases
 
 Each phase ships on its own and leaves the Board better than before.

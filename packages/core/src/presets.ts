@@ -1,10 +1,12 @@
-// Presets: starting points for common kinds of task, as data. A preset suggests an outline, what the bottom line
+// Presets: starting points for common kinds of task, as data. Six are built in; a team can add its own, or override
+// a built-in by id, in ~/.argus/presets.json and ./argus.presets.json (written by /setup, checked by `parsePresets`). A preset suggests an outline, what the bottom line
 // should say, and the views and objects that usually carry that kind of work, each view with a small example the
 // chooser resolves to the mark it names (the tests hold every preset to that). A preset never constrains the
 // agent: it can extend, change or skip any of it, and a task with no preset works fully. The suggestions reach
 // the agent in begin_task's result, so they cost prompt tokens only when a task uses them.
 
 import { z } from "zod";
+import { chooseView } from "./chooser.ts";
 import { MARKS } from "./view.ts";
 import { visualId } from "./visual.ts";
 
@@ -404,3 +406,59 @@ export function presetGuide(p: Preset): string {
 
 /** Named in a lowercase form for the tool's description and the prompt: "research, financials, …". */
 export const PRESET_LIST = PRESET_IDS.join(", ");
+
+/** A team's presets win over the built-ins with the same id; any others are added. */
+export function findPreset(id: string, team: readonly Preset[] = []): Preset | undefined {
+  return team.find((p) => p.id === id) ?? presetById(id);
+}
+
+/** Every preset an agent can name: the built-ins (or the team's versions of them), then the team's own. */
+export function allPresets(team: readonly Preset[] = []): Preset[] {
+  return mergePresets(PRESETS, team);
+}
+
+/** Merges preset lists in order, later ones winning per id; each keeps the position of its first appearance. */
+export function mergePresets(...lists: readonly (readonly Preset[])[]): Preset[] {
+  const out = new Map<string, Preset>();
+  for (const list of lists) for (const p of list) out.set(p.id, p);
+  return [...out.values()];
+}
+
+export const presetsSchema = z.array(presetSchema).max(40);
+
+/**
+ * Validates a team's presets, with errors written for the agent to fix: the schema, one lead per preset, and every
+ * suggested view's example must draw as the mark it names, as the built-ins are held to in the tests.
+ */
+export function parsePresets(raw: unknown): { ok: true; presets: Preset[] } | { ok: false; error: string } {
+  const r = presetsSchema.safeParse(raw);
+  if (!r.success) {
+    const lines = r.error.issues.slice(0, 8).map((i) => `${i.path.join(".") || "presets"}: ${i.message}`);
+    if (r.error.issues.length > lines.length) lines.push(`…and ${r.error.issues.length - lines.length} more`);
+    return { ok: false, error: lines.join("\n") };
+  }
+  const errs: string[] = [];
+  const ids = new Set<string>();
+  r.data.forEach((p, i) => {
+    if (ids.has(p.id)) errs.push(`${i}.id: "${p.id}" is used twice`);
+    ids.add(p.id);
+    const leads = p.panels.filter((x) => x.lead).length;
+    if (leads !== 1) errs.push(`${i}.panels: mark exactly one panel as lead (found ${leads})`);
+    p.panels.forEach((x, j) => {
+      const at = `${i}.panels.${j}`;
+      if (x.tool !== "present_view") {
+        if (!x.fill) errs.push(`${at}.fill: say what goes in this ${x.tool.replace("present_", "")}`);
+        return;
+      }
+      if (!x.example || !x.mark) {
+        errs.push(`${at}: a present_view panel needs an example and the mark it draws as`);
+        return;
+      }
+      const v = chooseView({ id: "example", title: x.name, ...x.example });
+      if (!v.ok) errs.push(`${at}.example: ${v.error.split("\n")[0]}`);
+      else if (v.mark !== x.mark)
+        errs.push(`${at}.example: draws as ${v.mark}, not ${x.mark}; fix the example or the mark`);
+    });
+  });
+  return errs.length ? { ok: false, error: errs.slice(0, 8).join("\n") } : { ok: true, presets: r.data };
+}

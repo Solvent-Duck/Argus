@@ -199,6 +199,26 @@
   color: var(--no);
 }
 
+/* ---------- preset review (save_presets permission) ---------- */
+
+.preset-review li {
+  align-items: flex-start;
+}
+.preset-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.preset-body .tk-kind {
+  margin-left: 6px;
+}
+.preset-use,
+.preset-line {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* ---------- toolkit review (save_toolkit permission) ---------- */
 
 .toolkit-diff ul {

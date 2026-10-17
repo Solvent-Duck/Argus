@@ -35,6 +35,7 @@ import {
   objectKindOfTool,
   parseObject,
 } from "./objects.ts";
+import { type Preset, parsePresets } from "./presets.ts";
 import { produce } from "./produces.ts";
 import { axesIn, clip, domainOf, figuresIn, stripMarkers, textOf } from "./text.ts";
 import type { ToolkitEntry } from "./toolkit.ts";
@@ -303,6 +304,8 @@ export interface RunState {
   pendingVisuals: Map<string, Visual>;
   /** work products the agent declared with begin_task, filled in as it works */
   deliverables: Deliverable[];
+  /** the team's presets (argus/presets); the built-ins are always available */
+  presets: Preset[];
   /** validated task calls waiting for their tool_result */
   pendingTasks: Map<string, TaskOp>;
   /** calls that send a message object the agent presented (tool_use id -> its visual id); sent once they succeed */
@@ -364,6 +367,7 @@ export function freshState(): RunState {
     visuals: [],
     pendingVisuals: new Map(),
     deliverables: [],
+    presets: [],
     pendingTasks: new Map(),
     sends: new Map(),
     thoughts: [],
@@ -740,11 +744,17 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       const parsed = distilledSchema.safeParse(ev.data);
       const ops = parsed.success ? distilledOps(parsed.data, ev.id) : null;
       if (!ops) return;
-      const d = beginDeliverable(S.deliverables, ops.begin, t, curTurn(S));
+      const d = beginDeliverable(S.deliverables, ops.begin, t, curTurn(S), S.presets);
       d.origin = "distilled";
       updateDeliverable(S.deliverables, ops.update, t);
       for (const v of ops.visuals) showVisual(S, v, t, d.turn);
       touch(S, d.turn);
+      return;
+    }
+    case "presets": {
+      // invalid presets are skipped rather than failing the replay
+      const parsed = parsePresets(ev.presets);
+      S.presets = parsed.ok ? parsed.presets : [];
       return;
     }
     case "toolkit":
@@ -906,7 +916,7 @@ function produceFrom(
 function applyTask(S: RunState, op: TaskOp, t: number, turn: number): void {
   const d =
     op.op === "begin"
-      ? beginDeliverable(S.deliverables, op.data, t, turn)
+      ? beginDeliverable(S.deliverables, op.data, t, turn, S.presets)
       : updateDeliverable(S.deliverables, op.data, t);
   if (!d) return;
   touch(S, d.turn);

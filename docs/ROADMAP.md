@@ -85,7 +85,7 @@ Every task gets a work product with a visual shape that fills in as the agent wo
   - [ ] Re-produce earlier calls when a new toolkit arrives (today only calls that finish after it)
 - [x] P7: distiller for text-only turns: a deliverable built from the answer on the Claude Code login, labelled distilled everywhere (`--no-distill`, `--distill-model`)
   - [ ] A per-session switch in the UI (today a bridge flag)
-- [ ] P8: user presets (`argus.presets.json`)
+- [x] P8: team presets in `~/.argus/presets.json` and `./argus.presets.json`, written by `/setup` with `save_presets` after review, streamed as `argus/presets`
 
 ## M1 · Canvas engine
 

@@ -12,7 +12,7 @@ import type { Bounds } from "./camera.ts";
 import { type CursorStatus, cursorStatus, cursorVerb } from "./cursor.ts";
 import { type BottomLine, type Deliverable, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AttachmentKind, Stance } from "./events.ts";
-import { presetById } from "./presets.ts";
+import { findPreset } from "./presets.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
   type FigureTrace,
@@ -866,7 +866,7 @@ export class SceneBuilder {
                 urls: [],
                 title: d.title,
                 goal: d.goal,
-                ...(d.preset ? { kind: presetById(d.preset)?.title ?? d.preset } : {}),
+                ...(d.preset ? { kind: findPreset(d.preset, S.presets)?.title ?? d.preset } : {}),
                 ...(d.origin === "distilled" ? { distilled: true } : {}),
                 bottom: d.bottom,
                 steps: d.steps,

@@ -15,6 +15,7 @@ import {
   type ContentBlock,
   type ControlResponse,
   DEFAULT_AGENT,
+  PRESETS,
   PROTOCOL_VERSION,
   type Priority,
   type SessionStatus,
@@ -25,6 +26,7 @@ import {
 } from "@argus/core";
 import type { StoredAttachment } from "../attachments.ts";
 import type { ArgusHooks } from "../mcp/argus-server.ts";
+import type { PresetStore } from "../presets.ts";
 import type { ToolkitStore } from "../toolkit.ts";
 import { AgentRunner, type RunnerHistory } from "./agent.ts";
 import { FileRegistry } from "./files.ts";
@@ -43,6 +45,8 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
   serversFor?: (hooks: ArgusHooks) => Record<string, McpServerConfig>;
   /** the toolkit every agent's calls are drawn with; streamed as `argus/toolkit` */
   toolkit?: ToolkitStore;
+  /** the team's task presets; streamed as `argus/presets` */
+  presets?: PresetStore;
   /** how many agents may work at once; messages to others wait for a free slot (consults don't) */
   maxBusy?: number;
 };
@@ -226,6 +230,19 @@ export class Workspace {
       });
       this.onStatus((s) => s === "closed" && off());
     }
+    if (base.presets) {
+      const off = base.presets.onChange(() => {
+        if (this.closed) return;
+        for (const [id, r] of this.runners) if (!r.closed) this.emitPresets(id);
+      });
+      this.onStatus((s) => s === "closed" && off());
+    }
+  }
+
+  /** Each agent's deliverables may use the team's presets, so each agent's stream carries them. */
+  private emitPresets(agent: string): void {
+    const store = this.base.presets;
+    if (store) this.emit({ type: "argus", subtype: "presets", presets: store.presets, files: store.files }, agent);
   }
 
   /** Each agent's canvas draws with the toolkit, so each agent's stream carries it. */
@@ -687,6 +704,7 @@ export class Workspace {
     );
     this.runners.set(id, r);
     this.emitToolkit(id);
+    this.emitPresets(id);
     r.onStatus(() => this.refreshStatus());
     r.onResult((thread, result) => {
       this.answered(thread, result);
@@ -702,6 +720,7 @@ export class Workspace {
    */
   private hooksFor(agent: string, runner: () => AgentRunner | undefined): ArgusHooks {
     const store = this.base.toolkit;
+    const presets = this.base.presets;
     return {
       ...(this.roster.length > 1
         ? {
@@ -732,6 +751,14 @@ export class Workspace {
           builtInTools: tools.filter((t) => !t.startsWith("mcp__")),
           toolkit: { entries, files: store?.files ?? [], saveTo: store?.userFile },
           uncovered: uncoveredTools({ tools: [...new Set([...tools, ...mcpTools])], skills }, entries),
+          presets: {
+            builtIn: PRESETS.map((p) => ({ id: p.id, title: p.title, use: p.use })),
+            team: presets?.presets ?? [],
+            files: presets?.files ?? [],
+            saveTo: presets?.userFile,
+            rules:
+              "a preset: id, title, use (when to pick it), outline (2-12 steps), bottomLine (what it should say), verdict (true when the task ends in go / hold / no-go), panels (1-6, exactly one lead: present_view with an example {intent, fields, rows} and the mark it must draw as, or present_entities / present_findings / present_message / present_callout with fill), tips (up to 4). Reusing a built-in id replaces it for the team.",
+          },
           entryRules: {
             icons: TOOLKIT_ICONS,
             kinds: TOOLKIT_KINDS,
@@ -745,6 +772,12 @@ export class Workspace {
         };
       },
       ...(store ? { saveToolkit: (entries: unknown, replace: boolean) => store.save(entries, { replace }) } : {}),
+      ...(presets
+        ? {
+            presets: () => presets.presets,
+            savePresets: (list: unknown, replace: boolean) => presets.save(list, { replace }),
+          }
+        : {}),
     };
   }
 

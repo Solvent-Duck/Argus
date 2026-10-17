@@ -9,8 +9,11 @@ import {
   DEFAULT_AGENT,
   domainOf,
   draftDiff,
+  PRESET_IDS,
+  parsePresets,
   parseToolkit,
   type Question,
+  SAVE_PRESETS_TOOL,
   SAVE_TOOLKIT_TOOL,
   sendBody,
   sendDiffers,
@@ -135,6 +138,11 @@ function describePermission(
   input: Record<string, unknown>,
   pending = true,
 ): { title: string; preview: React.ReactNode } {
+  if (tool === SAVE_PRESETS_TOOL)
+    return {
+      title: "Save the team's task presets",
+      preview: <PresetReview presets={input.presets} replace={!!input.replace} compare={pending} />,
+    };
   if (tool === SAVE_TOOLKIT_TOOL)
     return {
       title: "Save how the canvas draws these tools",
@@ -312,6 +320,66 @@ function ToolkitDiff({ entries, replace, compare }: { entries: unknown; replace:
         ))}
       </ul>
       {list.length > 40 && <p className="control-note">…and {list.length - 40} more</p>}
+    </div>
+  );
+}
+
+/** Each preset as its title, when to use it, its steps and its panels (the lead first), marked new, changed or kept. */
+function PresetReview({ presets, replace, compare }: { presets: unknown; replace: boolean; compare: boolean }) {
+  const team = agentView().state.presets;
+  const list = Array.isArray(presets) ? (presets as Record<string, unknown>[]) : [];
+  const parsed = parsePresets(list);
+  const before = new Map(team.map((p) => [p.id, JSON.stringify(p)]));
+  const dropped = replace && compare ? team.filter((p) => !list.some((x) => x.id === p.id)) : [];
+  return (
+    <div className="toolkit-diff preset-review">
+      {!parsed.ok && (
+        <p className="control-note">
+          Some presets are invalid and will be rejected:{"\n"}
+          {parsed.error}
+        </p>
+      )}
+      <ul>
+        {list.slice(0, 20).map((p, i) => {
+          const id = str(p.id);
+          const prev = before.get(id);
+          const state = !compare ? "listed" : !prev ? "new" : prev === JSON.stringify(p) ? "same" : "changed";
+          const panels = (Array.isArray(p.panels) ? p.panels : []) as Record<string, unknown>[];
+          const outline = (Array.isArray(p.outline) ? p.outline : []).map(str);
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: presets are positional and may repeat an id
+            <li key={i} className={`tk-${state}`}>
+              <span className="tk-state">
+                {state === "new" ? "+" : state === "changed" ? "~" : state === "same" ? "=" : "·"}
+              </span>
+              <div className="preset-body">
+                <div>
+                  <strong>{str(p.title)}</strong> <code>{id}</code>
+                  {PRESET_IDS.includes(id) && <span className="tk-kind">replaces the built-in</span>}
+                  {p.verdict === true && <span className="tk-kind">verdict</span>}
+                </div>
+                {str(p.use) && <div className="preset-use">{str(p.use)}</div>}
+                {outline.length > 0 && <div className="preset-line">Steps: {outline.join(" → ")}</div>}
+                {panels.length > 0 && (
+                  <div className="preset-line">
+                    Shows:{" "}
+                    {panels
+                      .map((x) => `${str(x.name)}${x.lead ? " (lead)" : ""}${x.mark ? ` · ${str(x.mark)}` : ""}`)
+                      .join(", ")}
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+        {dropped.map((p) => (
+          <li key={`x${p.id}`} className="tk-removed">
+            <span className="tk-state">−</span>
+            <code>{p.id}</code>
+            <span className="tk-kind">removed</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

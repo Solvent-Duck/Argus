@@ -20,21 +20,24 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
+  allPresets,
   beginTaskShape,
   chooseView,
   describe,
   entitiesShape,
   findingsShape,
+  findPreset,
   mergeSummary,
   messageShape,
   type ObjectKind,
   outlineOf,
   PRESET_LIST,
+  type Preset,
   parseObject,
   parseTaskOp,
   parseVisual,
-  presetById,
   presetGuide,
+  presetSchema,
   toolkitEntrySchema,
   updateTaskShape,
   type VisualKind,
@@ -51,6 +54,10 @@ export interface ArgusHooks {
   capabilities?(): Promise<unknown>;
   /** validates and saves toolkit entries; throws with a message for the agent */
   saveToolkit?(entries: unknown, replace: boolean): { saved: number; total: number; file: string };
+  /** the team's presets (built-ins are always there) */
+  presets?(): Preset[];
+  /** validates and saves the team's presets; throws with a message for the agent */
+  savePresets?(presets: unknown, replace: boolean): { saved: number; total: number; file: string };
   /** asks a teammate (by name or id) and waits for their answer; only offered in sessions with a team */
   consult?(agent: string, question: string, signal?: AbortSignal): Promise<{ text: string; ok: boolean }>;
   /** shares a note with the team; returns what to tell the agent */
@@ -193,10 +200,18 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
         const r = parseTaskOp("mcp__argus__begin_task", args);
         if (!r.ok || r.op.op !== "begin") return text(`Not started. Fix and call again:\n${r.ok ? "" : r.error}`, true);
         const b = r.op.data;
+        const team = hooks.presets?.() ?? [];
+        const preset = b.preset ? findPreset(b.preset, team) : undefined;
+        if (b.preset && !preset)
+          return text(
+            `Not started. Fix and call again:\npreset: "${b.preset}" is not a preset here; use one of ${allPresets(team)
+              .map((p) => p.id)
+              .join(", ")}, or give an outline instead`,
+            true,
+          );
         const again = begun.has(b.id);
         begun.add(b.id);
-        const steps = outlineOf(b);
-        const preset = b.preset ? presetById(b.preset) : undefined;
+        const steps = outlineOf(b, team);
         return text(
           [
             `${again ? "Updated" : "Started"} "${b.title}" with ${steps.length} steps (${steps.join(", ")}). Mark steps and keep the bottom line current with update_task; place views in it with present_view's deliverable: "${b.id}".`,
@@ -273,6 +288,28 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
           const r = hooks.saveToolkit(args.entries, !!args.replace);
           return text(
             `Saved ${r.saved} entr${r.saved === 1 ? "y" : "ies"} (${r.total} in the toolkit) to ${r.file}. The canvas now draws those tools with them.`,
+          );
+        } catch (err) {
+          return text(`Not saved. Fix and call again:\n${(err as Error).message}`, true);
+        }
+      },
+    ),
+    tool(
+      "save_presets",
+      "Save the team's task presets: starting points for kinds of task they do often (an IC memo, a market map, a vendor review), each with an outline, what its bottom line says, whether it ends in a verdict, and the views and objects that usually carry it. Every present_view panel needs a small example and the mark it must draw as; the save is refused if the chooser draws it differently. Reusing a built-in id replaces it for the team. The user reviews the presets before they are saved; they merge by id unless `replace` is set.",
+      {
+        presets: z.array(presetSchema).min(1).max(40),
+        replace: z
+          .boolean()
+          .optional()
+          .describe("drop all saved presets first (only when the user asked to redo them)"),
+      },
+      async (args: { presets: unknown; replace?: boolean }) => {
+        if (!hooks.savePresets) return text("Saving presets is not available in this session.", true);
+        try {
+          const r = hooks.savePresets(args.presets, !!args.replace);
+          return text(
+            `Saved ${r.saved} preset${r.saved === 1 ? "" : "s"} (${r.total} for the team) to ${r.file}. begin_task can use them now.`,
           );
         } catch (err) {
           return text(`Not saved. Fix and call again:\n${(err as Error).message}`, true);

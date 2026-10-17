@@ -18,6 +18,7 @@ import {
   isArgus,
   POST_NOTE_TOOL,
   READ_NOTES_TOOL,
+  SAVE_PRESETS_TOOL,
   SAVE_TOOLKIT_TOOL,
   type SystemInitEvent,
 } from "@argus/core";
@@ -322,12 +323,23 @@ export function fakeRuntime(
         }
       }
 
-      /** An approved save_toolkit call saves for real, like the argus server would. */
+      /** An approved save_toolkit (or save_presets) call saves for real, like the argus server would. */
       function saveToolkits(ev: AgentEvent): void {
         const blocks = ((ev as { message?: { content?: unknown } }).message?.content ?? []) as ContentBlock[];
         if (!Array.isArray(blocks)) return;
         for (const b of blocks) {
-          if (b.type !== "tool_use" || b.name !== SAVE_TOOLKIT_TOOL) continue;
+          if (b.type !== "tool_use") continue;
+          // an approved save_presets saves for real too
+          if (b.name === SAVE_PRESETS_TOOL) {
+            const i = (b.input ?? {}) as { presets?: unknown; replace?: boolean };
+            try {
+              options.argus?.savePresets?.(i.presets, !!i.replace);
+            } catch (err) {
+              console.warn(`fake runtime: recorded presets not saved: ${(err as Error).message}`);
+            }
+            continue;
+          }
+          if (b.name !== SAVE_TOOLKIT_TOOL) continue;
           const i = (b.input ?? {}) as { entries?: unknown; replace?: boolean };
           try {
             options.argus?.saveToolkit?.(i.entries, !!i.replace);

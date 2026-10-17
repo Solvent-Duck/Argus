@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   type AgentEvent,
+  allPresets,
   apply,
   buildBoard,
   buildScene,
   chooseView,
   DEFAULT_PROFILE,
+  findPreset,
   freshState,
+  mergePresets,
   outlineOf,
   PRESET_IDS,
   PRESETS,
+  parsePresets,
   parseTaskOp,
   presetGuide,
   presetSchema,
@@ -49,18 +53,18 @@ describe("presets", () => {
   });
 });
 
-describe("begin_task with a preset", () => {
-  const call = (id: string, input: Record<string, unknown>, t: number): AgentEvent => ({
-    type: "assistant",
-    _t: t,
-    message: { content: [{ type: "tool_use", id, name: "mcp__argus__begin_task", input }] },
-  });
-  const ok = (id: string, t: number): AgentEvent => ({
-    type: "user",
-    _t: t,
-    message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
-  });
+const call = (id: string, input: Record<string, unknown>, t: number): AgentEvent => ({
+  type: "assistant",
+  _t: t,
+  message: { content: [{ type: "tool_use", id, name: "mcp__argus__begin_task", input }] },
+});
+const ok = (id: string, t: number): AgentEvent => ({
+  type: "user",
+  _t: t,
+  message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+});
 
+describe("begin_task with a preset", () => {
   it("takes the preset's outline when it gives none, and remembers the preset", () => {
     const S = freshState();
     for (const e of [call("b", { id: "dd", title: "Acme diligence", preset: "diligence" }, 0), ok("b", 1)]) apply(S, e);
@@ -85,12 +89,86 @@ describe("begin_task with a preset", () => {
     expect(r.ok && r.op.op === "begin" && outlineOf(r.op.data)).toEqual(["Draft"]);
   });
 
-  it("refuses an unknown preset, and a task with neither outline nor preset", () => {
-    const bad = parseTaskOp("mcp__argus__begin_task", { id: "x", title: "T", preset: "poetry" });
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error).toMatch(/preset: must be one of research, financials/);
+  it("leaves which presets exist to the server, and refuses a task with neither outline nor preset", () => {
+    // a team's preset ids are only known where its presets file is read, so the schema checks the shape alone
+    expect(parseTaskOp("mcp__argus__begin_task", { id: "x", title: "T", preset: "ic-memo" }).ok).toBe(true);
+    expect(parseTaskOp("mcp__argus__begin_task", { id: "x", title: "T", preset: "not an id!" }).ok).toBe(false);
     const none = parseTaskOp("mcp__argus__begin_task", { id: "x", title: "T" });
     expect(none.ok).toBe(false);
     if (!none.ok) expect(none.error).toMatch(/outline: give an outline, or a preset/);
+  });
+});
+
+describe("team presets", () => {
+  const icMemo = presetSchema.parse({
+    id: "ic-memo",
+    title: "IC memo",
+    use: "The memo for our investment committee.",
+    outline: ["Thesis", "Market", "Returns", "Risks", "Ask"],
+    bottomLine: "The ask and the expected return, e.g. 'Invest $40M for 3.1x'.",
+    verdict: true,
+    panels: [
+      {
+        name: "Returns",
+        lead: true,
+        tool: "present_view",
+        why: "Base, upside and downside cases.",
+        mark: "bar",
+        example: {
+          intent: "compare",
+          fields: [
+            { name: "case", type: "nominal" },
+            { name: "moic", type: "quantitative", unit: "x" },
+          ],
+          rows: [
+            { case: "Downside", moic: 1.4 },
+            { case: "Base", moic: 3.1 },
+            { case: "Upside", moic: 4.5 },
+          ],
+        },
+      },
+      { name: "Risks", tool: "present_findings", why: "What breaks the case.", fill: "severity, area, statement" },
+    ],
+    tips: [],
+  });
+
+  it("validate like the built-ins, including that each example draws as its mark", () => {
+    expect(parsePresets([icMemo]).ok).toBe(true);
+    const wrong = { ...icMemo, panels: [{ ...icMemo.panels[0], mark: "line" }, icMemo.panels[1]] };
+    const r = parsePresets([wrong]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toBe("0.panels.0.example: draws as bar, not line; fix the example or the mark");
+    const twoLeads = { ...icMemo, panels: icMemo.panels.map((x) => ({ ...x, lead: true })) };
+    const t = parsePresets([twoLeads]);
+    expect(!t.ok && t.error).toMatch(/exactly one panel as lead \(found 2\)/);
+  });
+
+  it("override a built-in by id and add their own", () => {
+    const ours = { ...icMemo, id: "diligence", title: "Our diligence" };
+    const all = allPresets([ours, icMemo]);
+    expect(all.map((p) => p.id)).toEqual([
+      "research",
+      "financials",
+      "diligence",
+      "sourcing",
+      "memo",
+      "email",
+      "ic-memo",
+    ]);
+    expect(findPreset("diligence", [ours])?.title).toBe("Our diligence");
+    expect(mergePresets([icMemo], [{ ...icMemo, title: "IC memo v2" }])[0]?.title).toBe("IC memo v2");
+  });
+
+  it("reach the canvas and the Board through argus/presets, so recordings replay with them", () => {
+    const S = freshState();
+    const events: AgentEvent[] = [
+      { type: "argus", subtype: "presets", presets: [icMemo], _t: 0 } as AgentEvent,
+      call("b", { id: "memo", title: "Acme IC memo", preset: "ic-memo" }, 1),
+      ok("b", 2),
+    ];
+    for (const e of events) apply(S, e);
+    expect(S.deliverables[0]?.steps.map((s) => s.label)).toEqual(icMemo.outline);
+    const [w] = buildBoard([{ profile: DEFAULT_PROFILE, state: S }], 10, {});
+    expect(w?.deliverable?.kind).toBe("IC memo");
   });
 });

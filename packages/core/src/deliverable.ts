@@ -5,7 +5,7 @@
 // folds the calls into `RunState.deliverables`.
 
 import { z } from "zod";
-import { PRESET_IDS, PRESET_LIST, presetById } from "./presets.ts";
+import { findPreset, PRESET_LIST, type Preset } from "./presets.ts";
 import { visualId } from "./visual.ts";
 
 export const BEGIN_TASK_TOOL = "mcp__argus__begin_task";
@@ -27,12 +27,10 @@ export const beginTaskShape = {
   id: visualId.describe("Your id for this deliverable; reuse it in update_task and in present_view's deliverable"),
   title: z.string().trim().min(1).max(100).describe("What you are producing, e.g. 'Acme Health diligence'"),
   goal: z.string().trim().min(1).max(240).optional().describe("What it is for, e.g. 'Go / no-go for IC on Friday'"),
-  preset: z
-    .string()
-    .refine((p) => PRESET_IDS.includes(p), { message: `must be one of ${PRESET_LIST}` })
+  preset: visualId
     .optional()
     .describe(
-      `A starting point for common kinds of task (${PRESET_LIST}): it brings an outline if you give none, and the result suggests the views that usually carry that work`,
+      `A starting point for common kinds of task (${PRESET_LIST}, or one of your team's): it brings an outline if you give none, and the result suggests the views that usually carry that work`,
     ),
   outline: z
     .array(label)
@@ -48,9 +46,9 @@ export const beginTaskSchema = z
   .refine((b) => b.outline || b.preset, { message: "give an outline, or a preset that brings one", path: ["outline"] });
 export type BeginTask = z.output<typeof beginTaskSchema>;
 
-/** The steps a begin_task call starts with: its own outline, else its preset's. */
-export function outlineOf(b: BeginTask): string[] {
-  return b.outline ?? (b.preset ? (presetById(b.preset)?.outline ?? []) : []);
+/** The steps a begin_task call starts with: its own outline, else its preset's (a team's preset first). */
+export function outlineOf(b: BeginTask, team: readonly Preset[] = []): string[] {
+  return b.outline ?? (b.preset ? (findPreset(b.preset, team)?.outline ?? []) : []);
 }
 
 const stepUpdate = z.union([
@@ -215,13 +213,19 @@ export function deltaSince(
 const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
 
 /** Starts a deliverable, or revises one with the same key: a new title or goal, and any new steps appended. */
-export function beginDeliverable(list: Deliverable[], b: BeginTask, t: number, turn: number): Deliverable {
+export function beginDeliverable(
+  list: Deliverable[],
+  b: BeginTask,
+  t: number,
+  turn: number,
+  team: readonly Preset[] = [],
+): Deliverable {
   const prev = list.find((d) => d.key === b.id);
   if (prev) {
     prev.title = b.title;
     if (b.goal) prev.goal = b.goal;
     if (b.preset) prev.preset = b.preset;
-    for (const l of outlineOf(b))
+    for (const l of outlineOf(b, team))
       if (!prev.steps.some((s) => same(s.label, l)) && prev.steps.length < MAX_STEPS)
         prev.steps.push({ label: l, status: "todo", t });
     prev.changedT = t;
@@ -238,7 +242,7 @@ export function beginDeliverable(list: Deliverable[], b: BeginTask, t: number, t
     t,
     changedT: t,
     rev: 0,
-    steps: [...new Set(outlineOf(b))].map((label) => ({ label, status: "todo" as const, t })),
+    steps: [...new Set(outlineOf(b, team))].map((label) => ({ label, status: "todo" as const, t })),
     bottom: null,
     panels: [],
     lead: null,

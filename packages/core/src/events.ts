@@ -220,6 +220,16 @@ export interface ArgusDeliverable extends Stamped {
   origin: "distilled";
   data: Record<string, unknown>;
 }
+/**
+ * The team's presets (presets.ts), streamed to each agent when it starts and whenever they change, so a recording
+ * replays with the presets it was made with. Built-ins are not included.
+ */
+export interface ArgusPresets extends Stamped {
+  type: "argus";
+  subtype: "presets";
+  presets: Record<string, unknown>[];
+  files?: string[];
+}
 /** A write the bridge refused: another agent changed the file after this one last read it. */
 export interface ArgusConflict extends Stamped {
   type: "argus";
@@ -351,6 +361,7 @@ export type ArgusEvent =
   | ArgusUsage
   | ArgusNote
   | ArgusDeliverable
+  | ArgusPresets
   | ArgusConflict
   | ArgusBudget
   | ArgusToolkit

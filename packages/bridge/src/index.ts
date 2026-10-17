@@ -28,6 +28,7 @@ const runtime: Runtime =
     : (await import("./runtime/sdk.ts")).sdkRuntime;
 const sessions = new SessionManager(cfg, runtime);
 sessions.toolkit.watch();
+sessions.presets.watch();
 
 /** A recording, or a folder of them keyed by file name (the fake runtime picks one by name from the first message). */
 function loadScenarios(path: string) {
@@ -54,6 +55,8 @@ bridge.server.listen(cfg.port, cfg.host, () => {
   console.log(`  recordings: ${cfg.runsDir}`);
   const tk = sessions.toolkit;
   console.log(`  toolkit: ${tk.entries.length} entries${tk.files.length ? ` from ${tk.files.join(", ")}` : ""}`);
+  const ps = sessions.presets;
+  console.log(`  team presets: ${ps.presets.length}${ps.files.length ? ` from ${ps.files.join(", ")}` : ""}`);
   if (cfg.firstPrompt) sessions.create(cfg.firstPrompt);
 });
 

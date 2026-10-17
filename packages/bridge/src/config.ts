@@ -32,6 +32,10 @@ export interface Config {
   toolkitFile: string;
   /** the project's toolkit, whose entries win over the user's (argus.toolkit.json in the working folder) */
   projectToolkit: string;
+  /** the team's task presets `/setup` saves to: ~/.argus/presets.json, or one beside the recordings under --fake */
+  presetsFile: string;
+  /** the project's presets, which win over the user's by id (argus.presets.json in the working folder) */
+  projectPresets: string;
   /** the Argus plugin (brings the `setup` skill) */
   pluginDir: string;
   webDist: string;
@@ -93,6 +97,11 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
       env.ARGUS_TOOLKIT || (fake ? join(runsDir, "toolkit.fake.json") : join(argusHome, "toolkit.json")),
     ),
     projectToolkit: resolve(env.ARGUS_PROJECT_TOOLKIT || "argus.toolkit.json"),
+    // a replayed /setup must not overwrite the presets real sessions use
+    presetsFile: resolve(
+      env.ARGUS_PRESETS || (fake ? join(runsDir, "presets.fake.json") : join(argusHome, "presets.json")),
+    ),
+    projectPresets: resolve(env.ARGUS_PROJECT_PRESETS || "argus.presets.json"),
     pluginDir: join(REPO_ROOT, "packages/bridge/plugin"),
     webDist: join(REPO_ROOT, "apps/web/dist"),
     firstPrompt,

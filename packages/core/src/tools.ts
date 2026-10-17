@@ -56,6 +56,8 @@ export const FIGURE_TOOL = "mcp__argus__cite_figure";
 export const CAPABILITIES_TOOL = "mcp__argus__list_capabilities";
 /** `/setup`: validates and saves toolkit entries (`{entries}`), after the user approves. */
 export const SAVE_TOOLKIT_TOOL = "mcp__argus__save_toolkit";
+/** `/setup`: validates and saves the team's task presets (`{presets}`), after the user approves. */
+export const SAVE_PRESETS_TOOL = "mcp__argus__save_presets";
 
 export interface ToolInfo {
   role: ToolRole;
@@ -386,6 +388,15 @@ BUILTINS[SAVE_TOOLKIT_TOOL] = {
   label: (i) => {
     const n = arr(i.entries).length;
     return `Save toolkit · ${n} entr${n === 1 ? "y" : "ies"}`;
+  },
+  result: (r) => ({ summary: clip(firstLine(r.text), 90) }),
+};
+BUILTINS[SAVE_PRESETS_TOOL] = {
+  role: "call",
+  kind: "effect",
+  label: (i) => {
+    const n = arr(i.presets).length;
+    return `Save presets · ${n} preset${n === 1 ? "" : "s"}`;
   },
   result: (r) => ({ summary: clip(firstLine(r.text), 90) }),
 };

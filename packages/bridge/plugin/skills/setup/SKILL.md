@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Tailor how the Argus canvas draws your tools. Inspects the MCP servers, connectors and skills you can use and saves a toolkit that gives each one a fitting card, icon, label and summary. Use when the user runs /setup or asks to make the canvas show their tools better.
+description: Tailor how the Argus canvas draws your tools and your team's work. Inspects the MCP servers, connectors and skills you can use and saves a toolkit that gives each one a fitting card, icon, label and summary; on request, saves task presets for the kinds of work the team does often. Use when the user runs /setup, asks to make the canvas show their tools better, or asks for presets.
 ---
 
 # Set up the Argus toolkit
@@ -40,5 +40,34 @@ Entries are data, not code: placeholders are only `{input.<path>}` and `{result.
   { "match": "mcp__linear__*", "kind": "resource", "icon": "ticket", "label": "Linear · {input.query}", "readOnly": true },
   { "match": "mcp__linear__create_issue", "kind": "effect", "icon": "ticket", "label": "New issue · {input.title}", "summary": "{result.identifier}", "links": { "urls": ["result.url"] } },
   { "match": "skill:pdf", "kind": "integration", "icon": "doc", "label": "PDF tools" }
+]
+```
+
+## Task presets (only when the user asks)
+
+A preset is a starting point for a kind of task the team does often: `begin_task {preset}` brings its outline and suggests the views that usually carry that work. Six are built in (research, financials, diligence, sourcing, memo, email); `list_capabilities` returns them under `presets.builtIn`, the team's own under `presets.team`, and the rules under `presets.rules`. Write presets only when the user asks for them ("add a preset for our IC memos", "/setup presets"), then:
+
+1. Ask what the kind of work produces and how they judge it, unless they already said.
+2. Write each preset: an `id` (reuse a built-in id only to change the built-in for the team), a `title`, `use` (when to pick it), an `outline` of 3-8 steps, `bottomLine` (what the conclusion should say, with an example), `verdict` (true if it ends in go / hold / no-go), 2-4 `panels` with exactly one `lead`, and up to two `tips`.
+3. A `present_view` panel needs an `example` (`intent`, `fields`, a few `rows`) and the `mark` it must draw as; the save is refused if the chooser draws the example differently, so build the example for that mark (two numbers per row for `point`, ordered narrowing stages for `funnel`, start, steps and end for `waterfall`). Other panels need `fill`: what goes in the object.
+4. Call `mcp__argus__save_presets` once. The user reviews them first.
+
+```json
+[
+  {
+    "id": "ic-memo",
+    "title": "IC memo",
+    "use": "The memo we take to investment committee.",
+    "outline": ["Thesis", "Market", "Returns", "Risks", "Ask"],
+    "bottomLine": "The ask and the expected return, e.g. 'Invest $40M for a 3.1x base case'.",
+    "verdict": true,
+    "panels": [
+      { "name": "Returns", "lead": true, "tool": "present_view", "why": "Downside, base and upside.", "mark": "bar",
+        "example": { "intent": "compare", "fields": [ { "name": "case", "type": "nominal" }, { "name": "moic", "type": "quantitative", "unit": "x" } ],
+                     "rows": [ { "case": "Downside", "moic": 1.4 }, { "case": "Base", "moic": 3.1 }, { "case": "Upside", "moic": 4.5 } ] } },
+      { "name": "Risks", "tool": "present_findings", "why": "What breaks the case.", "fill": "one item per risk: severity, area, statement." }
+    ],
+    "tips": ["Put the ask in the bottom line from the start."]
+  }
 ]
 ```
