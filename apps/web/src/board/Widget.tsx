@@ -2,7 +2,9 @@
 // input (the request itself, answerable here), review (its answer and output graphic), active (the step it is
 // on), idle (just its output graphic and name), empty (its name and role).
 // An agent with a deliverable shows it in fixed regions instead of text: what it is producing, the bottom line,
-// its lead view, and its steps as a progress bar, with what changed since you last looked marked.
+// its lead view, and its steps as a progress bar, with what changed since you last looked marked. A wide widget
+// puts the lead view beside the text, so it stays short enough for the next widget to show above the fold
+// (the glance eval, scripts/glance, measures this); the step list shows only while there is no view yet.
 
 import type { BoardWidget } from "@argus/core";
 import { type CSSProperties, useLayoutEffect, useRef } from "react";
@@ -25,8 +27,11 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
   const lead = w.answer ? splitLead(withoutCitations(w.answer)).lead : "";
   const d = w.deliverable;
   const done = w.attention === "review" || w.attention === "idle";
-  // the step list is the shape until there is a view to show, and stays on large widgets
-  const steps = d && d.steps.length > 0 && w.attention !== "input" && (w.size === "l" || !w.visual);
+  // the step list is the deliverable's shape until there is a view; after that, and once it is done, the progress
+  // bar says the same in one line
+  const steps = d && d.steps.length > 0 && w.attention === "active" && !w.visual;
+  // the lead view shows on every widget with a deliverable, a request to you included
+  const side = d && w.visual;
   return (
     <article
       ref={ref}
@@ -63,41 +68,44 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
         )}
       </header>
 
-      {w.size !== "s" && d ? (
-        <p className="widget-producing" title={w.prompt}>
-          {d.title}
-          {d.others > 0 && <span className="widget-others"> · +{d.others} more</span>}
-        </p>
-      ) : (
-        w.size !== "s" && w.prompt && <p className="widget-prompt">{w.prompt}</p>
-      )}
+      <div className={`widget-split${side ? " has-side" : ""}`}>
+        <div className="widget-main">
+          {w.size !== "s" && d ? (
+            <p className="widget-producing" title={w.prompt}>
+              {d.title}
+              {d.others > 0 && <span className="widget-others"> · +{d.others} more</span>}
+            </p>
+          ) : (
+            w.size !== "s" && w.prompt && <p className="widget-prompt">{w.prompt}</p>
+          )}
 
-      {d?.bottom && <BottomLine bottom={d.bottom} fresh={d.bottom.fresh} />}
+          {d?.bottom && <BottomLine bottom={d.bottom} fresh={d.bottom.fresh} />}
 
-      {(w.size !== "s" || w.attention === "empty") && !(d?.bottom && done) && (
-        <p className="widget-headline">
-          {w.headline}
-          {ago && <span className="widget-ago">{w.attention === "active" ? ago : `${ago} ago`}</span>}
-        </p>
-      )}
-      {w.attention === "active" && <div className="stage-progress" aria-hidden="true" />}
-      {w.detail && w.attention !== "idle" && <p className="widget-detail">{w.detail}</p>}
+          {(w.size !== "s" || w.attention === "empty") && !(d?.bottom && done) && (
+            <p className="widget-headline">
+              {w.headline}
+              {ago && <span className="widget-ago">{w.attention === "active" ? ago : `${ago} ago`}</span>}
+            </p>
+          )}
+          {w.attention === "active" && <div className="stage-progress" aria-hidden="true" />}
+          {w.detail && w.attention !== "idle" && <p className="widget-detail">{w.detail}</p>}
 
-      {w.attention === "input" && w.control && (
-        // above the widget's hit area, so its buttons answer instead of opening the agent
-        <div className="widget-control">
-          <ControlCard control={w.control} />
+          {w.attention === "input" && w.control && (
+            // above the widget's hit area, so its buttons answer instead of opening the agent
+            <div className="widget-control">
+              <ControlCard control={w.control} />
+            </div>
+          )}
+
+          {d && <ProgressBar steps={d.steps} progress={d.progress} />}
+          {steps && d && <StepList steps={d.steps} max={w.size === "l" ? 8 : 5} />}
         </div>
-      )}
-
-      {d && <ProgressBar steps={d.steps} progress={d.progress} />}
-
-      {d && w.visual && w.attention !== "input" && (
-        <div className="widget-visual">
-          <FitVisual item={w.visual} />
-        </div>
-      )}
-      {steps && d && <StepList steps={d.steps} max={w.size === "l" ? 8 : 5} />}
+        {side && w.visual && (
+          <div className="widget-visual widget-side">
+            <FitVisual item={w.visual} />
+          </div>
+        )}
+      </div>
 
       {!d && w.attention === "active" && w.stage && w.stage.kind !== "answer" && w.stage.kind !== "control" && (
         <div className="widget-stage">

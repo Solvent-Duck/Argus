@@ -772,7 +772,7 @@ const board5: Board = {
       sources: [src(SNF, "SNF occupancy data", "Occupancy recovered to 83% from a 74% low in 2021.")],
       thoughts: ["Occupancy has recovered most of the way."],
       title: "Skilled nursing occupancy",
-      outline: ["National trend", "By region", "Outlook"],
+      outline: ["National trend", "By region", "Outlook", "Write-up"],
       steps: { "National trend": "done", "By region": "doing" },
       bottom: { line: "Occupancy recovered to 83% from a 74% low in 2021" },
       present: [

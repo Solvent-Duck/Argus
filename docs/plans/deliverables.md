@@ -257,7 +257,19 @@ The harness is built on hand-written fixtures rather than real agent runs: `scri
 - The steps and bottom line carry almost all of the state questions (recommendation, progress, blocked, the key fact): 100% on each, against 50-80% for text only.
 - Views add what only a chart shows: chart questions go from 0% to 59% (53% at half size).
 - All seven chart misses with views were layout, not legibility. Four lead views were below the fold: finished widgets stack a full-width view and a step list, so the third widget in a column starts near the bottom of the window. Three were on agents waiting on you, whose widget hides its lead view. Half size cost one more: an email subject.
-- So the layout to change is the Board's, not the charts': drop the step list once a deliverable has a view or is finished (the progress bar already says it), keep finished widgets compact, and show the lead view on a widget that is waiting on you. Rerun after each change; the chart row should move toward 100% with the others holding.
+- So the layout to change is the Board's, not the charts'.
+
+**Third run, after the Board layout change (2026-10-17):** a wide widget now puts its lead view beside the text instead of below it, a widget waiting on you shows its lead view too, and the step list shows only while an agent is working without a view (otherwise the progress bar says it in one line). The bottom line may run to three lines on the Board. One task (b5's Researcher, 1 of 3 steps done) sat on the line between "just started" and "about halfway"; it now has four steps, and `build.ts` refuses a task within 5 points of a progress boundary. $0.84.
+
+| | Full size | Half size |
+|---|---|---|
+| Text only | 45% (33/73) | 45% (33/73) |
+| Steps and bottom line | 77% (56/73) | 77% (56/73) |
+| With views | 100% (73/73) | 99% (72/73) |
+
+- Chart questions with views went from 59% to 100% (94% at half size): every lead view now fits above the fold, and the agents waiting on you show theirs.
+- The one miss left is an email subject in small type at half size.
+- At 100% the eval is saturated again. Harder Boards would tell layouts apart from here: more agents than fit on one screen, longer outlines, several views per deliverable, and the timed human version.
 
 ## Phases
 

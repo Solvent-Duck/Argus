@@ -244,6 +244,9 @@ export function progressOf(a: TaskSpec): string {
   if (a.state === "done") return "Finished";
   const done = Object.values(a.steps).filter((v) => statusOf(v) === "done").length;
   const r = done / a.outline.length;
+  // keep tasks clear of the boundaries: a third of the way is not obviously either side
+  if (Math.abs(r - 0.35) < 0.05 || Math.abs(r - 0.7) < 0.05)
+    throw new Error(`${a.id}: ${done} of ${a.outline.length} steps done is too close to a progress boundary`);
   return r < 0.35 ? "Just started" : r < 0.7 ? "About halfway" : "Nearly done";
 }
 

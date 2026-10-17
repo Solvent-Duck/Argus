@@ -226,6 +226,31 @@
 .widget.l .dl-bottom {
   font-size: 17px;
 }
+/* the full conclusion matters more on the Board than on the canvas card */
+.widget .dl-line {
+  -webkit-line-clamp: 3;
+}
+/* text on one side, the lead view on the other, when the widget is wide; stacked otherwise */
+.widget-split {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.widget-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+@container board (min-width: 600px) {
+  .widget.l .widget-split.has-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
+}
 .widget-delta {
   flex: none;
   padding: 2px 8px;

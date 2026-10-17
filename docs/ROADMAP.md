@@ -77,7 +77,8 @@ Every task gets a work product with a visual shape that fills in as the agent wo
 - [x] P2: objects: `entity` (chips with a fit score), `finding` (severity with status colour and glyph), `message` (envelope with the ask), keyed list merges, the envelope on a matching send's permission card, "+N findings, M critical" since you looked
   - [ ] the same pattern for other effects with an object behind them (a CRM update shows the entity before and after)
 - [x] P3: glance eval on fixtures (`npm run eval:glance`): text only 45%, steps and bottom line 77%, with views 89%; every chart miss was layout (below the fold, or hidden on widgets waiting on you)
-  - [ ] Board layout from the eval: no step list once there is a view, compact finished widgets, lead view on waiting widgets; then rerun
+  - [x] Board layout from the eval: lead view beside the text on wide widgets and on widgets waiting on you, step list only while there is no view; with views now 100% (chart questions 59% → 100%)
+  - [ ] Harder Boards: more agents than fit on screen, several views per deliverable, the timed human version
 - [ ] P4: `point`, `area`, `waterfall`, `funnel`, `timeline`, `facet`; unmet-intent report
 - [ ] P5: presets as data (research, financials, diligence, sourcing, memo, email)
 - [ ] P6: toolkit `produces` mappings for integrations
