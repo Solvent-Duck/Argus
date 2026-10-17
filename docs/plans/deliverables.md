@@ -287,6 +287,15 @@ The harness is built on hand-written fixtures rather than real agent runs: `scri
 - The deliverable records its preset; the canvas card's kicker and the Board widget's title line show its name ("Diligence"). The compact idle widget leaves it out, like the rest of the title line.
 - Differences from the plan: no `argus/presets` event, since presets live in code and the guidance an agent saw is in its recording as the tool result; no per-agent default preset on `AgentProfile` yet.
 
+### Phase 6: tool mappings (2026-10-17)
+
+- A toolkit entry's optional `produces` turns an integration call's result into a `message`, an `entities` list, a `findings` list or a `view`. It is data: paths into the call's input and result (and, per list item, `item.…`), templates over them, and fixed choices; the schema refuses any path outside the call.
+- `produce` builds the input the agent's own `present_*` tool would take, so produced objects go through the same validation, merging (a fixed list `id` gathers every CRM search into one shortlist) and chooser (a spreadsheet's rows become whatever chart fits). Values cite the call as `tool:<id>`, which provenance counts as computed.
+- Practicalities: recipients may be strings or `{email}`/`{address}` objects; a draft without a subject falls back to its ask; tracker priorities (P0, blocker, major, minor…) map onto the five severities; fits given as 0-1 become 0-100; numbers written as text ("1,200", "$42", "8.5%") are read as numbers for quantitative fields; anything else there becomes a gap.
+- The produced visual joins the turn's deliverable like any other, and the call card reads "On the Board: <title>" instead of raw JSON when the entry has no summary of its own.
+- `/setup` writes `produces` for email, CRM and sourcing, tracker and spreadsheet tools (one example each in the skill), and `list_capabilities` lists the rules.
+- Not done: re-running mappings over earlier calls when a toolkit arrives mid-session (the adapter keeps their clipped results, so it is possible); mapping a call into an existing view's rows rather than replacing it.
+
 ## Phases
 
 Each phase ships on its own and leaves the Board better than before.

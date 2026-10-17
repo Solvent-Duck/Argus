@@ -477,7 +477,7 @@ export function describeResult(
 }
 
 /** MCP tools usually return JSON as text; templates read it like a structured result. */
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   const t = text.trim();
   if (!t.startsWith("{") && !t.startsWith("[")) return undefined;
   try {

@@ -8,6 +8,7 @@ export * from "./events.ts";
 export * from "./jsonl.ts";
 export * from "./objects.ts";
 export * from "./presets.ts";
+export * from "./produces.ts";
 export * from "./scene.ts";
 export * from "./spatial.ts";
 export * from "./stages.ts";

@@ -24,8 +24,14 @@ The user is watching your work on the Argus canvas. Tools Argus has no built-in 
 - `summary`: what the result says in a few words, from fields the result really has: `{result.identifier} · {result.state}`. Leave it out if you cannot tell the result's shape; the canvas then shows the first line of the result.
 - `links.urls` / `links.files`: paths to a URL or file path in the input or result (`result.url`, `input.file_path`), so the canvas can connect the call to what it points at.
 - `readOnly`: true for tools that never change anything.
+- `produces`: only for tools whose result *is* a piece of work product, so it shows on the Board without you restating it. Leave it out for everything else.
+  - Email or message drafts and sends: `{ "object": "message", "to": "input.to", "subject": "{input.subject}", "ask": "{input.subject}", "body": "input.body", "status": "draft" }`. Use `status: "needs-approval"` for a tool that drafts for someone to send, and `"sent"` for one that sends. Give `id` a template like `{result.id}` when the service returns a draft id, so a revised draft replaces its envelope.
+  - People or company searches (CRM, sourcing databases, enrichment): `{ "object": "entities", "id": "crm-companies", "title": "CRM · {input.query}", "items": "result.companies", "item": { "id": "{item.domain}", "name": "{item.name}", "subtitle": "{item.industry} · {item.city}", "attributes": { "Revenue": "item.revenue", "Employees": "item.employees" } } }`. A fixed `id` gathers every search into one list.
+  - Issue trackers, audit or scan results: `{ "object": "findings", "title": "{input.project} issues", "items": "result.issues", "item": { "severity": "item.priority", "statement": "{item.title}", "area": "{item.component}" } }`. Severity words like P0, blocker, major or minor are mapped for you.
+  - Spreadsheets and tables of numbers: `{ "object": "view", "title": "{input.range}", "intent": "compare", "rows": "result.rows", "fields": [ { "name": "region", "type": "nominal", "value": "item[0]" }, { "name": "revenue", "type": "quantitative", "unit": "$M", "value": "item[1]" } ] }`. The chart is chosen for you from the fields and intent.
+  Only map fields the result really has (from the tool's description or output schema). If you cannot tell the result's shape, leave `produces` out.
 
-Entries are data, not code: placeholders are only `{input.<path>}` and `{result.<path>}`, with `.field` and `[0]` steps.
+Entries are data, not code: placeholders are only `{input.<path>}` and `{result.<path>}` (and `{item.<path>}` inside a `produces` item), with `.field` and `[0]` steps.
 
 ## Example
 

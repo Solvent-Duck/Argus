@@ -34,6 +34,7 @@ import {
   objectKindOfTool,
   parseObject,
 } from "./objects.ts";
+import { produce } from "./produces.ts";
 import { axesIn, clip, domainOf, figuresIn, stripMarkers, textOf } from "./text.ts";
 import type { ToolkitEntry } from "./toolkit.ts";
 import {
@@ -44,7 +45,9 @@ import {
   describeTool,
   FIGURE_TOOL,
   liteInput,
+  parseJson,
   type ToolInfo,
+  toolkitEntryFor,
 } from "./tools.ts";
 import { VIEW_TOOL } from "./view.ts";
 import { parseVisual, refsOf, type Visual, visualKindOfTool } from "./visual.ts";
@@ -866,6 +869,28 @@ function markSent(S: RunState, id: string, t: number): void {
     }
 }
 
+/**
+ * Folds what a toolkit entry's `produces` makes of a call into the canvas, through the same checks as the agent's own
+ * present_* calls. Returns the title of what it put there.
+ */
+function produceFrom(
+  S: RunState,
+  tool: ToolRef,
+  raw: { text: string; structured: unknown },
+  callId: string,
+  t: number,
+): string | null {
+  const entry = toolkitEntryFor(tool.name, tool.input, S.toolkit);
+  if (!entry?.produces) return null;
+  const made = produce(entry.produces, { input: tool.input, result: raw.structured ?? parseJson(raw.text) }, callId);
+  if (!made) return null;
+  const kind = objectKindOfTool(made.tool);
+  const parsed = kind ? parseObject(kind, made.input, t) : chooseView(made.input);
+  if (!parsed.ok) return null;
+  showVisual(S, parsed.visual, t, tool.turn);
+  return parsed.visual.title;
+}
+
 function applyTask(S: RunState, op: TaskOp, t: number, turn: number): void {
   const d =
     op.op === "begin"
@@ -1021,6 +1046,9 @@ function onToolResult(
   const failed = !!b.is_error;
   const raw = { text: textOf(b.content), structured, isError: failed };
   const r = describeResult(tool.name, tool.input, raw, tool.info, S.toolkit);
+  // an integration whose toolkit entry says its result is a deliverable object or view puts that on the Board too
+  const produced =
+    !failed && (tool.kind === "work" || tool.kind === "source") ? produceFrom(S, tool, raw, b.tool_use_id, t) : null;
   if (tool.kind === "work" && (tool.info.kind === "integration" || tool.info.server || tool.name === "Skill"))
     tool.result = keepResult(raw);
   const sent = S.sends.get(b.tool_use_id);
@@ -1067,7 +1095,8 @@ function onToolResult(
     const w = S.workById.get(tool.ref);
     if (!w) return;
     w.status = failed ? "failed" : "done";
-    w.out = r.summary;
+    // a result that went onto the Board says so, rather than showing its raw JSON
+    w.out = produced && /^[[{]/.test(r.summary) ? `On the Board: ${produced}` : r.summary;
     w.doneT = t;
     delete w.elapsedS;
     if (r.extra) w.extra = keepAnswers(w.extra, r.extra);

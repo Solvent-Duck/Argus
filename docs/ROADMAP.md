@@ -81,7 +81,8 @@ Every task gets a work product with a visual shape that fills in as the agent wo
   - [ ] Harder Boards: more agents than fit on screen, several views per deliverable, the timed human version
 - [x] P4: `point`, `waterfall`, `funnel`, `timeline`, `facet` (small multiples) through `present_view` (`area` came with P1); `scripts/unmet-report.ts`
 - [x] P5: presets as data (research, financials, diligence, sourcing, memo, email): `begin_task`'s `preset` brings an outline and returns suggested views, each checked against the chooser
-- [ ] P6: toolkit `produces` mappings for integrations
+- [x] P6: toolkit `produces` mappings: integration results become messages, entity lists, findings or views on the Board, written by `/setup`
+  - [ ] Re-produce earlier calls when a new toolkit arrives (today only calls that finish after it)
 - [ ] P7: distiller for text-only turns
 - [ ] P8: user presets (`argus.presets.json`)
 

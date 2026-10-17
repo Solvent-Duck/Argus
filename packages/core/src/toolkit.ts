@@ -5,6 +5,10 @@
 // the call's input and result. Nothing in an entry is ever evaluated as code.
 
 import { z } from "zod";
+import { getPath } from "./paths.ts";
+import { producesSchema } from "./produces.ts";
+
+export { getPath, renderTemplate } from "./paths.ts";
 
 /** Icons a toolkit entry may name. The web app has one glyph for each. */
 export const TOOLKIT_ICONS = [
@@ -66,6 +70,8 @@ export const toolkitEntrySchema = z
       .object({ urls: z.array(pathSchema).max(4).default([]), files: z.array(pathSchema).max(4).default([]) })
       .optional(),
     readOnly: z.boolean().optional(),
+    /** the deliverable object or view the call's result stands for (produces.ts) */
+    produces: producesSchema.optional(),
   })
   .strict();
 
@@ -116,37 +122,6 @@ export function mergeToolkits(...lists: readonly (readonly ToolkitEntry[])[]): T
   const out = new Map<string, ToolkitEntry>();
   for (const list of lists) for (const e of list) out.set(e.match, e);
   return [...out.values()];
-}
-
-/** Reads `input.a.b[0]` style paths from `{input, result}`. */
-export function getPath(root: { input?: unknown; result?: unknown }, path: string): unknown {
-  let cur: unknown = root;
-  for (const m of path.matchAll(/[A-Za-z0-9_-]+|\[(\d+)\]/g)) {
-    if (cur === null || typeof cur !== "object") return undefined;
-    const key = m[1] !== undefined ? Number(m[1]) : m[0];
-    cur = (cur as Record<string | number, unknown>)[key];
-  }
-  return cur;
-}
-
-const asText = (v: unknown): string =>
-  v === undefined || v === null
-    ? ""
-    : typeof v === "string"
-      ? v
-      : typeof v === "number" || typeof v === "boolean"
-        ? String(v)
-        : Array.isArray(v)
-          ? `${v.length} items`
-          : "";
-
-/** Fills a template's placeholders. Missing values render empty and the result is trimmed. */
-export function renderTemplate(tpl: string, root: { input?: unknown; result?: unknown }): string {
-  return tpl
-    .replace(/\{([^}]*)\}/g, (_, p: string) => asText(getPath(root, p.trim())))
-    .replace(/\s+/g, " ")
-    .replace(/^[\s·:|-]+|[\s·:|-]+$/g, "")
-    .trim();
 }
 
 /** URLs and files a call points at, by the entry's link paths. */

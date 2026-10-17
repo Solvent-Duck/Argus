@@ -739,6 +739,8 @@ export class Workspace {
             match: "exact tool name, mcp__<server>__* glob, or skill:<name>",
             templates: "text with {input.<path>} or {result.<path>} placeholders, at most 160 characters",
             links: "paths like result.url or input.file_path that hold URLs or file paths",
+            produces:
+              "optional: what the call's result is on the Board. object message (to, subject, ask, body, status), entities (a list: items path, item.name, item.fit…), findings (items path, item.severity, item.statement) or view (rows path, intent, fields each with a value path like item.revenue). Paths start input., result. or, per list item, item.",
           },
         };
       },
