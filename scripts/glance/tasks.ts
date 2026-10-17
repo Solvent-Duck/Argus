@@ -45,7 +45,15 @@ export interface TaskSpec {
   /** the agent's current recommendation, when the task calls for one */
   verdict?: Verdict;
   /** one fact a reader should get from the Board: the right answer and three wrong ones */
-  fact: { q: string; a: string; wrong: [string, string, string] };
+  fact: Fact;
+  /** a fact only the lead view shows (not the steps, bottom line, thoughts or answer), to test reading the chart */
+  chart?: Fact;
+}
+
+export interface Fact {
+  q: string;
+  a: string;
+  wrong: [string, string, string];
 }
 
 export interface Board {
@@ -788,4 +796,99 @@ const board5: Board = {
   ],
 };
 
-export const BOARDS: Board[] = [board1, board2, board3, board4, board5];
+// Chart-reading questions, by board and agent. Each answer is on the agent's lead view and nowhere else it says.
+const CHARTS: Record<string, Fact> = {
+  "b1.analyst": {
+    q: "In Analyst's status matrix, which workstream has a red cell?",
+    a: "Commercial",
+    wrong: ["Financial", "Regulatory", "Team"],
+  },
+  "b1.sourcer": {
+    q: "Which company ranks second on Sourcer's fit chart?",
+    a: "Pinecrest Recovery",
+    wrong: ["Harbor Behavioral", "Lumen Minds", "Bayview Counseling"],
+  },
+  "b1.researcher": {
+    q: "About what share of employers covered GLP-1s in 2024, per Researcher's chart?",
+    a: "36%",
+    wrong: ["25%", "44%", "60%"],
+  },
+  "b1.writer": {
+    q: "What deadline does Writer's email give?",
+    a: "Fri Oct 23",
+    wrong: ["Mon Oct 19", "Fri Oct 30", "No deadline"],
+  },
+  "b2.analyst": {
+    q: "About what was CareBridge's revenue in Q3 2025, per Analyst's chart?",
+    a: "$43M",
+    wrong: ["$48M", "$30M", "$60M"],
+  },
+  "b2.reviewer": {
+    q: "How many findings has Reviewer logged on MedFlow?",
+    a: "2",
+    wrong: ["1", "4", "6"],
+  },
+  "b2.researcher": {
+    q: "About how big was the home health market in 2022, per Researcher's chart?",
+    a: "$107B",
+    wrong: ["$146B", "$60B", "$200B"],
+  },
+  "b3.analyst": {
+    q: "In Analyst's Sunrise matrix, which cell is not green?",
+    a: "Commercial margin",
+    wrong: ["Financial growth", "Team margin", "Integration growth"],
+  },
+  "b3.writer": {
+    q: "What is the subject of Writer's draft?",
+    a: "Fund III: Q3 2026 update",
+    wrong: ["Q3 portfolio review", "Fund II: annual letter", "Two exits this quarter"],
+  },
+  "b3.researcher": {
+    q: "What severity does Researcher give the telehealth change?",
+    a: "Info",
+    wrong: ["Critical", "High", "Medium"],
+  },
+  "b3.reviewer": {
+    q: "What share of PharmaLink's forecast is PL-114?",
+    a: "12%",
+    wrong: ["80%", "8%", "30%"],
+  },
+  "b4.sourcer": {
+    q: "Which operator ranks second on Sourcer's shortlist?",
+    a: "CityCare Express",
+    wrong: ["QuickMed Partners", "NorthStar Urgent", "Prairie Clinics"],
+  },
+  "b4.reviewer": {
+    q: "What severity does Reviewer give the working-capital finding?",
+    a: "Low",
+    wrong: ["Critical", "High", "Medium"],
+  },
+  "b5.analyst": {
+    q: "About how many scans did ClearPath do in 2022, per Analyst's chart?",
+    a: "41k",
+    wrong: ["71k", "20k", "100k"],
+  },
+  "b5.writer": {
+    q: "Who is Writer's email addressed to?",
+    a: "jlee@bank.example",
+    wrong: ["jordan@meridian.example", "deals@fund.example", "ib@bank.example"],
+  },
+  "b5.sourcer": {
+    q: "Which practice ranks second in Sourcer's oncology search?",
+    a: "Granite Cancer Care",
+    wrong: ["Hudson Oncology", "Bay State Hematology", "Keystone Oncology"],
+  },
+  "b5.researcher": {
+    q: "Which way did occupancy move from 2020 to 2021, per Researcher's chart?",
+    a: "Fell",
+    wrong: ["Rose", "Stayed flat", "Doubled"],
+  },
+};
+
+export const BOARDS: Board[] = [board1, board2, board3, board4, board5].map((b) => ({
+  ...b,
+  agents: b.agents.map((a) => {
+    const chart = CHARTS[`${b.id}.${a.id}`];
+    return chart ? { ...a, chart } : a;
+  }),
+}));

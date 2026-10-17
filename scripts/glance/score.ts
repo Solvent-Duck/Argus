@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { CONDITIONS, type Condition, type Question } from "./build.ts";
+import { CONDITION_LABEL, CONDITIONS, type Condition, type Question } from "./build.ts";
 
 const RESOLUTIONS = ["full", "glance"] as const;
 type Resolution = (typeof RESOLUTIONS)[number];
@@ -100,7 +100,7 @@ function report(graded: Graded[], model: string, costUsd: number, dry: boolean):
   const lines = [
     "# Glance eval",
     "",
-    `${dry ? "Dry run, no model called" : `Model: \`${model}\``}. ${new Set(graded.map((g) => g.board)).size} Boards, ${graded.length / 4} questions each way. Cost: $${costUsd.toFixed(2)}.`,
+    `${dry ? "Dry run, no model called" : `Model: \`${model}\``}. ${new Set(graded.map((g) => g.board)).size} Boards, ${graded.length / (CONDITIONS.length * RESOLUTIONS.length)} questions, each asked of all ${CONDITIONS.length * RESOLUTIONS.length} versions of its Board. Cost: $${costUsd.toFixed(2)}.`,
     "",
     "Each Board is photographed as it fits a 1440×1000 window (what is below the fold is not seen), at full size and at half size (small text blurs).",
     "",
@@ -110,12 +110,12 @@ function report(graded: Graded[], model: string, costUsd: number, dry: boolean):
     "|---|---|---|",
     ...CONDITIONS.map(
       (c) =>
-        `| ${c === "deliverable" ? "With deliverables" : "Text only"} | ${cell((g) => g.condition === c && g.resolution === "full")} | ${cell((g) => g.condition === c && g.resolution === "glance")} |`,
+        `| ${CONDITION_LABEL[c]} | ${cell((g) => g.condition === c && g.resolution === "full")} | ${cell((g) => g.condition === c && g.resolution === "glance")} |`,
     ),
     "",
     "## By question",
     "",
-    `| Question | ${CONDITIONS.flatMap((c) => RESOLUTIONS.map((r) => `${c === "deliverable" ? "Deliverables" : "Text"}, ${r === "full" ? "full" : "half"}`)).join(" | ")} |`,
+    `| Question | ${CONDITIONS.flatMap((c) => RESOLUTIONS.map((r) => `${CONDITION_LABEL[c]}, ${r === "full" ? "full" : "half"}`)).join(" | ")} |`,
     `|---|${CONDITIONS.flatMap(() => RESOLUTIONS.map(() => "---")).join("|")}|`,
     ...kinds.map(
       (k) =>
@@ -128,7 +128,7 @@ function report(graded: Graded[], model: string, costUsd: number, dry: boolean):
     "|---|---|---|",
     ...CONDITIONS.map(
       (c) =>
-        `| ${c === "deliverable" ? "With deliverables" : "Text only"} | ${RESOLUTIONS.map((r) => {
+        `| ${CONDITION_LABEL[c]} | ${RESOLUTIONS.map((r) => {
           const xs = graded.filter((g) => g.condition === c && g.resolution === r);
           return pct(xs.filter((g) => g.choice === "Not shown").length, xs.length);
         }).join(" | ")} |`,

@@ -76,7 +76,8 @@ Every task gets a work product with a visual shape that fills in as the agent wo
   - [ ] glyph size (territory headers, low zoom); deliverable in Glance and in the chat answer
 - [x] P2: objects: `entity` (chips with a fit score), `finding` (severity with status colour and glyph), `message` (envelope with the ask), keyed list merges, the envelope on a matching send's permission card, "+N findings, M critical" since you looked
   - [ ] the same pattern for other effects with an object behind them (a CRM update shows the entity before and after)
-- [~] P3: glance eval on fixtures (`npm run eval:glance`): deliverables 100% vs. text only 59% on the first run; still to add a no-views condition and chart-reading questions to tell layouts apart
+- [x] P3: glance eval on fixtures (`npm run eval:glance`): text only 45%, steps and bottom line 77%, with views 89%; every chart miss was layout (below the fold, or hidden on widgets waiting on you)
+  - [ ] Board layout from the eval: no step list once there is a view, compact finished widgets, lead view on waiting widgets; then rerun
 - [ ] P4: `point`, `area`, `waterfall`, `funnel`, `timeline`, `facet`; unmet-intent report
 - [ ] P5: presets as data (research, financials, diligence, sourcing, memo, email)
 - [ ] P6: toolkit `produces` mappings for integrations

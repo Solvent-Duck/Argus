@@ -1,5 +1,6 @@
-// Builds the glance eval's inputs from tasks.ts: for each Board, a multi-agent recording with deliverables and one
-// without (the same work, text only), plus the questions a reader should answer from the Board and their answers.
+// Builds the glance eval's inputs from tasks.ts: for each Board, three multi-agent recordings of the same work (text
+// only; a deliverable with its steps and bottom line but no views; the full deliverable with views and objects), plus
+// the questions a reader should answer from the Board and their answers.
 // Every recording is replayed through @argus/core before it is written, to check each agent ends in the state its
 // task says (done, working or waiting) and, with deliverables, that every view and object was accepted.
 // Run with `node scripts/glance/build.ts [out dir]` (default eval-results/glance/inputs).
@@ -9,8 +10,13 @@ import { join, resolve } from "node:path";
 import { apply, freshState } from "@argus/core";
 import { BOARDS, type Board, type StepStatus, type TaskSpec } from "./tasks.ts";
 
-export type Condition = "text" | "deliverable";
-export const CONDITIONS: Condition[] = ["text", "deliverable"];
+export type Condition = "text" | "outline" | "deliverable";
+export const CONDITIONS: Condition[] = ["text", "outline", "deliverable"];
+export const CONDITION_LABEL: Record<Condition, string> = {
+  text: "Text only",
+  outline: "Steps and bottom line",
+  deliverable: "With views",
+};
 
 type Ev = Record<string, unknown>;
 /** The Board is photographed at the end of the recording. */
@@ -18,7 +24,7 @@ export const END = 60_000;
 
 export interface Question {
   id: string;
-  kind: "needs-you" | "blocked" | "verdict" | "progress" | "fact";
+  kind: "needs-you" | "blocked" | "verdict" | "progress" | "fact" | "chart";
   agent?: string;
   text: string;
   options: string[];
@@ -57,7 +63,8 @@ export function recording(board: Board, cond: Condition): Ev[] {
 
 function agentEvents(a: TaskSpec, index: number, cond: Condition): Ev[] {
   const out: Ev[] = [];
-  const D = cond === "deliverable";
+  const D = cond !== "text";
+  const views = cond === "deliverable";
   let msg = 0;
   let tool = 0;
   const tag = <T extends Ev>(e: T): T => ({ ...e, agent: a.id });
@@ -145,7 +152,7 @@ function agentEvents(a: TaskSpec, index: number, cond: Condition): Ev[] {
       step();
       argus(t, "update_task", { id: a.id, steps: { [doing]: "doing" } });
     }
-    for (const p of a.present) {
+    for (const p of views ? a.present : []) {
       step();
       argus(t, p.tool, { ...p.input, deliverable: a.id });
     }
@@ -156,7 +163,7 @@ function agentEvents(a: TaskSpec, index: number, cond: Condition): Ev[] {
         Object.entries(a.steps).map(([k, v]) => [k, typeof v === "string" ? v : { status: v.status, note: v.note }]),
       ),
       ...(a.bottom ? { bottom_line: a.bottom } : {}),
-      ...(a.lead ? { lead: a.lead } : {}),
+      ...(views && a.lead ? { lead: a.lead } : {}),
     });
   }
   if (t >= stop - 3_000) throw new Error(`${a.id}: too many events to fit before ${stop}ms`);
@@ -286,6 +293,16 @@ export function questions(board: Board): Question[] {
       options: [...shuffle([a.fact.a, ...a.fact.wrong], `${board.id}.${a.id}.fact`), NOT_SHOWN],
       answer: a.fact.a,
     });
+    // only the agent's lead view shows the answer: not its steps, bottom line, thoughts or answer
+    if (a.chart)
+      qs.push({
+        id: `${board.id}.${a.id}.chart`,
+        kind: "chart",
+        agent: a.id,
+        text: a.chart.q,
+        options: [...shuffle([a.chart.a, ...a.chart.wrong], `${board.id}.${a.id}.chart`), NOT_SHOWN],
+        answer: a.chart.a,
+      });
   }
   return qs;
 }
@@ -295,6 +312,22 @@ export function questions(board: Board): Question[] {
 /** Replays each agent's events through core and checks it ends where its task says. */
 export function check(board: Board, cond: Condition, events: Ev[]): void {
   for (const a of board.agents) {
+    // a chart question must be answerable from the view alone
+    if (a.chart) {
+      const said = [
+        a.prompt,
+        a.title,
+        ...a.thoughts,
+        a.bottom?.line ?? "",
+        a.answer ?? "",
+        a.ask?.question ?? "",
+        // step names are left out: they name categories (all of them), not the value the view shows
+        ...Object.values(a.steps).map((v) => (typeof v === "string" ? "" : v.note)),
+      ].join("\n");
+      const word = a.chart.a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`(^|\\W)${word}(\\W|$)`, "i").test(said))
+        throw new Error(`${board.id}/${a.id}: the chart answer "${a.chart.a}" also appears in what the agent says`);
+    }
     const S = freshState();
     for (const ev of events) if (ev.agent === a.id) apply(S, ev as never);
     const pending = [...S.controls.values()].some((c) => c.status === "pending");
@@ -305,11 +338,12 @@ export function check(board: Board, cond: Condition, events: Ev[]): void {
           ? pending
           : S.phase !== "done" && !pending && S.turns === 1;
     if (!ok) throw new Error(`${board.id}/${cond}/${a.id}: expected ${a.state}, got phase ${S.phase}`);
-    if (cond === "deliverable") {
+    if (cond !== "text") {
       const d = S.deliverables[0];
       if (!d) throw new Error(`${board.id}/${a.id}: no deliverable`);
-      if (d.panels.length !== a.present.length)
-        throw new Error(`${board.id}/${a.id}: ${d.panels.length} of ${a.present.length} views and objects accepted`);
+      const want = cond === "deliverable" ? a.present.length : 0;
+      if (d.panels.length !== want || S.visuals.length !== want)
+        throw new Error(`${board.id}/${cond}/${a.id}: ${d.panels.length} of ${want} views and objects accepted`);
     } else if (S.deliverables.length || S.visuals.length)
       throw new Error(`${board.id}/${a.id}: text condition has visuals`);
   }

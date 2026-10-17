@@ -244,8 +244,20 @@ The harness is built on hand-written fixtures rather than real agent runs: `scri
 - Every text-only miss was "Not shown", and all were about agents still working or waiting: their recommendation, progress and findings exist only in the deliverable until they answer. For finished agents the text Board did about as well, since the answer says it.
 - Deliverable widgets are taller, so some fall below the fold on a 1000px window, but the bottom line sits at the top of each widget and stayed visible: no question was lost to the fold.
 - Half size changed nothing for the text Board: the model reads small text a person skimming would not. So this measures what the Board shows, not how fast it reads.
-- At 100% the eval no longer tells layouts apart, so it can't yet answer phase 3's question (grammar alone vs. hand-made layouts), nor whether the views add anything over the bottom line and steps. Next: a third condition with deliverables but no views, questions that need the chart (which cell is red, which way a trend runs, who ranks second), and the timed human version.
-- The step list on a finished deliverable repeats the progress bar; worth trimming.
+- At 100% that version could not tell layouts apart, so a third condition and a new kind of question were added.
+
+**Second run (2026-10-17):** a third condition, the deliverable with its steps and bottom line but no views or objects, and 17 chart questions whose answer is only on the agent's lead view (which cell is red, who ranks second, a value read off a line, an email's deadline). `build.ts` checks that no chart answer appears in anything else the agent says. 73 questions, 30 Board versions, $1.12.
+
+| | Full size | Half size |
+|---|---|---|
+| Text only | 45% (33/73) | 45% (33/73) |
+| Steps and bottom line | 77% (56/73) | 77% (56/73) |
+| With views | 89% (65/73) | 88% (64/73) |
+
+- The steps and bottom line carry almost all of the state questions (recommendation, progress, blocked, the key fact): 100% on each, against 50-80% for text only.
+- Views add what only a chart shows: chart questions go from 0% to 59% (53% at half size).
+- All seven chart misses with views were layout, not legibility. Four lead views were below the fold: finished widgets stack a full-width view and a step list, so the third widget in a column starts near the bottom of the window. Three were on agents waiting on you, whose widget hides its lead view. Half size cost one more: an email subject.
+- So the layout to change is the Board's, not the charts': drop the step list once a deliverable has a view or is finished (the progress bar already says it), keep finished widgets compact, and show the lead view on a widget that is waiting on you. Rerun after each change; the chart row should move toward 100% with the others holding.
 
 ## Phases
 
