@@ -34,12 +34,16 @@ Other entry points:
 | `npm run test:e2e` | Browser tests (Playwright) against the production build. Add `PW_CHANNEL=chrome` to use your installed Chrome. |
 | `npm run lint` / `npm run format` | Biome |
 | `npm run ci` | Lint, typecheck, unit tests, build |
+| `npm run eval:glance` | The glance eval: photographs fixture Boards with and without deliverables and asks a model what they show (about 30 turns on your Claude Code login, under $1.50; never in CI). Report in `eval-results/glance/results/` |
+| `node scripts/unmet-report.ts` | What agents wanted to chart but couldn't (`present_view`'s `unmet` notes), grouped and counted across `runs/` and `fixtures/` |
 
 Agents run as researchers, not with your Claude Code CLI defaults: Opus unless you pick another model, the default output style, a research brief in the system prompt, and Claude Code's coding and admin tools (cron, workflows, worktrees, …) hidden. Your MCP servers, connectors, skills and plugins still load.
 
-Bridge flags (after `npm start --`): `--model` (default `opus`, or `ARGUS_MODEL`), `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--runs-dir`, `--max-busy` (how many of a session's agents may work at once, default 4, or `ARGUS_MAX_BUSY`). Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
+Bridge flags (after `npm start --`): `--model` (default `opus`, or `ARGUS_MODEL`), `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--no-distill`, `--distill-model`, `--runs-dir`, `--max-busy` (how many of a session's agents may work at once, default 4, or `ARGUS_MAX_BUSY`). Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
 
 **Source scoring** needs `ANTHROPIC_API_KEY` (see [.env.example](.env.example)). A small model labels where each fetched source stands on each claim the agent weighs and which organization its data really comes from. That fills the tallies on claim cards. Without a key everything else works and the tallies stay empty.
+
+**Deliverables.** Agents declare what they are producing (`begin_task`, often from a preset: research, financials, diligence, sourcing, memo, email, or your team's own in `argus.presets.json`) and keep its steps and bottom line current, so the Board shows each agent's shape, verdict and progress before it answers. Charts come from `present_view`: the agent describes its data and intent, and fixed rules pick the chart (bar, line, area, donut, heatmap, table, scatter, waterfall, funnel, timeline or small multiples). Companies, findings and email drafts have fixed looks. Toolkit entries can map integration results (CRM searches, trackers, spreadsheets, drafts) straight onto the Board, and a turn that ends without a deliverable gets one distilled from its answer, labelled as such. See [docs/plans/deliverables.md](docs/plans/deliverables.md).
 
 The run menu also has a generated **stress test** (10 turns, about 1.3k events) for checking the canvas at scale.
 
