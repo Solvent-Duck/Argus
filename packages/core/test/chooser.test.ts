@@ -67,7 +67,7 @@ describe("parseView", () => {
   it("explains an unknown mark and how to ask for one", () => {
     const r = parseView(spec("flow", [N("a"), Q("b")], [{ a: "x", b: 1 }], { mark: "sankey" }));
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatch(/^mark: must be one of metric, bar, line, area, arc, heatmap, table; .* unmet/);
+    if (!r.ok) expect(r.error).toMatch(/^mark: must be one of metric, bar, .*, facet; .* unmet/);
   });
 
   it("reads the date shapes agents write", () => {
@@ -202,7 +202,7 @@ describe("chooseView: the gallery", () => {
       mark: "bar",
     },
     {
-      name: "a sequence of events is a table in date order",
+      name: "a sequence of events is a timeline",
       input: spec(
         "sequence",
         [T("date"), N("event"), N("owner")],
@@ -212,7 +212,7 @@ describe("chooseView: the gallery", () => {
           { date: "2024-09-30", event: "Close", owner: "Legal" },
         ],
       ),
-      mark: "table",
+      mark: "timeline",
     },
     {
       name: "wide data (one column per year) is grouped bars",

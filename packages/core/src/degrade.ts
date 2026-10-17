@@ -8,7 +8,7 @@ import type { HeatmapVisual, Tone, Visual } from "./visual.ts";
 /** `card`: the canvas, Glance and the Inspector. `tile`: a Board widget's shape slot. */
 export type VisualSize = "card" | "tile";
 
-const TILE = { bars: 6, tableRows: 5, heatRows: 8, entities: 3, findings: 4 } as const;
+const TILE = { bars: 6, tableRows: 5, heatRows: 8, entities: 3, findings: 4, timeline: 6, facet: 6 } as const;
 const TONE_RANK: Record<Tone, number> = { critical: 0, serious: 1, warning: 2, neutral: 3, seq: 3, good: 4 };
 
 const withNote = (note: string | undefined, add: string) => (note ? `${add} · ${note}` : add).slice(0, 240);
@@ -69,6 +69,21 @@ export function degradeVisual(v: Visual, size: VisualSize): Visual {
       if (!v.body && !v.previous) return v;
       const { previous: _, ...rest } = v;
       return { ...rest, body: "" };
+    }
+    case "timeline": {
+      if (v.events.length <= TILE.timeline) return v;
+      // what the agent emphasised, then the latest events, back in date order
+      const idx = v.events.map((_, i) => i);
+      const keep = new Set(
+        [...idx.filter((i) => v.events[i]?.emphasis), ...idx.slice().reverse()].slice(0, TILE.timeline),
+      );
+      return { ...v, events: idx.filter((i) => keep.has(i)).map((i) => v.events[i] as (typeof v.events)[number]) };
+    }
+    case "facet": {
+      if (v.panels.length <= TILE.facet) return v;
+      // panels are ordered largest first; emphasised ones stay
+      const keep = [...v.panels.filter((p) => p.emphasis), ...v.panels.filter((p) => !p.emphasis)].slice(0, TILE.facet);
+      return { ...v, panels: v.panels.filter((p) => keep.includes(p)) };
     }
     default:
       return v;

@@ -220,11 +220,86 @@ export interface TableVisual {
   view: ViewMeta;
 }
 
+/** Two numbers per row, one point each: how one quantity relates to another. */
+export interface PointVisual {
+  kind: "point";
+  id: string;
+  title: string;
+  note?: string;
+  xLabel: string;
+  yLabel: string;
+  xUnit?: string;
+  yUnit?: string;
+  /** colour groups, at most three; empty for one group */
+  series: string[];
+  points: { x: number; y: number; label?: string; series: number; emphasis: boolean }[];
+  view: ViewMeta;
+}
+
+/** A bridge from one total to another through signed steps, or signed contributions to a total. */
+export interface WaterfallVisual {
+  kind: "waterfall";
+  id: string;
+  title: string;
+  note?: string;
+  steps: { label: string; value: number; total: boolean; start: number; end: number; emphasis: boolean }[];
+  unit?: string;
+  view: ViewMeta;
+}
+
+/** Ordered stages that only narrow: how many make it from each stage to the next. */
+export interface FunnelVisual {
+  kind: "funnel";
+  id: string;
+  title: string;
+  note?: string;
+  /** `share` of the first stage and `conversion` from the one before, both 0..1 */
+  stages: { label: string; value: number; share: number; conversion: number | null; emphasis: boolean }[];
+  unit?: string;
+  view: ViewMeta;
+}
+
+/** Dated events in order, with an optional end date and a second line each. */
+export interface TimelineVisual {
+  kind: "timeline";
+  id: string;
+  title: string;
+  note?: string;
+  events: { when: string; end?: string; label: string; detail?: string; emphasis: boolean }[];
+  /** events in the data; `events` may hold fewer */
+  total: number;
+  view: ViewMeta;
+}
+
+/** Small multiples: one small line per group on a shared scale, for more series than one chart can hold. */
+export interface FacetVisual {
+  kind: "facet";
+  id: string;
+  title: string;
+  note?: string;
+  categories: string[];
+  panels: { name: string; values: (number | null)[]; emphasis: boolean }[];
+  unit?: string;
+  /** panels in the data; `panels` may hold fewer */
+  total: number;
+  view: ViewMeta;
+}
+
+export type GrammarVisual =
+  | LineVisual
+  | HeatmapVisual
+  | TableVisual
+  | PointVisual
+  | WaterfallVisual
+  | FunnelVisual
+  | TimelineVisual
+  | FacetVisual;
+
 /**
  * Anything the canvas can draw: a `present_<kind>` visual (maybe resolved from a view), a grammar-only mark, or an
  * object (objects.ts) with its fixed look.
  */
-export type Visual = (PresentVisual & { view?: ViewMeta }) | LineVisual | HeatmapVisual | TableVisual | ObjectVisual;
+export type Visual = (PresentVisual & { view?: ViewMeta }) | GrammarVisual | ObjectVisual;
 export type DrawKind = Visual["kind"];
 
 export const VISUAL_KINDS = visualSchema.options.map((o) => o.shape.kind.value) as VisualKind[];

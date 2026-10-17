@@ -21,7 +21,20 @@ export const INTENTS = [
 ] as const;
 export type Intent = (typeof INTENTS)[number];
 
-export const MARKS = ["metric", "bar", "line", "area", "arc", "heatmap", "table"] as const;
+export const MARKS = [
+  "metric",
+  "bar",
+  "line",
+  "area",
+  "arc",
+  "heatmap",
+  "table",
+  "point",
+  "waterfall",
+  "funnel",
+  "timeline",
+  "facet",
+] as const;
 export type Mark = (typeof MARKS)[number];
 
 export const FIELD_TYPES = ["nominal", "ordinal", "quantitative", "temporal"] as const;
@@ -77,10 +90,12 @@ export const viewSpecSchema = z.strictObject({
       x: name.optional(),
       y: name.optional(),
       color: name.optional(),
+      label: name.optional(),
+      facet: name.optional(),
     })
     .optional()
     .describe(
-      "Optional field names per channel. Bars and lines: x is the category or time, y the number, color the series. Heatmaps: x and y are the two axes, color the value",
+      "Optional field names per channel. Bars and lines: x is the category or time, y the number, color the series. Heatmaps: x and y are the two axes, color the value. Points: x and y are numbers, label names each point. facet splits a line chart into one small chart per value",
     ),
   stack: z.boolean().optional().describe("Stack bar series instead of grouping them"),
   emphasis: z

@@ -9,10 +9,15 @@ import { BarChart } from "./BarChart.tsx";
 import { Callout, toneLabel } from "./Callout.tsx";
 import { DataTable } from "./DataTable.tsx";
 import { Donut } from "./Donut.tsx";
+import { Facet } from "./Facet.tsx";
+import { Funnel } from "./Funnel.tsx";
 import { Heatmap } from "./Heatmap.tsx";
 import { LineChart } from "./LineChart.tsx";
 import { Metric } from "./Metric.tsx";
+import { PointChart } from "./PointChart.tsx";
 import { ScreenReaderTable } from "./Table.tsx";
+import { Timeline } from "./Timeline.tsx";
+import { Waterfall } from "./Waterfall.tsx";
 
 export type VisualSceneNode = Extract<SceneNode, { type: "visual" }>;
 
@@ -43,6 +48,11 @@ export function VisualNode({ n }: { n: Pick<VisualSceneNode, "visual" | "trace">
       {v.kind === "line" && <LineChart v={v} w={w} h={h} rows={rows} />}
       {v.kind === "heatmap" && <Heatmap v={v} w={w} rows={rows} />}
       {v.kind === "table" && <DataTable v={v} rows={rows} />}
+      {v.kind === "point" && <PointChart v={v} w={w} h={h} rows={rows} />}
+      {v.kind === "waterfall" && <Waterfall v={v} w={w} h={h} rows={rows} />}
+      {v.kind === "funnel" && <Funnel v={v} w={w} rows={rows} />}
+      {v.kind === "timeline" && <Timeline v={v} rows={rows} />}
+      {v.kind === "facet" && <Facet v={v} w={w} rows={rows} />}
       {v.kind === "entity" && <EntityList v={v} rows={rows} />}
       {v.kind === "finding" && <FindingList v={v} rows={rows} />}
       {v.kind === "message" && <MessageBody v={v} rows={rows} />}

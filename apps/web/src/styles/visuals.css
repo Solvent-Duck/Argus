@@ -24,6 +24,9 @@
   --seq-5: #256abf;
   --seq-6: #184f95;
   --seq-7: #0d366b;
+  --polar-up: #2a78d6;
+  --polar-down: #e34948;
+  --viz-total: #52514e;
   --viz-grid: #e4e7eb;
   --viz-axis: #c3c9d0;
   --viz-good: #006300;
@@ -47,6 +50,9 @@
     --seq-5: #6da7ec;
     --seq-6: #9ec5f4;
     --seq-7: #cde2fb;
+    --polar-up: #3987e5;
+    --polar-down: #e66767;
+    --viz-total: #c3c2b7;
     --viz-grid: #2a2f36;
     --viz-axis: #3a4048;
     --viz-good: #0ca30c;
@@ -70,6 +76,9 @@
   --seq-5: #6da7ec;
   --seq-6: #9ec5f4;
   --seq-7: #cde2fb;
+  --polar-up: #3987e5;
+  --polar-down: #e66767;
+  --viz-total: #c3c2b7;
   --viz-grid: #2a2f36;
   --viz-axis: #3a4048;
   --viz-good: #0ca30c;
@@ -519,4 +528,194 @@
   background: var(--series-1);
   flex: none;
   order: 1;
+}
+
+/* point */
+.vis-svg .vis-dot {
+  stroke: var(--card);
+  stroke-width: 2;
+}
+
+/* waterfall: totals neutral, rises and falls in the diverging pair */
+.vis-svg .wf-bar.total {
+  fill: var(--viz-total);
+}
+.vis-svg .wf-bar.up {
+  fill: var(--polar-up);
+}
+.vis-svg .wf-bar.down {
+  fill: var(--polar-down);
+}
+.vis-svg .wf-link {
+  stroke: var(--viz-axis);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+.vis-svg .wf-emph {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.vis-svg .cat.total,
+.vis-svg .cat.strong {
+  fill: var(--ink);
+  font-weight: 600;
+}
+
+/* funnel */
+.vis-svg .fn-bar {
+  fill: var(--series-1);
+}
+.vis-svg .fn-bar.emph {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.vis-svg .fn-val.inside {
+  fill: #fff;
+  font-weight: 600;
+  font-size: 11px;
+}
+
+/* timeline */
+.vis-timeline {
+  padding: 0 14px;
+}
+.vis-timeline ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  position: relative;
+}
+/* the rule runs from each event's dot to the next one, and stops at the last */
+.vis-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 99px;
+  top: 12px;
+  bottom: -12px;
+  width: 1px;
+  background: var(--viz-axis);
+}
+.vis-timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 88px 12px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 6px;
+  padding-top: 4px;
+}
+.vis-timeline .when {
+  font: 400 10.5px / 16px var(--font-mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-timeline .dot {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  margin: 3.5px 0 0 1px;
+  border-radius: 50%;
+  background: var(--series-1);
+  box-shadow: 0 0 0 2px var(--card);
+}
+.vis-timeline li.emph .dot {
+  box-shadow:
+    0 0 0 2px var(--card),
+    0 0 0 3.5px var(--ink);
+}
+.vis-timeline .what {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vis-timeline .label,
+.vis-timeline .detail {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-timeline .label {
+  font-size: 12px;
+  line-height: 16px;
+}
+.vis-timeline li.emph .label {
+  font-weight: 600;
+}
+.vis-timeline .end {
+  color: var(--muted);
+}
+.vis-timeline .detail {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted);
+}
+.vis-timeline .more {
+  padding-left: 106px;
+  font-size: 11px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+/* small multiples */
+.vis-facet {
+  padding: 0 14px;
+}
+.vis-facet .grid {
+  display: grid;
+  gap: 10px;
+}
+.vis-facet .panel {
+  all: unset;
+  /* a button centres its content; the name and value belong at the top */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  position: relative;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--viz-grid) 35%, transparent);
+  outline: none;
+}
+.vis-facet .panel.emph {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.vis-facet .panel:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--agent);
+}
+.vis-facet .panel svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+.vis-facet .head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px 0;
+  font-size: 11px;
+  line-height: 14px;
+}
+.vis-facet .name {
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-facet .last {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.vis-facet .scale {
+  margin-top: 6px;
+  font: 400 10px / 14px var(--font-mono);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

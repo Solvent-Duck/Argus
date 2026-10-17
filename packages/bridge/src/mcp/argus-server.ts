@@ -113,7 +113,7 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
 
   const view = tool(
     "present_view",
-    "Show data on the canvas. Describe it rather than drawing it: typed fields, one object per row (each with a ref), and the intent, the thing a reader should see (compare, trend, composition, distribution, relationship, flow, status, sequence, rank). The best chart for the data and intent is chosen and drawn for you (metric, bar, line, area, donut, heatmap or table); suggest a mark only when you are sure. Use emphasis for at most two things not to miss. Reuse an id to revise a view.",
+    "Show data on the canvas. Describe it rather than drawing it: typed fields, one object per row (each with a ref), and the intent, the thing a reader should see (compare, trend, composition, distribution, relationship, flow, status, sequence, rank). The best chart for the data and intent is chosen and drawn for you (metric, bar, line, area, donut, heatmap, table, point for two numbers, waterfall for a bridge between totals, funnel for narrowing stages, timeline for dated events, facet for small multiples); suggest a mark only when you are sure. If none fits what you wanted (a Sankey, a map), say so in unmet. Use emphasis for at most two things not to miss. Reuse an id to revise a view.",
     viewSpecSchema.shape as AnyZodRawShape,
     async (args: Record<string, unknown>) => {
       const r = chooseView(args);

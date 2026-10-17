@@ -15,12 +15,17 @@ import {
   type BarVisual,
   type CalloutVisual,
   type DonutVisual,
+  type FacetVisual,
+  type FunnelVisual,
   type HeatmapVisual,
   type LineVisual,
   type MetricVisual,
+  type PointVisual,
   refsOf,
   type TableVisual,
+  type TimelineVisual,
   type Visual,
+  type WaterfallVisual,
 } from "./visual.ts";
 
 const TITLE_LINE_H = 15;
@@ -42,6 +47,11 @@ export const VISUAL_WIDTH = {
   entity: 340,
   finding: 360,
   message: 360,
+  point: 360,
+  waterfall: 360,
+  funnel: 340,
+  timeline: 360,
+  facet: 420,
 } as const;
 
 export function visualWidth(v: Visual): number {
@@ -127,13 +137,23 @@ export function visualSize(v: Visual): { w: number; h: number } {
       return { w, h: titleHeight(v) + findingLayout(v).bodyH + note + footer };
     case "message":
       return { w, h: titleHeight(v) + messageLayout(v).bodyH + note + footer };
+    case "point":
+      return { w, h: titleHeight(v) + legendHeight(v) + POINT_PLOT_H + note + footer };
+    case "waterfall":
+      return { w, h: titleHeight(v) + WATERFALL_PLOT_H + note + footer };
+    case "funnel":
+      return { w, h: titleHeight(v) + v.stages.length * FUNNEL_ROW + 8 + note + footer };
+    case "timeline":
+      return { w, h: titleHeight(v) + timelineLayout(v).bodyH + note + footer };
+    case "facet":
+      return { w, h: titleHeight(v) + facetLayout(v, w).bodyH + note + footer };
   }
 }
 
 /** A legend row for charts whose colours name something: several bar or line series, and every heatmap. */
 function legendHeight(v: Visual): number {
   if (v.kind === "heatmap") return LEGEND_H;
-  if (v.kind === "bar" || v.kind === "line") return v.series.length > 1 ? LEGEND_H : 0;
+  if (v.kind === "bar" || v.kind === "line" || v.kind === "point") return v.series.length > 1 ? LEGEND_H : 0;
   return 0;
 }
 
@@ -737,4 +757,185 @@ export function messageLayout(v: MessageVisual): MessageLayout {
     y += MSG.changed;
   }
   return { fields, ask, body, changed, bodyH: y + 4 };
+}
+
+// ---------- point ----------
+
+const POINT_PLOT_H = 236;
+
+export interface PointGeometry {
+  plot: Rect;
+  xTicks: { value: number; pos: number; label: string }[];
+  yTicks: { value: number; pos: number; label: string }[];
+  points: { cx: number; cy: number; i: number }[];
+}
+
+function ticksOf(dom: { min: number; max: number; step: number }, pos: (n: number) => number, unit?: string) {
+  const out: { value: number; pos: number; label: string }[] = [];
+  for (let t = dom.min; t <= dom.max + dom.step / 2; t += dom.step)
+    out.push({ value: t, pos: clampPos(pos(t)), label: formatValue(t, unit) });
+  return out;
+}
+
+/** Points in a `w` x `h` node: both axes on round numbers, neither forced to start at zero. */
+export function pointGeometry(v: PointVisual, w: number, h: number): PointGeometry {
+  const top = titleHeight(v) + legendHeight(v);
+  const bottom = h - footerHeight(v) - noteHeight(v);
+  // the y title runs above the plot and the x title below its tick labels
+  const plot = { x: 14 + VALUE_AXIS_W, y: top + 20, w: w - 28 - VALUE_AXIS_W, h: bottom - top - 20 - 38 };
+  const xd = lineDomain(
+    v.points.map((p) => p.x),
+    false,
+  );
+  const yd = lineDomain(
+    v.points.map((p) => p.y),
+    false,
+  );
+  const px = (n: number) => plot.x + ((n - xd.min) / (xd.max - xd.min || 1)) * plot.w;
+  const py = (n: number) => plot.y + plot.h - ((n - yd.min) / (yd.max - yd.min || 1)) * plot.h;
+  return {
+    plot,
+    xTicks: ticksOf(xd, px, v.xUnit),
+    yTicks: ticksOf(yd, py, v.yUnit),
+    points: v.points.map((p, i) => ({ cx: clampPos(px(p.x)), cy: clampPos(py(p.y)), i })),
+  };
+}
+
+// ---------- waterfall ----------
+
+const WATERFALL_PLOT_H = 236;
+
+export interface WaterfallGeometry {
+  plot: Rect;
+  ticks: { value: number; pos: number; label: string }[];
+  zero: number;
+  bars: { rect: Rect; center: number; tone: "total" | "up" | "down"; label: string; valueY: number }[];
+  /** the dotted line from each bar's end to the next bar */
+  links: { x1: number; x2: number; y: number }[];
+}
+
+export function waterfallGeometry(v: WaterfallVisual, w: number, h: number): WaterfallGeometry {
+  const top = titleHeight(v);
+  const bottom = h - footerHeight(v) - noteHeight(v);
+  const plot = { x: 14 + VALUE_AXIS_W, y: top + 16, w: w - 28 - VALUE_AXIS_W, h: bottom - top - 16 - 36 };
+  const ends = v.steps.flatMap((s) => [s.start, s.end]);
+  const dom = niceDomain(Math.min(0, ...ends), Math.max(0, ...ends));
+  const py = (n: number) => clampPos(plot.y + plot.h - ((n - dom.min) / (dom.max - dom.min || 1)) * plot.h);
+  const band = plot.w / v.steps.length;
+  const bw = Math.min(44, band * 0.64);
+  const bars = v.steps.map((s, i) => {
+    const center = plot.x + band * (i + 0.5);
+    const y1 = py(Math.max(s.start, s.end));
+    const y2 = py(Math.min(s.start, s.end));
+    const tone: "total" | "up" | "down" = s.total ? "total" : s.value >= 0 ? "up" : "down";
+    const sign = s.total ? "" : s.value > 0 ? "+" : s.value < 0 ? "−" : "";
+    const body = formatValue(s.total ? s.value : Math.abs(s.value), v.unit);
+    return {
+      rect: { x: clampPos(center - bw / 2), y: y1, w: clampPos(bw), h: Math.max(1, clampPos(y2 - y1)) },
+      center: clampPos(center),
+      tone,
+      label: `${sign}${body}`,
+      // values sit above rising bars and totals, below falling ones
+      valueY: tone === "down" ? y2 + 12 : y1 - 5,
+    };
+  });
+  const links = v.steps.slice(0, -1).map((s, i) => ({
+    x1: clampPos((bars[i]?.center ?? 0) + bw / 2),
+    x2: clampPos((bars[i + 1]?.center ?? 0) - bw / 2),
+    y: py(s.end),
+  }));
+  return { plot, ticks: ticksOf(dom, py, v.unit), zero: py(0), bars, links };
+}
+
+// ---------- funnel ----------
+
+export const FUNNEL_ROW = 36;
+const FUNNEL_LABEL_W = 116;
+
+export interface FunnelGeometry {
+  rows: { y: number; bar: Rect; valueInside: boolean }[];
+  area: { x: number; w: number };
+}
+
+/** Centred bars, each as wide as its share of the first stage. */
+export function funnelGeometry(v: FunnelVisual, w: number, top: number): FunnelGeometry {
+  const area = { x: 14 + FUNNEL_LABEL_W + 8, w: w - 28 - FUNNEL_LABEL_W - 8 };
+  const rows = v.stages.map((s, i) => {
+    const y = top + 4 + i * FUNNEL_ROW;
+    const bw = Math.max(3, s.share * area.w);
+    return {
+      y,
+      bar: { x: clampPos(area.x + (area.w - bw) / 2), y: y + 4, w: clampPos(bw), h: FUNNEL_ROW - 10 },
+      valueInside: bw >= 64,
+    };
+  });
+  return { rows, area };
+}
+
+// ---------- timeline ----------
+
+const TIMELINE = { row: 26, detailRow: 40, more: 20 } as const;
+
+export function timelineLayout(v: Pick<TimelineVisual, "events" | "total">): {
+  bodyH: number;
+  rowH: number;
+  more: number;
+} {
+  const rowH = v.events.some((e) => e.detail) ? TIMELINE.detailRow : TIMELINE.row;
+  const more = v.total - v.events.length;
+  return { rowH, more, bodyH: v.events.length * rowH + 8 + (more > 0 ? TIMELINE.more : 0) };
+}
+
+// ---------- facet ----------
+
+const FACET = { cols: 3, gap: 10, cellH: 84, plotTop: 30, plotBottom: 8, scaleRow: 22 } as const;
+
+export interface FacetLayout {
+  bodyH: number;
+  cols: number;
+  cellW: number;
+  cellH: number;
+  /** the shared scale every panel is drawn on */
+  domain: { min: number; max: number; step: number };
+  more: number;
+}
+
+export function facetLayout(v: Pick<FacetVisual, "panels" | "total">, w: number): FacetLayout {
+  const cols = Math.min(FACET.cols, Math.max(1, v.panels.length));
+  const cellW = (w - 28 - (cols - 1) * FACET.gap) / cols;
+  const rows = Math.ceil(v.panels.length / cols);
+  const all = v.panels.flatMap((p) => p.values.filter((x): x is number => x !== null));
+  const more = v.total - v.panels.length;
+  return {
+    // the shared-scale line under the panels also says how many are not shown
+    bodyH: rows * (FACET.cellH + FACET.gap) + FACET.scaleRow,
+    cols,
+    cellW,
+    cellH: FACET.cellH,
+    domain: lineDomain(all.length ? all : [0], false),
+    more,
+  };
+}
+
+/** One panel's line inside its cell, on the shared scale; a gap in the data breaks the line. */
+export function facetPath(
+  values: (number | null)[],
+  layout: FacetLayout,
+): { d: string; last: { x: number; y: number; value: number } | null } {
+  const { domain, cellW, cellH } = layout;
+  const pw = cellW - 16;
+  const ph = cellH - FACET.plotTop - FACET.plotBottom;
+  const n = values.length;
+  let d = "";
+  let prev = -2;
+  let last: { x: number; y: number; value: number } | null = null;
+  values.forEach((val, i) => {
+    if (val === null) return;
+    const x = clampPos(8 + (n === 1 ? pw / 2 : (i / (n - 1)) * pw));
+    const y = clampPos(FACET.plotTop + ph - ((val - domain.min) / (domain.max - domain.min || 1)) * ph);
+    d += `${i === prev + 1 ? "L" : "M"}${x},${y} `;
+    prev = i;
+    last = { x, y, value: val };
+  });
+  return { d: d.trim(), last };
 }

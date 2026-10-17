@@ -19,23 +19,35 @@ import {
 import type {
   BarVisual,
   DonutVisual,
+  FacetVisual,
+  FunnelVisual,
   HeatCell,
   HeatmapVisual,
   LineVisual,
   MetricVisual,
+  PointVisual,
   TableVisual,
+  TimelineVisual,
   Tone,
   ViewMeta,
   Visual,
+  WaterfallVisual,
 } from "./visual.ts";
 
 /** A mark with its encoding: `x` the category or axis, `ys` the numeric fields, `color` the series or cell value. */
 export interface Candidate {
   mark: Mark;
   x?: string;
-  /** heatmaps: the second axis */
+  /** heatmaps: the second axis; points: the y number */
   y?: string;
   color?: string;
+  /** points and timelines: the field that names each mark */
+  label?: string;
+  /** small multiples: the field that splits the panels */
+  facet?: string;
+  /** timelines: the end date and the second line */
+  end?: string;
+  detail?: string;
   ys: string[];
   score: number;
   /** soft-rule notes about this candidate, shown to the agent if it is chosen */
@@ -54,19 +66,144 @@ export const LIMITS = {
   sparkMax: 60,
   /** rows a table keeps in state; `total` still counts them all */
   tableKeep: 100,
+  /** colours a scatter can keep apart (the palette's first three slots pass every pair) */
+  pointSeries: 3,
+  points: 300,
+  waterfallSteps: 12,
+  funnelMin: 3,
+  funnelMax: 8,
+  timelineEvents: 40,
+  facetPanels: 12,
 } as const;
 
 /** How well each mark serves each intent, before the data's own adjustments. */
 const BASE: Record<Intent, Record<Mark, number>> = {
-  compare: { metric: 0.5, bar: 3, line: 1, area: 0, arc: 0.5, heatmap: 1.5, table: 1 },
-  trend: { metric: 1, line: 3, area: 2, bar: 1.5, heatmap: 1, table: 0.5, arc: 0 },
-  composition: { arc: 2.5, bar: 2.2, area: 1, table: 0.5, heatmap: 0.5, line: 0, metric: 0 },
-  distribution: { bar: 2.5, table: 1, line: 1, heatmap: 1, arc: 0.5, area: 0.5, metric: 0 },
-  relationship: { heatmap: 2.5, table: 1.5, bar: 1, line: 0.5, area: 0, arc: 0, metric: 0 },
-  flow: { table: 1, bar: 1, heatmap: 1, line: 0.5, area: 0.5, arc: 0, metric: 0 },
-  status: { heatmap: 3, table: 2.5, bar: 1, metric: 1, arc: 0.5, line: 0, area: 0 },
-  sequence: { table: 2, line: 1.5, bar: 1, heatmap: 0.5, area: 0.5, arc: 0, metric: 0 },
-  rank: { bar: 3, table: 2, heatmap: 0.5, arc: 0.5, line: 0, area: 0, metric: 0 },
+  compare: {
+    metric: 0.5,
+    bar: 3,
+    line: 1,
+    area: 0,
+    arc: 0.5,
+    heatmap: 1.5,
+    table: 1,
+    point: 0.5,
+    waterfall: 0.5,
+    funnel: 1,
+    timeline: 0,
+    facet: 1,
+  },
+  trend: {
+    metric: 1,
+    line: 3,
+    area: 2,
+    bar: 1.5,
+    heatmap: 1,
+    table: 0.5,
+    arc: 0,
+    point: 0.5,
+    waterfall: 0.5,
+    funnel: 0,
+    timeline: 0.5,
+    facet: 2,
+  },
+  composition: {
+    arc: 2.5,
+    bar: 2.2,
+    area: 1,
+    table: 0.5,
+    heatmap: 0.5,
+    line: 0,
+    metric: 0,
+    point: 0,
+    waterfall: 1.5,
+    funnel: 0.5,
+    timeline: 0,
+    facet: 0.5,
+  },
+  distribution: {
+    bar: 2.5,
+    table: 1,
+    line: 1,
+    heatmap: 1,
+    arc: 0.5,
+    area: 0.5,
+    metric: 0,
+    point: 2,
+    waterfall: 0,
+    funnel: 0.5,
+    timeline: 0,
+    facet: 0.5,
+  },
+  relationship: {
+    heatmap: 2.5,
+    table: 1.5,
+    bar: 1,
+    line: 0.5,
+    area: 0,
+    arc: 0,
+    metric: 0,
+    point: 3,
+    waterfall: 0,
+    funnel: 0,
+    timeline: 0,
+    facet: 0.5,
+  },
+  flow: {
+    table: 1,
+    bar: 1,
+    heatmap: 1,
+    line: 0.5,
+    area: 0.5,
+    arc: 0,
+    metric: 0,
+    point: 0,
+    waterfall: 2.5,
+    funnel: 3,
+    timeline: 0.5,
+    facet: 0,
+  },
+  status: {
+    heatmap: 3,
+    table: 2.5,
+    bar: 1,
+    metric: 1,
+    arc: 0.5,
+    line: 0,
+    area: 0,
+    point: 0,
+    waterfall: 0,
+    funnel: 0.5,
+    timeline: 0.5,
+    facet: 0.5,
+  },
+  sequence: {
+    table: 2,
+    line: 1.5,
+    bar: 1,
+    heatmap: 0.5,
+    area: 0.5,
+    arc: 0,
+    metric: 0,
+    point: 0,
+    waterfall: 1,
+    funnel: 1.5,
+    timeline: 3,
+    facet: 0.5,
+  },
+  rank: {
+    bar: 3,
+    table: 2,
+    heatmap: 0.5,
+    arc: 0.5,
+    line: 0,
+    area: 0,
+    metric: 0,
+    point: 0.5,
+    waterfall: 0,
+    funnel: 0.5,
+    timeline: 0,
+    facet: 0,
+  },
 };
 /** A valid requested mark gets this much; it is replaced only when the best scores more than `SWAP_GAP` above it. */
 const REQUEST_BONUS = 1.5;
@@ -80,6 +217,11 @@ const WHY: Record<Mark, string> = {
   arc: "a donut shows a few parts of one whole",
   heatmap: "a heatmap shows a value for every pair of two categories",
   table: "a table keeps every field readable",
+  point: "points show how two numbers relate",
+  waterfall: "a waterfall shows how steps add up from one total to another",
+  funnel: "a funnel shows how many make it through each stage",
+  timeline: "a timeline puts dated events in order",
+  facet: "small multiples keep many series apart on one scale",
 };
 
 export type ChooseView =
@@ -118,7 +260,7 @@ export function chooseView(input: unknown): ChooseView {
       warnings.push(`asked for ${mine.mark}; drew ${chosen.mark} because ${WHY[chosen.mark]} and ${weak(mine, v)}`);
   }
   warnings.push(...chosen.notes);
-  if (spec.intent === "flow" && !spec.unmet)
+  if (spec.intent === "flow" && !spec.unmet && chosen.mark !== "waterfall" && chosen.mark !== "funnel")
     warnings.push(`flows have no mark yet; drawn as ${chosen.mark}. Say what you wanted in unmet`);
 
   const meta: ViewMeta = {
@@ -136,12 +278,14 @@ export function chooseView(input: unknown): ChooseView {
 }
 
 /** "heatmap (x: dimension, y: workstream, color: rating)" */
-export function describe(c: Pick<Candidate, "mark" | "x" | "y" | "color" | "ys">): string {
+export function describe(c: Pick<Candidate, "mark" | "x" | "y" | "color" | "label" | "facet" | "ys">): string {
   const parts = [
     c.x && `x: ${c.x}`,
     c.y && `y: ${c.y}`,
     c.mark !== "heatmap" && c.ys.length ? `y: ${c.ys.join(", ")}` : "",
     c.color && `color: ${c.color}`,
+    c.label && `label: ${c.label}`,
+    c.facet && `facet: ${c.facet}`,
   ].filter(Boolean);
   return parts.length ? `${c.mark} (${parts.join(", ")})` : c.mark;
 }
@@ -166,7 +310,120 @@ function propose(mark: Mark, v: NormView): Try {
       return heatmap(v);
     case "table":
       return { ok: true, c: { mark: "table", ys: fieldsOf(v, (f) => f.type === "quantitative") } };
+    case "point":
+      return point(v);
+    case "waterfall":
+    case "funnel":
+      return stages(v, mark);
+    case "timeline":
+      return timeline(v);
+    case "facet":
+      return facet(v);
   }
+}
+
+const fail = (reason: string): Try => ({ ok: false, reason });
+
+function point(v: NormView): Try {
+  const enc = v.spec.encoding ?? {};
+  const qs = fieldsOf(v, (f) => f.type === "quantitative");
+  const x = enc.x ?? qs[0];
+  const y = enc.y ?? qs.find((q) => q !== x);
+  if (!x || !y) return fail("point needs two quantitative fields, one for x and one for y");
+  if (x === y) return fail("point needs two different numbers for x and y");
+  if (v.byName.get(x)?.type !== "quantitative" || v.byName.get(y)?.type !== "quantitative")
+    return fail("point needs numbers on both x and y");
+  const n = v.rows.filter((r) => r.values[x]?.n != null && r.values[y]?.n != null).length;
+  if (n < 3) return fail("point needs at least 3 rows with both numbers");
+  if (n > LIMITS.points) return fail(`point takes at most ${LIMITS.points} points; there are ${n}`);
+  const discrete = v.fields.filter(isDiscrete).map((f) => f.name);
+  // a field with a different value on every row names the points; one with a few values colours them
+  const label = enc.label ?? discrete.find((f) => distinct(v, f).length === v.rows.length);
+  const color = enc.color ?? discrete.find((f) => f !== label && distinct(v, f).length > 1);
+  if (color && distinct(v, color).length > LIMITS.pointSeries)
+    return fail(
+      `point takes at most ${LIMITS.pointSeries} colours (more can't be told apart); ${color} has ${distinct(v, color).length}. Facet, or fold the rest into Other`,
+    );
+  return { ok: true, c: { mark: "point", x, y, ys: [], ...(label ? { label } : {}), ...(color ? { color } : {}) } };
+}
+
+/** Waterfalls and funnels: ordered steps with one number each. */
+function stages(v: NormView, mark: "waterfall" | "funnel"): Try {
+  const n = numeric(v);
+  if ("reason" in n) return fail(`${mark} needs ${n.reason.replace("there is ", "")}`);
+  if (n.ys.length !== 1) return fail(`${mark} takes one quantitative field (give encoding.y)`);
+  const y = n.ys[0] as string;
+  const enc = v.spec.encoding ?? {};
+  const x = enc.x ?? v.fields.find(isDiscrete)?.name;
+  if (!x) return fail(`${mark} needs a field that names each ${mark === "funnel" ? "stage" : "step"}`);
+  if (!isDiscrete(v.byName.get(x) as NormField)) return fail(`${mark} steps (${x}) must be categories, in order`);
+  if (v.fields.some((f) => f.name !== x && isDiscrete(f) && distinct(v, f.name).length > 1))
+    return fail(`${mark} takes one series; there is a second category field`);
+  if (duplicate(v, [x])) return fail(`rows repeat ${x} values; give one row per step`);
+  const vals = distinct(v, x).map((xv) => v.rows.find((r) => r.values[x]?.s === xv.s)?.values[y]?.n ?? null);
+  if (vals.some((z) => z === null)) return fail(`every ${mark} step needs a number`);
+  const k = vals.length;
+  if (mark === "waterfall") {
+    if (k < 3 || k > LIMITS.waterfallSteps)
+      return fail(`waterfall takes 3-${LIMITS.waterfallSteps} steps; ${x} has ${k}`);
+  } else {
+    if (k < LIMITS.funnelMin || k > LIMITS.funnelMax)
+      return fail(`funnel takes ${LIMITS.funnelMin}-${LIMITS.funnelMax} stages; ${x} has ${k}`);
+    if (vals.some((z) => (z ?? 0) < 0)) return fail("funnel stages cannot be negative");
+    if (vals.some((z, i) => i > 0 && (z ?? 0) > (vals[i - 1] ?? 0)))
+      return fail("a funnel only narrows: each stage must be no larger than the one before");
+  }
+  return { ok: true, c: { mark, x, ys: [y] } };
+}
+
+/** Whether signed steps bridge the first value to the last: first + the middle = last. */
+export function isBridge(vals: number[]): boolean {
+  if (vals.length < 3) return false;
+  const first = vals[0] as number;
+  const last = vals.at(-1) as number;
+  const mid = vals.slice(1, -1).reduce((a, b) => a + b, 0);
+  const scale = Math.max(...vals.map(Math.abs), 1e-9);
+  return Math.abs(first + mid - last) <= scale * 0.005;
+}
+
+function timeline(v: NormView): Try {
+  const enc = v.spec.encoding ?? {};
+  const times = fieldsOf(v, (f) => f.type === "temporal");
+  const t = enc.x ?? times[0];
+  if (!t) return fail("timeline needs a temporal field");
+  if (v.byName.get(t)?.type !== "temporal") return fail(`timeline needs dates on x; ${t} is not temporal`);
+  const end = times.find((f) => f !== t);
+  const discrete = v.fields.filter(isDiscrete).map((f) => f.name);
+  const label = enc.label ?? discrete[0];
+  if (!label) return fail("timeline needs a field that names each event");
+  const detail = discrete.find((f) => f !== label);
+  if (v.rows.length > LIMITS.timelineEvents)
+    return fail(`timeline takes at most ${LIMITS.timelineEvents} events; there are ${v.rows.length}`);
+  return {
+    ok: true,
+    c: { mark: "timeline", x: t, label, ys: [], ...(end ? { end } : {}), ...(detail ? { detail } : {}) },
+  };
+}
+
+function facet(v: NormView): Try {
+  const n = numeric(v);
+  if ("reason" in n) return fail(`facet needs ${n.reason.replace("there is ", "")}`);
+  if (n.ys.length !== 1) return fail("facet takes one quantitative field (give encoding.y)");
+  const enc = v.spec.encoding ?? {};
+  const x = enc.x ?? fieldsOf(v, (f) => f.type === "temporal")[0] ?? fieldsOf(v, (f) => f.type === "ordinal")[0];
+  if (!x) return fail("facet draws small line charts, so it needs a temporal or ordinal x field");
+  const xf = v.byName.get(x) as NormField;
+  if (xf.type !== "temporal" && xf.type !== "ordinal")
+    return fail(`facet needs a temporal or ordinal x; ${x} is ${xf.type}`);
+  if (distinct(v, x).length < 2) return fail(`facet needs at least two ${x} values`);
+  const by = enc.facet ?? v.fields.find((f) => f.name !== x && isDiscrete(f) && distinct(v, f.name).length > 1)?.name;
+  if (!by) return fail("facet needs a category field to split the panels by (encoding.facet)");
+  if (by === x) return fail("facet and x must be different fields");
+  const k = distinct(v, by).length;
+  if (k < 2 || k > LIMITS.facetPanels) return fail(`facet takes 2-${LIMITS.facetPanels} panels; ${by} has ${k}`);
+  const dup = duplicate(v, [x, by]);
+  if (dup) return fail(`rows repeat ${dup}; give one row per ${x} and ${by}`);
+  return { ok: true, c: { mark: "facet", x, facet: by, ys: n.ys } };
 }
 
 /** The numeric fields the view plots: `encoding.y` if given, else every quantitative field. */
@@ -234,7 +491,11 @@ function series(v: NormView, mark: "bar" | "line" | "area"): Try {
   let color = enc.color;
   if (!color && n.ys.length === 1)
     color = v.fields.find(
-      (f) => f.name !== x && (isDiscrete(f) || f.type === "temporal") && distinct(v, f.name).length > 1,
+      (f) =>
+        f.name !== x &&
+        f.name !== enc.facet && // a field the agent asked to split by is not a colour
+        (isDiscrete(f) || f.type === "temporal") &&
+        distinct(v, f.name).length > 1,
     )?.name;
   if (color && color === x) return { ok: false, reason: "x and color must be different fields" };
   if (color && v.byName.get(color)?.type === "quantitative")
@@ -346,7 +607,7 @@ function rate(c: Omit<Candidate, "score" | "notes">, v: NormView): { score: numb
   let s = BASE[intent][c.mark];
   const notes: string[] = [];
   // a mark that leaves fields out says less than the data does (a table never drops one)
-  const used = new Set([c.x, c.y, c.color, ...c.ys].filter(Boolean));
+  const used = new Set([c.x, c.y, c.color, c.label, c.facet, c.end, c.detail, ...c.ys].filter(Boolean));
   const dropped = c.mark === "table" ? [] : v.fields.filter((f) => !used.has(f.name)).map((f) => f.name);
   if (dropped.length) {
     s -= 0.75 * dropped.length;
@@ -366,13 +627,15 @@ function rate(c: Omit<Candidate, "score" | "notes">, v: NormView): { score: numb
       }
       if (nseries > 3) s -= 0.5;
       if (c.x && v.byName.get(c.x)?.type === "temporal" && nx > 12) s -= 1;
+      // grouped bars with most pairs missing draw a field of zeros
+      if (c.color && v.rows.length < nx * nseries * 0.75) s -= 1.5;
       break;
     case "line":
     case "area":
       if (nx < 4) s -= 2; // a few points read better as bars
       if (nseries > 5) {
-        s -= 0.5;
-        notes.push(`${nseries} lines overlap; consider fewer series`);
+        s -= 1.5;
+        notes.push(`${nseries} lines overlap; small multiples (facet) keep them apart`);
       }
       if (c.mark === "area") s -= 0.3;
       break;
@@ -391,6 +654,24 @@ function rate(c: Omit<Candidate, "score" | "notes">, v: NormView): { score: numb
       if (v.fields.length >= 4) s += 1;
       if (v.fields.length <= 2 && c.ys.length) s -= 0.5;
       break;
+    case "waterfall": {
+      const vals = distinct(v, c.x as string).map(
+        (xv) => v.rows.find((r) => r.values[c.x as string]?.s === xv.s)?.values[c.ys[0] as string]?.n ?? 0,
+      );
+      // a true bridge (start, steps, end) is what a waterfall is for; loose contributions much less so
+      s += isBridge(vals) ? 1 : -1.5;
+      break;
+    }
+    case "timeline":
+      if (v.rows.length > 20) s -= 0.5;
+      break;
+    case "facet": {
+      const k = distinct(v, c.facet as string).length;
+      if (k > 5) s += 1;
+      if (k <= 3) s -= 1; // a few lines share one chart better
+      if (v.spec.encoding?.facet) s += REQUEST_BONUS;
+      break;
+    }
   }
   return { score: s, notes };
 }
@@ -540,7 +821,143 @@ function build(c: Candidate, v: NormView, view: ViewMeta): Visual {
       return buildHeatmap(c, v, view);
     case "table":
       return buildTable(v, view);
+    case "point":
+      return buildPoint(c, v, view);
+    case "waterfall":
+      return buildWaterfall(c, v, view);
+    case "funnel":
+      return buildFunnel(c, v, view);
+    case "timeline":
+      return buildTimeline(c, v, view);
+    case "facet":
+      return buildFacet(c, v, view);
   }
+}
+
+const headOf = (v: NormView) => ({ id: v.spec.id, title: v.spec.title, ...(v.spec.note ? { note: v.spec.note } : {}) });
+const emphasised = (r: NormView["rows"][number], view: ViewMeta) => view.emphasis.some((e) => matches(r, e.where));
+
+function buildPoint(c: Candidate, v: NormView, view: ViewMeta): PointVisual {
+  const x = c.x as string;
+  const y = c.y as string;
+  const groups = c.color ? distinct(v, c.color).map((z) => z.s) : [];
+  const xu = v.byName.get(x)?.unit;
+  const yu = v.byName.get(y)?.unit;
+  return {
+    kind: "point",
+    ...headOf(v),
+    xLabel: x,
+    yLabel: y,
+    ...(xu ? { xUnit: xu } : {}),
+    ...(yu ? { yUnit: yu } : {}),
+    series: groups,
+    points: v.rows
+      .filter((r) => r.values[x]?.n != null && r.values[y]?.n != null)
+      .map((r) => ({
+        x: r.values[x]?.n as number,
+        y: r.values[y]?.n as number,
+        ...(c.label && r.values[c.label] ? { label: r.values[c.label]?.s } : {}),
+        series: c.color ? Math.max(0, groups.indexOf(r.values[c.color]?.s ?? "")) : 0,
+        emphasis: emphasised(r, view),
+      })),
+    view: { ...view, x },
+  };
+}
+
+function stepRows(c: Candidate, v: NormView, view: ViewMeta) {
+  const x = c.x as string;
+  const y = c.ys[0] as string;
+  return distinct(v, x).map((xv) => {
+    const r = v.rows.find((row) => row.values[x]?.s === xv.s);
+    return { label: clip(xv.s, 40), value: r?.values[y]?.n ?? 0, emphasis: r ? emphasised(r, view) : false };
+  });
+}
+
+function buildWaterfall(c: Candidate, v: NormView, view: ViewMeta): WaterfallVisual {
+  const rows = stepRows(c, v, view);
+  const bridge = isBridge(rows.map((r) => r.value));
+  const steps: WaterfallVisual["steps"] = [];
+  let run = 0;
+  rows.forEach((r, i) => {
+    const total = bridge && (i === 0 || i === rows.length - 1);
+    if (total) {
+      steps.push({ ...r, total: true, start: 0, end: r.value });
+      run = r.value;
+    } else {
+      steps.push({ ...r, total: false, start: run, end: run + r.value });
+      run += r.value;
+    }
+  });
+  if (!bridge) steps.push({ label: "Total", value: run, total: true, start: 0, end: run, emphasis: false });
+  const unit = unitOf(v, c.ys);
+  return { kind: "waterfall", ...headOf(v), steps, ...(unit ? { unit } : {}), view };
+}
+
+function buildFunnel(c: Candidate, v: NormView, view: ViewMeta): FunnelVisual {
+  const rows = stepRows(c, v, view);
+  const first = rows[0]?.value || 1;
+  const unit = unitOf(v, c.ys);
+  return {
+    kind: "funnel",
+    ...headOf(v),
+    stages: rows.map((r, i) => {
+      const prev = i > 0 ? (rows[i - 1]?.value ?? 0) : 0;
+      return { ...r, share: r.value / first, conversion: i === 0 ? null : prev > 0 ? r.value / prev : 0 };
+    }),
+    ...(unit ? { unit } : {}),
+    view,
+  };
+}
+
+function buildTimeline(c: Candidate, v: NormView, view: ViewMeta): TimelineVisual {
+  const t = c.x as string;
+  const rows = v.rows.filter((r) => r.values[t]).sort((a, b) => (a.values[t]?.n ?? 0) - (b.values[t]?.n ?? 0));
+  return {
+    kind: "timeline",
+    ...headOf(v),
+    events: rows.map((r) => {
+      const end = c.end ? r.values[c.end]?.s : undefined;
+      const detail = c.detail ? r.values[c.detail]?.s : undefined;
+      return {
+        when: r.values[t]?.s ?? "",
+        ...(end ? { end } : {}),
+        label: clip(r.values[c.label as string]?.s ?? "", 80),
+        ...(detail ? { detail: clip(detail, 80) } : {}),
+        emphasis: emphasised(r, view),
+      };
+    }),
+    total: rows.length,
+    view: { ...view, x: t },
+  };
+}
+
+function buildFacet(c: Candidate, v: NormView, view: ViewMeta): FacetVisual {
+  const x = c.x as string;
+  const by = c.facet as string;
+  const y = c.ys[0] as string;
+  const xs = distinct(v, x);
+  const lastOf = (vals: (number | null)[]) => vals.findLast((z) => z !== null) ?? Number.NEGATIVE_INFINITY;
+  const panels = distinct(v, by)
+    .map((g) => {
+      const rows = v.rows.filter((r) => r.values[by]?.s === g.s);
+      return {
+        name: clip(g.s, 40),
+        values: xs.map((xv) => rows.find((r) => r.values[x]?.s === xv.s)?.values[y]?.n ?? null),
+        emphasis: rows.some((r) => emphasised(r, view)),
+      };
+    })
+    // largest latest value first, so the panels also read as a ranking
+    .sort((a, b) => lastOf(b.values) - lastOf(a.values));
+  const unit = unitOf(v, c.ys);
+  return {
+    kind: "facet",
+    ...headOf(v),
+    categories: xs.map((z) => z.s),
+    panels,
+    ...(unit ? { unit } : {}),
+    total: panels.length,
+    view: { ...view, x, color: by },
+  };
 }
 
 // ---------- status and scales ----------

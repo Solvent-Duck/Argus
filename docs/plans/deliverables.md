@@ -271,6 +271,14 @@ The harness is built on hand-written fixtures rather than real agent runs: `scri
 - The one miss left is an email subject in small type at half size.
 - At 100% the eval is saturated again. Harder Boards would tell layouts apart from here: more agents than fit on one screen, longer outlines, several views per deliverable, and the timed human version.
 
+### Phase 4: the remaining marks (2026-10-17)
+
+- **Marks.** `point` (two numbers, labelled by a field that differs on every row, at most three colour groups), `waterfall` (totals at the ends when the steps bridge them, else a total added; rises and falls in the diverging pair), `funnel` (stages that only narrow, with conversion from each stage to the next), `timeline` (dated events in order with a second line, emphasis ringed) and `facet` (small multiples of a line on one shared scale, sorted by latest value). Each has hard rules, a score per intent, geometry in core, tile degradation where it needs one (a timeline keeps the emphasised and latest six events, small multiples the first six panels), a renderer and a screen-reader table. `area` came with phase 1. A flow intent now has two marks, so the "no mark yet" warning applies only when neither fits.
+- **Tuning found on the way.** A line with more than five series now loses to small multiples. A field named in `encoding.facet` is never used as a colour. Grouped bars with most pairs missing lose to the alternatives (the fund-flows example now draws as a from × to heatmap rather than a field of zero bars). A sequence of events is now a timeline rather than a table.
+- **Unmet report.** `node scripts/unmet-report.ts [dirs…]` reads recordings (default `runs/` and `fixtures/`), groups every `unmet` note by the shape it asks for (Sankey, map, Gantt, treemap, network, box plot, slope, bubble, radar, bullet, candlestick, Venn, other), and prints counts with what was drawn instead. It is the backlog for new marks.
+- **Fixture.** `scripts/make-marks-fixture.ts` writes `fixtures/sessions/marks.jsonl` (one view per new mark and two `unmet` notes); `e2e/marks.spec.ts` plays it.
+- Not built from the original list: a `size` channel and a geo map. Both wait for the unmet report to ask for them.
+
 ## Phases
 
 Each phase ships on its own and leaves the Board better than before.

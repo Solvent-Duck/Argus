@@ -149,6 +149,61 @@ export function ScreenReaderTable({ v }: { v: Visual }) {
               </tr>
             </>
           )}
+          {v.kind === "point" &&
+            v.points.map((p, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: points keep the data's order
+              <tr key={i}>
+                <th scope="row">{p.label ?? `Point ${i + 1}`}</th>
+                <td>{`${v.xLabel} ${formatValue(p.x, v.xUnit)}`}</td>
+                <td>{`${v.yLabel} ${formatValue(p.y, v.yUnit)}`}</td>
+                {v.series.length > 1 && <td>{v.series[p.series]}</td>}
+              </tr>
+            ))}
+          {v.kind === "waterfall" &&
+            v.steps.map((st) => (
+              <tr key={st.label}>
+                <th scope="row">{st.label}</th>
+                <td>{`${st.total ? "Total" : "Change"} ${formatValue(st.value, v.unit)}`}</td>
+              </tr>
+            ))}
+          {v.kind === "funnel" &&
+            v.stages.map((st) => (
+              <tr key={st.label}>
+                <th scope="row">{st.label}</th>
+                <td>{formatValue(st.value, v.unit)}</td>
+                <td>{st.conversion === null ? "" : `${formatPct(st.conversion * 100)} of previous`}</td>
+              </tr>
+            ))}
+          {v.kind === "timeline" &&
+            v.events.map((e, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: events keep their date order
+              <tr key={i}>
+                <th scope="row">{e.end ? `${e.when} – ${e.end}` : e.when}</th>
+                <td>{e.label}</td>
+                <td>{e.detail ?? ""}</td>
+              </tr>
+            ))}
+          {v.kind === "facet" && (
+            <>
+              <tr>
+                <td />
+                {v.categories.map((c) => (
+                  <th key={c} scope="col">
+                    {c}
+                  </th>
+                ))}
+              </tr>
+              {v.panels.map((p) => (
+                <tr key={p.name}>
+                  <th scope="row">{p.name}</th>
+                  {p.values.map((x, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: one cell per category, in order
+                    <td key={i}>{cellText(x, v.unit)}</td>
+                  ))}
+                </tr>
+              ))}
+            </>
+          )}
           {v.kind === "donut" &&
             v.slices.map((s) => {
               const total = v.slices.reduce((a, b) => a + b.value, 0);
