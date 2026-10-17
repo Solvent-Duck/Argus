@@ -67,6 +67,7 @@ const events: Ev[] = [
     id: "acme-dd",
     title: "Acme Health diligence",
     goal: "Go / no-go for IC on Friday",
+    preset: "diligence",
     outline: ["Financial", "Commercial", "Regulatory", "Team", "Data-room requests"],
   }),
   result(640, "toolu_begin", 'Started "Acme Health diligence" with 5 steps.'),

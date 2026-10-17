@@ -1,9 +1,11 @@
 // Deliverables: the work product of a task, declared up front and filled in as the agent works, so anyone glancing
 // at the Board sees its shape (a checklist of steps), its bottom line and its lead view before the answer exists.
-// The agent calls `begin_task` once with an outline, `update_task` as things settle, and places views in it with
-// `present_view`'s `deliverable`. Pure data, like visuals: the adapter folds the calls into `RunState.deliverables`.
+// The agent calls `begin_task` once with an outline (or a preset that brings one, presets.ts), `update_task` as
+// things settle, and places views in it with `present_view`'s `deliverable`. Pure data, like visuals: the adapter
+// folds the calls into `RunState.deliverables`.
 
 import { z } from "zod";
+import { PRESET_IDS, PRESET_LIST, presetById } from "./presets.ts";
 import { visualId } from "./visual.ts";
 
 export const BEGIN_TASK_TOOL = "mcp__argus__begin_task";
@@ -25,14 +27,31 @@ export const beginTaskShape = {
   id: visualId.describe("Your id for this deliverable; reuse it in update_task and in present_view's deliverable"),
   title: z.string().trim().min(1).max(100).describe("What you are producing, e.g. 'Acme Health diligence'"),
   goal: z.string().trim().min(1).max(240).optional().describe("What it is for, e.g. 'Go / no-go for IC on Friday'"),
+  preset: z
+    .string()
+    .refine((p) => PRESET_IDS.includes(p), { message: `must be one of ${PRESET_LIST}` })
+    .optional()
+    .describe(
+      `A starting point for common kinds of task (${PRESET_LIST}): it brings an outline if you give none, and the result suggests the views that usually carry that work`,
+    ),
   outline: z
     .array(label)
     .min(1)
     .max(12)
-    .describe("The steps or sections the work will cover, in order; shown as a checklist that fills in as you go"),
+    .optional()
+    .describe(
+      "The steps or sections the work will cover, in order; shown as a checklist that fills in as you go. Optional with a preset",
+    ),
 };
-export const beginTaskSchema = z.strictObject(beginTaskShape);
+export const beginTaskSchema = z
+  .strictObject(beginTaskShape)
+  .refine((b) => b.outline || b.preset, { message: "give an outline, or a preset that brings one", path: ["outline"] });
 export type BeginTask = z.output<typeof beginTaskSchema>;
+
+/** The steps a begin_task call starts with: its own outline, else its preset's. */
+export function outlineOf(b: BeginTask): string[] {
+  return b.outline ?? (b.preset ? (presetById(b.preset)?.outline ?? []) : []);
+}
 
 const stepUpdate = z.union([
   z.enum(STEP_STATUS),
@@ -69,6 +88,7 @@ export type UpdateTask = z.output<typeof updateTaskSchema>;
 /** The system-prompt addendum for deliverables: declare the work up front, keep it current. */
 export const TASK_INSTRUCTIONS = [
   "People watch your work on a board, without reading your messages. At the start of each task, call mcp__argus__begin_task with an id, a title for what you are producing, its goal, and an outline: the 3 to 8 steps or sections the work will cover. A one-line question needs no task.",
+  `For common kinds of task, name a preset (${PRESET_LIST}) instead of or as well as an outline: it brings a standard outline and its result suggests the views that usually carry that work.`,
   "As you work, call mcp__argus__update_task: mark steps doing, done or blocked as they change, and keep bottom_line current with the conclusion so far in one line a reader can act on (with a verdict only when the task calls for a decision). Place views in the deliverable with present_view's deliverable field, and set lead to the view that says the most at a glance.",
   "Update when something changes, not on every tool call. Do not mention these tools.",
 ].join(" ");
@@ -115,6 +135,8 @@ export interface Deliverable {
   key: string;
   title: string;
   goal: string;
+  /** the preset it was begun with, if any */
+  preset?: string;
   /** the turn it was begun in; it stays in that band */
   turn: number;
   t: number;
@@ -196,7 +218,8 @@ export function beginDeliverable(list: Deliverable[], b: BeginTask, t: number, t
   if (prev) {
     prev.title = b.title;
     if (b.goal) prev.goal = b.goal;
-    for (const l of b.outline)
+    if (b.preset) prev.preset = b.preset;
+    for (const l of outlineOf(b))
       if (!prev.steps.some((s) => same(s.label, l)) && prev.steps.length < MAX_STEPS)
         prev.steps.push({ label: l, status: "todo", t });
     prev.changedT = t;
@@ -208,11 +231,12 @@ export function beginDeliverable(list: Deliverable[], b: BeginTask, t: number, t
     key: b.id,
     title: b.title,
     goal: b.goal ?? "",
+    ...(b.preset ? { preset: b.preset } : {}),
     turn,
     t,
     changedT: t,
     rev: 0,
-    steps: [...new Set(b.outline)].map((label) => ({ label, status: "todo" as const, t })),
+    steps: [...new Set(outlineOf(b))].map((label) => ({ label, status: "todo" as const, t })),
     bottom: null,
     panels: [],
     lead: null,

@@ -14,6 +14,7 @@ test("a deliverable fills in on the canvas and leads the agent's Board widget", 
 
   // the canvas: the deliverable card, and each view drawn with the mark the chooser picked
   const card = page.locator(".node.deliverable");
+  await expect(card.locator(".dl-kicker")).toHaveText("Diligence");
   await expect(card.locator(".dl-title")).toHaveText("Acme Health diligence");
   await expect(card.locator(".dl-verdict")).toHaveText("Hold");
   await expect(card.locator(".dl-count")).toHaveText("3 of 5 done · 1 blocked");

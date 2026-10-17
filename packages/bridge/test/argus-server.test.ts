@@ -140,6 +140,20 @@ describe("argus MCP server", () => {
     expect(text(again)).toMatch(/^Revised/);
   });
 
+  it("returns a preset's outline and suggested views from begin_task", async () => {
+    const client = await connect();
+    const r = await client.callTool({
+      name: "begin_task",
+      arguments: { id: "src", title: "PT clinics", preset: "sourcing" },
+    });
+    expect(r.isError).toBeFalsy();
+    expect(text(r)).toMatch(/^Started "PT clinics" with 5 steps \(Criteria, Long list, Screen, Score, Shortlist\)/);
+    expect(text(r)).toMatch(/Preset: Sourcing\./);
+    expect(text(r)).toMatch(/- Shortlist \(lead\): present_entities/);
+    const bad = await client.callTool({ name: "begin_task", arguments: { id: "x", title: "T", preset: "poetry" } });
+    expect(bad.isError).toBe(true);
+  });
+
   it("starts and updates a task, refusing updates to one it never began", async () => {
     const client = await connect();
     const unknown = await client.callTool({ name: "update_task", arguments: { id: "dd", steps: { Legal: "done" } } });

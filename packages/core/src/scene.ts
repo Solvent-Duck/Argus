@@ -12,6 +12,7 @@ import type { Bounds } from "./camera.ts";
 import { type CursorStatus, cursorStatus, cursorVerb } from "./cursor.ts";
 import { type BottomLine, type Deliverable, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AttachmentKind, Stance } from "./events.ts";
+import { presetById } from "./presets.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
   type FigureTrace,
@@ -221,6 +222,8 @@ export type SceneNode = Base &
         type: "deliverable";
         title: string;
         goal: string;
+        /** the preset's name, e.g. "Diligence" */
+        kind?: string;
         bottom: BottomLine | null;
         steps: Step[];
         progress: Progress;
@@ -861,6 +864,7 @@ export class SceneBuilder {
                 urls: [],
                 title: d.title,
                 goal: d.goal,
+                ...(d.preset ? { kind: presetById(d.preset)?.title ?? d.preset } : {}),
                 bottom: d.bottom,
                 steps: d.steps,
                 progress: progressOf(d),

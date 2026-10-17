@@ -279,6 +279,14 @@ The harness is built on hand-written fixtures rather than real agent runs: `scri
 - **Fixture.** `scripts/make-marks-fixture.ts` writes `fixtures/sessions/marks.jsonl` (one view per new mark and two `unmet` notes); `e2e/marks.spec.ts` plays it.
 - Not built from the original list: a `size` channel and a geo map. Both wait for the unmet report to ask for them.
 
+### Phase 5: presets (2026-10-17)
+
+- `core/presets.ts` holds the six presets as data (`presetSchema`, ready for user presets in phase 8): research, financials, diligence, sourcing, memo, email. Each suggests an outline, a bottom line, whether to give a verdict, two to four views or objects with one marked lead, and a tip or two.
+- Every suggested view carries a minimal example, and a test runs each through the chooser: the financials bridge must draw as a waterfall, the diligence matrix as a heatmap, the sourcing funnel as a funnel, and so on. A preset can't suggest something the grammar would draw differently.
+- `begin_task` takes `preset`. With no outline it uses the preset's; its result appends `presetGuide`, a few lines per panel naming the tool, the intent, example fields and the mark. The prompt only lists the preset names.
+- The deliverable records its preset; the canvas card's kicker and the Board widget's title line show its name ("Diligence"). The compact idle widget leaves it out, like the rest of the title line.
+- Differences from the plan: no `argus/presets` event, since presets live in code and the guidance an agent saw is in its recording as the tool result; no per-agent default preset on `AgentProfile` yet.
+
 ## Phases
 
 Each phase ships on its own and leaves the Board better than before.

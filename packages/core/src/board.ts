@@ -8,6 +8,7 @@ import { degradeVisual } from "./degrade.ts";
 import { type BottomLine, type Deliverable, deltaSince, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AgentProfile } from "./events.ts";
 import { isObject, objectDelta } from "./objects.ts";
+import { presetById } from "./presets.ts";
 import { buildStages, type Stage, type StageItem } from "./stages.ts";
 import { type Control, figureTrace, type RunState, type ShownVisual, visualTrace } from "./state.ts";
 import { stripMarkers } from "./text.ts";
@@ -60,6 +61,8 @@ export interface BoardWidget {
 export interface BoardDeliverable {
   id: string;
   title: string;
+  /** the preset's name, e.g. "Diligence" */
+  kind?: string;
   goal: string;
   /** `fresh`: changed since you last looked */
   bottom: (BottomLine & { fresh: boolean }) | null;
@@ -128,6 +131,7 @@ function widget(p: AgentProfile, S: RunState, vt: number, seen: number): BoardWi
   const deliverable: BoardDeliverable | null = d && {
     id: d.id,
     title: d.title,
+    ...(d.preset ? { kind: presetById(d.preset)?.title ?? d.preset } : {}),
     goal: d.goal,
     bottom: d.bottom && { ...d.bottom, fresh: looked && d.bottom.t > seen },
     steps: d.steps.map((s) => ({ ...s, fresh: looked && s.t > seen && s.t > d.t })),

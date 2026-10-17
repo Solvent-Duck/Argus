@@ -72,6 +72,7 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
         <div className="widget-main">
           {w.size !== "s" && d ? (
             <p className="widget-producing" title={w.prompt}>
+              {d.kind && <span className="widget-kind">{d.kind}</span>}
               {d.title}
               {d.others > 0 && <span className="widget-others"> · +{d.others} more</span>}
             </p>

@@ -80,7 +80,7 @@ Every task gets a work product with a visual shape that fills in as the agent wo
   - [x] Board layout from the eval: lead view beside the text on wide widgets and on widgets waiting on you, step list only while there is no view; with views now 100% (chart questions 59% → 100%)
   - [ ] Harder Boards: more agents than fit on screen, several views per deliverable, the timed human version
 - [x] P4: `point`, `waterfall`, `funnel`, `timeline`, `facet` (small multiples) through `present_view` (`area` came with P1); `scripts/unmet-report.ts`
-- [ ] P5: presets as data (research, financials, diligence, sourcing, memo, email)
+- [x] P5: presets as data (research, financials, diligence, sourcing, memo, email): `begin_task`'s `preset` brings an outline and returns suggested views, each checked against the chooser
 - [ ] P6: toolkit `produces` mappings for integrations
 - [ ] P7: distiller for text-only turns
 - [ ] P8: user presets (`argus.presets.json`)

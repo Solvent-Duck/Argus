@@ -28,9 +28,13 @@ import {
   mergeSummary,
   messageShape,
   type ObjectKind,
+  outlineOf,
+  PRESET_LIST,
   parseObject,
   parseTaskOp,
   parseVisual,
+  presetById,
+  presetGuide,
   toolkitEntrySchema,
   updateTaskShape,
   type VisualKind,
@@ -183,15 +187,21 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
   const tasks = [
     tool(
       "begin_task",
-      "Declare what you are producing at the start of a task: an id, a title, its goal and an outline of the 3-8 steps or sections it will cover. People watching the board see it as a checklist that fills in, with your bottom line, before the answer exists. Call again with the same id to retitle or add steps.",
+      `Declare what you are producing at the start of a task: an id, a title, its goal and an outline of the 3-8 steps or sections it will cover, or a preset (${PRESET_LIST}) that brings a standard outline and suggests the views that usually carry that work. People watching the board see it as a checklist that fills in, with your bottom line, before the answer exists. Call again with the same id to retitle or add steps.`,
       beginTaskShape as AnyZodRawShape,
       async (args: Record<string, unknown>) => {
         const r = parseTaskOp("mcp__argus__begin_task", args);
         if (!r.ok || r.op.op !== "begin") return text(`Not started. Fix and call again:\n${r.ok ? "" : r.error}`, true);
-        const again = begun.has(r.op.data.id);
-        begun.add(r.op.data.id);
+        const b = r.op.data;
+        const again = begun.has(b.id);
+        begun.add(b.id);
+        const steps = outlineOf(b);
+        const preset = b.preset ? presetById(b.preset) : undefined;
         return text(
-          `${again ? "Updated" : "Started"} "${r.op.data.title}" with ${r.op.data.outline.length} steps. Mark steps and keep the bottom line current with update_task; place views in it with present_view's deliverable: "${r.op.data.id}".`,
+          [
+            `${again ? "Updated" : "Started"} "${b.title}" with ${steps.length} steps (${steps.join(", ")}). Mark steps and keep the bottom line current with update_task; place views in it with present_view's deliverable: "${b.id}".`,
+            ...(preset ? ["", presetGuide(preset)] : []),
+          ].join("\n"),
         );
       },
       { annotations: { readOnlyHint: true }, alwaysLoad: true },
