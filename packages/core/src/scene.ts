@@ -10,6 +10,7 @@
 
 import type { Bounds } from "./camera.ts";
 import { type CursorStatus, cursorStatus, cursorVerb } from "./cursor.ts";
+import { type BottomLine, type Deliverable, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AttachmentKind, Stance } from "./events.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
@@ -38,7 +39,7 @@ export interface Rect {
 }
 
 /** Card widths. Exposed so renderers and tests agree. */
-export const WIDTH = { pill: 214, src: 236, axis: 262, call: 260, figure: 236 } as const;
+export const WIDTH = { pill: 214, src: 236, axis: 262, call: 260, figure: 236, deliverable: 300 } as const;
 export const BAND_GAP = 72;
 export const TURN_HEAD = 44;
 /** How long a thought stays as a bubble before collapsing to a mark. */
@@ -215,6 +216,16 @@ export type SceneNode = Base &
         mime: string;
       }
     | { type: "visual"; visual: Visual; trace: VisualTrace; rev: number }
+    | {
+        /** the work product the agent declared: its bottom line and a checklist of its steps */
+        type: "deliverable";
+        title: string;
+        goal: string;
+        bottom: BottomLine | null;
+        steps: Step[];
+        progress: Progress;
+        rev: number;
+      }
     | { type: "thought"; text: string; fresh: boolean }
     | {
         /** an agent's area on the team canvas: its header and a backdrop behind its work */
@@ -295,6 +306,15 @@ export function figureLines(value: string): number {
 
 export const figureHeight = (value: string): number => 76 + (figureLines(value) - 1) * FIGURE_LINE;
 
+/** Rows of a deliverable card: its header (title, goal, progress bar), the bottom line, and one row per step. */
+export const DELIVERABLE_ROWS = { head: 62, goal: 18, bottom: 56, step: 22, pad: 10 } as const;
+export const deliverableHeight = (d: Pick<Deliverable, "goal" | "bottom" | "steps">): number =>
+  DELIVERABLE_ROWS.head +
+  (d.goal ? DELIVERABLE_ROWS.goal : 0) +
+  (d.bottom ? DELIVERABLE_ROWS.bottom : 0) +
+  d.steps.length * DELIVERABLE_ROWS.step +
+  DELIVERABLE_ROWS.pad;
+
 /** Card height by kind, so layout and DOM agree; the renderer sets it explicitly and clips overflow. */
 export function callHeight(w: Pick<Work, "kind" | "extra">): number {
   const x = w.extra;
@@ -355,6 +375,7 @@ interface BandItems {
   work: RunState["work"];
   figures: RunState["figures"];
   visuals: RunState["visuals"];
+  deliverables: RunState["deliverables"];
   attachments: RunState["attachments"];
   markers: RunState["markers"];
 }
@@ -401,7 +422,17 @@ export class SceneBuilder {
     const bucket = (t: number) => {
       let b = buckets.get(t);
       if (!b) {
-        b = { queries: [], sources: [], axes: [], work: [], figures: [], visuals: [], attachments: [], markers: [] };
+        b = {
+          queries: [],
+          sources: [],
+          axes: [],
+          work: [],
+          figures: [],
+          visuals: [],
+          deliverables: [],
+          attachments: [],
+          markers: [],
+        };
         buckets.set(t, b);
       }
       return b;
@@ -412,6 +443,7 @@ export class SceneBuilder {
     for (const w of S.work) bucket(w.turn).work.push(w);
     for (const f of S.figures) bucket(f.turn).figures.push(f);
     for (const v of S.visuals) bucket(v.turn).visuals.push(v);
+    for (const d of S.deliverables) bucket(d.turn).deliverables.push(d);
     for (const a of S.attachments) bucket(a.turn).attachments.push(a);
     for (const m of S.markers) bucket(m.turn).markers.push(m);
     const turns = [
@@ -433,6 +465,7 @@ export class SceneBuilder {
         work: [],
         figures: [],
         visuals: [],
+        deliverables: [],
         attachments: [],
         markers: [],
       };
@@ -811,8 +844,32 @@ export class SceneBuilder {
         .map((x) => x.unit()),
     );
 
-    // results: key figures and presented visuals, one linear column in arrival order
+    // results: the deliverable, key figures and presented visuals, one linear column in arrival order
     const results: (Unit & { t: number })[] = [
+      ...items.deliverables.map((d) => {
+        const h = deliverableHeight(d);
+        return {
+          t: d.t,
+          h,
+          w: WIDTH.deliverable,
+          emit: (x: number, y: number) =>
+            add(
+              {
+                id: d.id,
+                type: "deliverable",
+                from: "cursor",
+                urls: [],
+                title: d.title,
+                goal: d.goal,
+                bottom: d.bottom,
+                steps: d.steps,
+                progress: progressOf(d),
+                rev: d.rev,
+              },
+              { x, y, w: WIDTH.deliverable, h },
+            ),
+        };
+      }),
       ...items.figures.map((f) => ({
         t: f.t,
         h: figureHeight(f.value),

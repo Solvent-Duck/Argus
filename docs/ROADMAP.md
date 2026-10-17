@@ -26,7 +26,7 @@ The agent presents its key results as charts through `present_*` tools; see [ARC
 - [x] Adapter and scene: visuals appear on a successful call, revise by `id`, Findings column, source edges, provenance check
 - [x] Renderers following the dataviz guidance: validated palette in light and dark, hover tooltip with keyboard focus, legend, screen-reader table
 - [x] System-prompt nudge, bridge, render, escaping and e2e tests
-- [ ] More kinds: `line`, `heatmap`, `comparison` (options by criteria), `progress`/`share`, `table`
+- [~] More kinds: `line`, `heatmap` (also comparisons: options by criteria) and `table` through `present_view`; `progress`/`share` still to do
 - [ ] Visible table view toggle on each visual
 - [ ] Show a visual inline in the chat answer, anchored where the agent refers to it
 - [ ] Export a visual (and the whole canvas) as SVG/PNG; ties into the M2 export item
@@ -66,6 +66,21 @@ Collaborator agents on one shared canvas, each with a cursor; sub-agents as nest
 - [x] Team canvas: territories, commons, Follow/Solo/Hide, Board → team canvas
 - [x] Live consults (`consult_agent`) with deadlock, depth, per-turn, timeout and cancel guards; consult edges on the team canvas
 - [x] Shared notes, file registry with stale-write denial, concurrency cap, per-agent budgets
+
+## Deliverables
+
+Every task gets a work product with a visual shape that fills in as the agent works, so the Board reads at a glance instead of as text. The agent composes views in a small grammar (data + intent; core rules pick or check the encoding) plus fixed-look objects; Argus owns every pixel. Plan: [plans/deliverables.md](plans/deliverables.md).
+
+- [x] P0: `begin_task` / `update_task`, steps and verdict, Board regions (bottom line, progress, since you looked), deliverable card on the canvas
+- [x] P1: grammar core: view spec, chooser and rules, tile degradation, `present_view`; `metric`/`bar`/`arc` resolve to the existing renderers, new `line`/`area`, `heatmap`, `table`
+  - [ ] glyph size (territory headers, low zoom); deliverable in Glance and in the chat answer
+- [ ] P2: objects: `entity`, `finding`, `message` (envelope on the send permission card)
+- [ ] P3: head-to-head glance eval, grammar alone vs. hand-made layouts
+- [ ] P4: `point`, `area`, `waterfall`, `funnel`, `timeline`, `facet`; unmet-intent report
+- [ ] P5: presets as data (research, financials, diligence, sourcing, memo, email)
+- [ ] P6: toolkit `produces` mappings for integrations
+- [ ] P7: distiller for text-only turns
+- [ ] P8: user presets (`argus.presets.json`)
 
 ## M1 · Canvas engine
 

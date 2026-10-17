@@ -11,13 +11,18 @@ export const VISUAL_TOOL_PREFIX = "mcp__argus__present_";
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 /** A source URL, or `tool:<tool_use id>` for a value the agent computed. Same convention as `[[fig:]]`. */
+export const REF_RE = /^(https?:\/\/\S+|tool:\S+)$/;
 const ref = z
   .string()
   .trim()
   .max(500)
-  .regex(/^(https?:\/\/\S+|tool:\S+)$/, "ref must be an http(s) URL or tool:<tool_use id>")
+  .regex(REF_RE, "ref must be an http(s) URL or tool:<tool_use id>")
   .optional()
   .describe("Where the numbers came from: an http(s) URL you read, or tool:<tool_use id> for a result you computed");
+
+export const visualId = z
+  .string()
+  .regex(/^[\w.:-]{1,64}$/, "id must be 1-64 characters of letters, digits and _ . : -");
 
 const common = {
   id: z
@@ -115,16 +120,112 @@ const callout = z.strictObject({
 
 export const visualSchema = z.discriminatedUnion("kind", [metric, bar, donut, callout]);
 
-export type Visual = z.output<typeof visualSchema>;
-export type VisualKind = Visual["kind"];
-export type MetricVisual = Extract<Visual, { kind: "metric" }>;
-export type BarVisual = Extract<Visual, { kind: "bar" }>;
-export type DonutVisual = Extract<Visual, { kind: "donut" }>;
-export type CalloutVisual = Extract<Visual, { kind: "callout" }>;
+/** A visual as a `present_<kind>` tool takes it. */
+export type PresentVisual = z.output<typeof visualSchema>;
+/** The kinds that have their own `present_<kind>` tool. */
+export type VisualKind = PresentVisual["kind"];
+export type MetricVisual = Extract<PresentVisual, { kind: "metric" }>;
+export type BarVisual = Extract<PresentVisual, { kind: "bar" }>;
+export type DonutVisual = Extract<PresentVisual, { kind: "donut" }>;
+export type CalloutVisual = Extract<PresentVisual, { kind: "callout" }>;
+
+/**
+ * What a visual drawn from `present_view` keeps of the agent's spec: the free tier (intent, emphasis, the
+ * deliverable it belongs to) and what the chooser decided about it (warnings), so renderers and the Inspector
+ * can show it.
+ */
+export interface ViewMeta {
+  intent: string;
+  /** the mark the agent asked for, if any */
+  requested?: string;
+  /** field names on each channel */
+  x?: string;
+  color?: string;
+  /** what the agent wants a reader not to miss; `where` matches field values */
+  emphasis: { where: Record<string, string | number>; note?: string }[];
+  /** what the chooser changed or wants the agent to know */
+  warnings: string[];
+  /** what the agent wanted that the grammar can't draw yet */
+  unmet?: string;
+  /** the deliverable (by the agent's id) the view belongs to */
+  deliverable?: string;
+  /** every row's ref, deduplicated */
+  refs: string[];
+}
+
+/** One status or intensity a cell or value can have. `level` (0..1) places it on a sequential ramp. */
+export type Tone = "good" | "warning" | "serious" | "critical" | "neutral" | "seq";
+
+/** Series over an ordered x (time or an ordinal scale). */
+export interface LineVisual {
+  kind: "line";
+  id: string;
+  title: string;
+  note?: string;
+  /** x labels in order */
+  categories: string[];
+  series: { name: string; values: (number | null)[] }[];
+  unit?: string;
+  area: boolean;
+  view: ViewMeta;
+}
+
+export interface HeatCell {
+  /** what the cell says: the value formatted, or the ordinal label */
+  label: string;
+  value: number | null;
+  tone: Tone;
+  /** 0..1, position on the scale */
+  level: number;
+}
+
+/** Two discrete axes and a value per cell: status matrices (RAG), scorecards, intensity grids. */
+export interface HeatmapVisual {
+  kind: "heatmap";
+  id: string;
+  title: string;
+  note?: string;
+  xLabel: string;
+  yLabel: string;
+  columns: string[];
+  rows: string[];
+  /** rows × columns; null where there is no value */
+  cells: (HeatCell | null)[][];
+  /** "status" for words like red/amber/green, "ordinal" for another ordered scale, "sequential" for numbers */
+  scale: "status" | "ordinal" | "sequential";
+  legend: { label: string; tone: Tone; level: number }[];
+  unit?: string;
+  view: ViewMeta;
+}
+
+export interface TableColumn {
+  name: string;
+  type: "nominal" | "ordinal" | "quantitative" | "temporal";
+  unit?: string;
+}
+
+/** Rows and columns, with in-cell bars on one numeric column and status dots on ordinal ones. */
+export interface TableVisual {
+  kind: "table";
+  id: string;
+  title: string;
+  note?: string;
+  columns: TableColumn[];
+  rows: { cells: (string | number | null)[]; tones: (Tone | null)[]; emphasis: boolean }[];
+  /** index of the numeric column drawn with in-cell bars, if any */
+  bars: number | null;
+  /** rows in the data; `rows` may hold fewer */
+  total: number;
+  view: ViewMeta;
+}
+
+/** Anything the canvas can draw: a `present_<kind>` visual (maybe resolved from a view) or a grammar-only mark. */
+export type Visual = (PresentVisual & { view?: ViewMeta }) | LineVisual | HeatmapVisual | TableVisual;
+export type DrawKind = Visual["kind"];
 
 export const VISUAL_KINDS = visualSchema.options.map((o) => o.shape.kind.value) as VisualKind[];
 
-export type ParseVisual = { ok: true; visual: Visual } | { ok: false; error: string };
+export type ParseVisual = { ok: true; visual: PresentVisual } | { ok: false; error: string };
 
 /**
  * Validates a tool input. On failure `error` is written for the agent to read and fix its call:
@@ -143,10 +244,11 @@ export function parseVisual(input: unknown): ParseVisual {
 
 /** The system-prompt addendum that tells the agent the visual tools exist and when to reach for them. */
 export const VISUAL_INSTRUCTIONS = [
-  "You can put charts and key findings on the canvas with the mcp__argus__present_* tools: present_metric (one headline number), present_bar (compare categories), present_donut (how a whole divides, 3-6 parts), present_callout (a key finding, decision or caveat).",
-  "Once the numbers are settled and before you write any of the final answer, decide which visuals the answer needs, if any: which results a reader should see rather than read, and which tool fits each. Most answers built on numbers or comparisons need 1 to 3; a qualitative answer may need none. Skip a visual when a sentence says it as well, and use at most 5. Make those calls first, then write the answer.",
-  "Give every number a ref: the URL you read it from, or tool:<tool_use id> if you computed it. The canvas checks each ref against what you actually did.",
-  "A rejected call lists what to fix; correct it and call again. The visuals are shown right after your answer's opening paragraph, so the explanation that follows need not walk through every number they show. Do not mention the tools.",
+  "Put results on the canvas with mcp__argus__present_view (data: typed fields, rows and an intent; the chart is chosen for you) and mcp__argus__present_callout (a key finding, decision or caveat).",
+  "Describe the data, not the chart; suggest a mark only when sure. Use emphasis for at most two things a reader must not miss, and unmet when no chart fits what you wanted.",
+  "Present results as they settle, not only at the end. Skip a view when a sentence says it as well; most answers need 1 to 3, at most 6.",
+  "Give every row a ref: the URL you read it from, or tool:<tool_use id> if you computed it. The canvas checks each ref against what you did.",
+  "A rejected call lists what to fix; fix it and call again. Reuse an id to revise. Views show after your answer's opening paragraph, so the text need not walk through their numbers. Do not mention the tools.",
 ].join(" ");
 
 /** The fields of each kind without `kind` itself: the input schema of its `present_<kind>` tool. */
@@ -170,7 +272,8 @@ export function visualKindOfTool(name: string): VisualKind | null {
 
 /** Every source reference in a visual, deduplicated. Drives provenance badges and edges. */
 export function refsOf(v: Visual): string[] {
-  const out: (string | undefined)[] = [v.kind === "bar" || v.kind === "donut" ? undefined : v.ref];
+  const out: (string | undefined)[] = [...(v.view?.refs ?? [])];
+  if (v.kind === "metric" || v.kind === "callout") out.push(v.ref);
   if (v.kind === "bar") for (const s of v.series) out.push(s.ref);
   if (v.kind === "donut") for (const s of v.slices) out.push(s.ref);
   return [...new Set(out.filter((r): r is string => !!r))];

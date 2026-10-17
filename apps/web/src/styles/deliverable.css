@@ -1,0 +1,244 @@
+/* ---------- deliverables: the bottom line, progress and steps, on the canvas card and the Board ---------- */
+
+.dl-bottom {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+.dl-line {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-width: 0;
+}
+.dl-verdict {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font: 600 11px / 16px var(--font-ui);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #fff;
+  background: var(--status-neutral);
+}
+.dl-verdict.v-go {
+  background: var(--status-good);
+}
+.dl-verdict.v-hold {
+  background: var(--status-warning);
+  color: #1a1a19;
+}
+.dl-verdict.v-no-go {
+  background: var(--status-critical);
+}
+.dl-verdict.v-n\/a {
+  color: #1a1a19;
+}
+
+.dl-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.dl-segs {
+  flex: 1;
+  display: flex;
+  gap: 2px;
+  min-width: 40px;
+}
+.dl-segs i {
+  flex: 1;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.dl-segs i.s-doing {
+  background: color-mix(in srgb, var(--agent) 45%, var(--line));
+}
+.dl-segs i.s-done {
+  background: var(--agent);
+}
+.dl-segs i.s-blocked {
+  background: var(--status-critical);
+}
+.dl-count {
+  flex: none;
+  font: 400 11px / 1 var(--font-ui);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.dl-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+  min-width: 0;
+  color: var(--ink);
+}
+.dl-steps .g {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  color: var(--faint);
+}
+.dl-steps .l {
+  flex: none;
+  max-width: 60%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-steps .n {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-steps .s-todo {
+  color: var(--muted);
+}
+.dl-steps .s-doing .g {
+  color: var(--agent);
+}
+.dl-steps .s-doing .l {
+  font-weight: 600;
+}
+.dl-steps .s-done .g {
+  color: var(--agent);
+}
+.dl-steps .s-blocked .g,
+.dl-steps .s-blocked .n {
+  color: var(--status-critical);
+}
+.dl-steps .more {
+  color: var(--faint);
+  padding-left: 20px;
+}
+
+/* changed since you last looked: a short pulse when it arrives, then a steady marker until seen */
+.dl-steps li.fresh,
+.dl-bottom.fresh {
+  position: relative;
+  animation: dl-arrive 1.2s ease-out 1;
+}
+.dl-steps li.fresh::before,
+.dl-bottom.fresh::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--agent);
+}
+.dl-bottom.fresh::before {
+  top: 10px;
+}
+@keyframes dl-arrive {
+  from {
+    background: var(--agent-soft);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+/* the canvas card */
+.artifact.deliverable {
+  padding: 10px 14px;
+  gap: 0;
+}
+.dl-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dl-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.dl-kicker {
+  font: 500 9.5px / 12px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--agent);
+}
+.dl-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-head .dl-progress {
+  margin-top: 4px;
+}
+.dl-goal {
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-card .dl-bottom {
+  padding-top: 8px;
+  font-size: 13px;
+}
+
+/* on the Board */
+.widget-producing {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.widget-others {
+  color: var(--faint);
+}
+.widget .dl-bottom {
+  font-size: 15px;
+}
+.widget.l .dl-bottom {
+  font-size: 17px;
+}
+.widget-delta {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--agent);
+  border: 1px solid color-mix(in srgb, var(--agent) 40%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-steps li.fresh,
+  .dl-bottom.fresh {
+    animation: none;
+  }
+}

@@ -4,7 +4,10 @@
 import { type SceneNode, visualRows, visualSize } from "@argus/core";
 import { BarChart } from "./BarChart.tsx";
 import { Callout, toneLabel } from "./Callout.tsx";
+import { DataTable } from "./DataTable.tsx";
 import { Donut } from "./Donut.tsx";
+import { Heatmap } from "./Heatmap.tsx";
+import { LineChart } from "./LineChart.tsx";
 import { Metric } from "./Metric.tsx";
 import { ScreenReaderTable } from "./Table.tsx";
 
@@ -25,6 +28,9 @@ export function VisualNode({ n }: { n: Pick<VisualSceneNode, "visual" | "trace">
       {v.kind === "bar" && <BarChart v={v} w={w} h={h} rows={rows} />}
       {v.kind === "donut" && <Donut v={v} w={w} rows={rows} />}
       {v.kind === "callout" && <Callout v={v} rows={rows} />}
+      {v.kind === "line" && <LineChart v={v} w={w} h={h} rows={rows} />}
+      {v.kind === "heatmap" && <Heatmap v={v} w={w} rows={rows} />}
+      {v.kind === "table" && <DataTable v={v} rows={rows} />}
       {v.note && rows.note && (
         <div className="vis-note" style={{ top: rows.note.y, height: rows.note.h }} title={v.note}>
           {v.note}

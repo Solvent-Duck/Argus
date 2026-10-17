@@ -165,8 +165,8 @@ describe("tool plumbing", () => {
 });
 
 describe("VISUAL_INSTRUCTIONS", () => {
-  it("names every tool, asks for refs, and stays short", () => {
-    for (const k of VISUAL_KINDS) expect(VISUAL_INSTRUCTIONS).toContain(`present_${k}`);
+  it("names the offered tools, asks for refs, and stays short", () => {
+    for (const t of ["present_view", "present_callout"]) expect(VISUAL_INSTRUCTIONS).toContain(t);
     expect(VISUAL_INSTRUCTIONS).toMatch(/ref/);
     expect(VISUAL_INSTRUCTIONS.length).toBeLessThan(1100);
   });

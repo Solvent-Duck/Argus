@@ -1,11 +1,14 @@
 // One agent on the Board. What it shows depends on what the agent needs from you:
 // input (the request itself, answerable here), review (its answer and output graphic), active (the step it is
 // on), idle (just its output graphic and name), empty (its name and role).
+// An agent with a deliverable shows it in fixed regions instead of text: what it is producing, the bottom line,
+// its lead view, and its steps as a progress bar, with what changed since you last looked marked.
 
 import type { BoardWidget } from "@argus/core";
 import { type CSSProperties, useLayoutEffect, useRef } from "react";
 import { Avatar } from "../chat/AgentBar.tsx";
 import { ControlCard } from "../chat/ControlCard.tsx";
+import { BottomLine, ProgressBar, StepList } from "../deliverable/Deliverable.tsx";
 import { openAgent } from "../engine/player.ts";
 import { splitLead } from "../glance/lead.ts";
 import { duration, FitVisual, StageBody, withoutCitations } from "../glance/StageCard.tsx";
@@ -20,6 +23,10 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
   const ref = useMasonrySpan<HTMLElement>();
   const ago = w.attention !== "empty" && vt > w.since ? duration(vt - w.since) : "";
   const lead = w.answer ? splitLead(withoutCitations(w.answer)).lead : "";
+  const d = w.deliverable;
+  const done = w.attention === "review" || w.attention === "idle";
+  // the step list is the shape until there is a view to show, and stays on large widgets
+  const steps = d && d.steps.length > 0 && w.attention !== "input" && (w.size === "l" || !w.visual);
   return (
     <article
       ref={ref}
@@ -43,6 +50,11 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
           </button>
           {w.size !== "s" && w.role && <span className="widget-role">{w.role}</span>}
         </div>
+        {w.delta && (
+          <span className="widget-delta" title={`Since you last looked: ${w.delta.text}`}>
+            +{w.delta.count} new
+          </span>
+        )}
         {BADGE[w.attention] && (
           <span className="widget-badge">
             {BADGE[w.attention]}
@@ -51,9 +63,18 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
         )}
       </header>
 
-      {w.size !== "s" && w.prompt && <p className="widget-prompt">{w.prompt}</p>}
+      {w.size !== "s" && d ? (
+        <p className="widget-producing" title={w.prompt}>
+          {d.title}
+          {d.others > 0 && <span className="widget-others"> · +{d.others} more</span>}
+        </p>
+      ) : (
+        w.size !== "s" && w.prompt && <p className="widget-prompt">{w.prompt}</p>
+      )}
 
-      {(w.size !== "s" || w.attention === "empty") && (
+      {d?.bottom && <BottomLine bottom={d.bottom} fresh={d.bottom.fresh} />}
+
+      {(w.size !== "s" || w.attention === "empty") && !(d?.bottom && done) && (
         <p className="widget-headline">
           {w.headline}
           {ago && <span className="widget-ago">{w.attention === "active" ? ago : `${ago} ago`}</span>}
@@ -69,15 +90,24 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
         </div>
       )}
 
-      {w.attention === "active" && w.stage && w.stage.kind !== "answer" && w.stage.kind !== "control" && (
+      {d && <ProgressBar steps={d.steps} progress={d.progress} />}
+
+      {d && w.visual && w.attention !== "input" && (
+        <div className="widget-visual">
+          <FitVisual item={w.visual} />
+        </div>
+      )}
+      {steps && d && <StepList steps={d.steps} max={w.size === "l" ? 8 : 5} />}
+
+      {!d && w.attention === "active" && w.stage && w.stage.kind !== "answer" && w.stage.kind !== "control" && (
         <div className="widget-stage">
           <StageBody stage={w.stage} />
         </div>
       )}
 
-      {(w.attention === "review" || w.attention === "idle") && (
+      {done && (
         <>
-          {w.visual && (
+          {!d && w.visual && (
             <div className="widget-visual">
               <FitVisual item={w.visual} />
             </div>
@@ -92,7 +122,7 @@ export function Widget({ w, vt }: { w: BoardWidget; vt: number }) {
               ))}
             </ul>
           )}
-          {lead && (w.attention === "review" || (!w.visual && !w.figures.length)) && (
+          {lead && !d?.bottom && (w.attention === "review" || (!w.visual && !w.figures.length)) && (
             <p className="widget-answer">{lead.replace(/[*_`#]/g, "")}</p>
           )}
           {w.size === "s" && ago && <p className="widget-foot">Finished {ago} ago</p>}

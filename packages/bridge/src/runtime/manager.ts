@@ -11,6 +11,7 @@ import {
   DEFAULT_PROFILE,
   parseJsonl,
   RESEARCH_INSTRUCTIONS,
+  TASK_INSTRUCTIONS,
   VISUAL_INSTRUCTIONS,
   VISUAL_KINDS,
   visualToolName,
@@ -243,7 +244,9 @@ export class SessionManager {
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,
         disallowedTools: OFF_TASK_TOOLS,
-        appendSystemPrompt: [RESEARCH_INSTRUCTIONS, CLAIM_INSTRUCTIONS, VISUAL_INSTRUCTIONS].join("\n\n"),
+        appendSystemPrompt: [RESEARCH_INSTRUCTIONS, CLAIM_INSTRUCTIONS, VISUAL_INSTRUCTIONS, TASK_INSTRUCTIONS].join(
+          "\n\n",
+        ),
         // each agent gets its own argus server, wired to its own capabilities
         serversFor: (hooks) => ({ [ARGUS_SERVER]: createArgusServer(hooks) }),
         toolkit: this.toolkit,

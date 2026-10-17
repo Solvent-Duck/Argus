@@ -71,6 +71,7 @@ function glyphOf(n: SceneNode): GlyphName {
       return "choice";
     case "figure":
     case "visual":
+    case "deliverable":
       return "artifact";
     case "attachment":
       return "attach";
@@ -113,6 +114,21 @@ function Facts({ n }: { n: SceneNode }) {
     for (const [claim, stance] of Object.entries(s?.stance ?? {})) rows.push([`On “${claim}”`, stance]);
   } else if (n.type === "figure") {
     rows.push(["Value", n.value], ["Source", n.trace.text]);
+  } else if (n.type === "visual") {
+    const view = n.visual.view;
+    rows.push(["Kind", n.visual.kind]);
+    if (view) {
+      rows.push(["Intent", view.intent]);
+      if (view.requested) rows.push(["Asked for", view.requested]);
+      for (const [i, w] of view.warnings.entries()) rows.push([i ? `Chooser (${i + 1})` : "Chooser", w]);
+      if (view.unmet) rows.push(["Wanted", view.unmet]);
+    }
+    if (n.trace.summary) rows.push(["Sources", n.trace.summary.text]);
+  } else if (n.type === "deliverable") {
+    const p = n.progress;
+    rows.push(["Steps", `${p.done} of ${p.total} done${p.blocked ? `, ${p.blocked} blocked` : ""}`]);
+    if (n.goal) rows.push(["Goal", n.goal]);
+    if (n.bottom) rows.push(["Bottom line", `${n.bottom.verdict ? `${n.bottom.verdict} · ` : ""}${n.bottom.line}`]);
   } else if (n.type === "choice") {
     const c = n.tally.counts;
     rows.push(["Support", c.support], ["Mixed", c.mixed], ["Dispute", c.dispute], ["Independent", n.tally.independent]);

@@ -58,5 +58,7 @@ export function cursorVerb(S: RunState, status: CursorStatus = "working"): strin
   if (f) return clip(`Noting ${f.label}`, 60);
   const v = S.visuals.find((x) => x.id === id);
   if (v) return clip(`Charting ${v.visual.title}`, 60);
+  const d = S.deliverables.find((x) => x.id === id);
+  if (d) return clip(`Updating ${d.title}`, 60);
   return "Working";
 }

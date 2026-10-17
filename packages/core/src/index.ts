@@ -1,6 +1,9 @@
 export * from "./board.ts";
 export * from "./camera.ts";
+export * from "./chooser.ts";
 export * from "./cursor.ts";
+export * from "./degrade.ts";
+export * from "./deliverable.ts";
 export * from "./events.ts";
 export * from "./jsonl.ts";
 export * from "./scene.ts";
@@ -13,6 +16,7 @@ export * from "./text.ts";
 export * from "./timeline.ts";
 export * from "./toolkit.ts";
 export * from "./tools.ts";
+export * from "./view.ts";
 export * from "./visual.ts";
 export * from "./visual-layout.ts";
 export * from "./workspace.ts";

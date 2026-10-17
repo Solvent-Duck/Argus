@@ -1,7 +1,7 @@
 // The same numbers as a plain table, visible only to screen readers. Tooltips and labels never gate a value:
 // anything drawn is also here.
 
-import { deltaText, formatPct, formatValue, metricText, type Visual } from "@argus/core";
+import { cellText, deltaText, formatPct, formatValue, metricText, type Visual } from "@argus/core";
 
 export function ScreenReaderTable({ v }: { v: Visual }) {
   if (v.kind === "callout") return null;
@@ -39,6 +39,65 @@ export function ScreenReaderTable({ v }: { v: Visual }) {
                   <th scope="row">{c}</th>
                   {v.series.map((s) => (
                     <td key={s.name}>{formatValue(s.values[i] ?? 0, v.unit)}</td>
+                  ))}
+                </tr>
+              ))}
+            </>
+          )}
+          {v.kind === "line" && (
+            <>
+              <tr>
+                <td />
+                {v.series.map((s) => (
+                  <th key={s.name} scope="col">
+                    {s.name}
+                  </th>
+                ))}
+              </tr>
+              {v.categories.map((c, i) => (
+                <tr key={c}>
+                  <th scope="row">{c}</th>
+                  {v.series.map((s) => (
+                    <td key={s.name}>{cellText(s.values[i] ?? null, v.unit)}</td>
+                  ))}
+                </tr>
+              ))}
+            </>
+          )}
+          {v.kind === "heatmap" && (
+            <>
+              <tr>
+                <td />
+                {v.columns.map((c) => (
+                  <th key={c} scope="col">
+                    {c}
+                  </th>
+                ))}
+              </tr>
+              {v.rows.map((r, ri) => (
+                <tr key={r}>
+                  <th scope="row">{r}</th>
+                  {v.columns.map((c, ci) => (
+                    <td key={c}>{v.cells[ri]?.[ci]?.label ?? "–"}</td>
+                  ))}
+                </tr>
+              ))}
+            </>
+          )}
+          {v.kind === "table" && (
+            <>
+              <tr>
+                {v.columns.map((c) => (
+                  <th key={c.name} scope="col">
+                    {c.name}
+                  </th>
+                ))}
+              </tr>
+              {v.rows.map((r, ri) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id of their own
+                <tr key={ri}>
+                  {v.columns.map((c, i) => (
+                    <td key={c.name}>{cellText(r.cells[i] ?? null, c.unit)}</td>
                   ))}
                 </tr>
               ))}

@@ -2,6 +2,7 @@ import type { CallKind, FrameInfo, SceneNode } from "@argus/core";
 import { type CSSProperties, memo, useLayoutEffect, useRef } from "react";
 import { resolveAgent } from "../chat/agents.ts";
 import { formatBytes, useAttachmentUrl } from "../chat/attachments.tsx";
+import { DeliverableCard } from "../deliverable/Deliverable.tsx";
 import { api } from "../engine/api.ts";
 import { selectAgent, setFrame } from "../engine/player.ts";
 import { followAgent, get, set, useApp } from "../engine/store.ts";
@@ -42,6 +43,8 @@ function classFor(n: SceneNode): string {
       return `artifact ${n.trace.level === "untraced" ? "untraced" : n.trace.level === "seen" ? "seen" : ""}`;
     case "visual":
       return `artifact vis-node ${n.visual.kind} ${n.trace.summary?.level ?? ""}`;
+    case "deliverable":
+      return "artifact deliverable";
     case "territory":
       return `territory st-${n.status}`;
     default:
@@ -491,6 +494,8 @@ function Body({ n }: { n: SceneNode }) {
       );
     case "visual":
       return <VisualNode n={n} />;
+    case "deliverable":
+      return <DeliverableCard n={n} />;
     case "territory":
       return <TerritoryHead n={n} />;
     case "commons":
@@ -553,6 +558,7 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     n.type === "call" ||
     n.type === "turn" ||
     n.type === "visual" ||
+    n.type === "deliverable" ||
     n.type === "figure" ||
     n.type === "attachment" ||
     n.type === "marker" ||

@@ -6,8 +6,11 @@ import {
   type BarVisual,
   type CalloutVisual,
   type DonutVisual,
+  type HeatmapVisual,
+  type LineVisual,
   type MetricVisual,
   refsOf,
+  type TableVisual,
   type Visual,
 } from "./visual.ts";
 
@@ -20,10 +23,14 @@ const LEGEND_H = 22;
 /** Heights of the rows inside a metric's body. */
 export const METRIC_ROWS = { value: 44, delta: 22, spark: 36 } as const;
 
-export const VISUAL_WIDTH = { metric: 236, bar: 360, donut: 320, callout: 320 } as const satisfies Record<
-  Visual["kind"],
-  number
->;
+/** Widths of the fixed-width kinds; heatmaps and tables size to their columns (`visualWidth`). */
+export const VISUAL_WIDTH = { metric: 236, bar: 360, donut: 320, callout: 320, line: 360 } as const;
+
+export function visualWidth(v: Visual): number {
+  if (v.kind === "heatmap") return heatmapLayout(v).w;
+  if (v.kind === "table") return tableLayout(v).w;
+  return VISUAL_WIDTH[v.kind];
+}
 
 /** Rough characters per line for body text at the callout's width. */
 const CALLOUT_CHARS = 40;
@@ -39,7 +46,7 @@ const BAR_VERTICAL_PLOT_H = 170;
 export function titleHeight(v: Visual): number {
   // a callout's tone tag takes the room of about ten characters on the first line
   const len = v.title.length + (v.kind === "callout" ? 10 : 0);
-  const perLine = Math.floor((VISUAL_WIDTH[v.kind] - 28) / 7.2);
+  const perLine = Math.floor((visualWidth(v) - 28) / 7.2);
   return 9 + Math.min(TITLE_MAX_LINES, Math.ceil(len / perLine)) * TITLE_LINE_H + 8;
 }
 
@@ -49,7 +56,7 @@ const NOTE_MAX_LINES = 3;
 /** Height of the footnote: it wraps to up to three lines (rarely more is read), sized for a conservative character width. */
 export function noteHeight(v: Visual): number {
   if (!v.note) return 0;
-  const perLine = Math.floor((VISUAL_WIDTH[v.kind] - 28) / 6);
+  const perLine = Math.floor((visualWidth(v) - 28) / 6);
   return Math.min(NOTE_MAX_LINES, Math.ceil(v.note.length / perLine)) * NOTE_LINE_H + 6;
 }
 
@@ -60,7 +67,7 @@ export function footerHeight(v: Visual): number {
 
 /** Node size for a visual. Fixed per spec so layout stays append-only. */
 export function visualSize(v: Visual): { w: number; h: number } {
-  const w = VISUAL_WIDTH[v.kind];
+  const w = visualWidth(v);
   const note = noteHeight(v);
   const footer = footerHeight(v);
   switch (v.kind) {
@@ -86,7 +93,20 @@ export function visualSize(v: Visual): { w: number; h: number } {
     case "callout": {
       return { w, h: titleHeight(v) + calloutLines(v).length * CALLOUT_LINE_H + 12 + note + footer };
     }
+    case "line":
+      return { w, h: titleHeight(v) + legendHeight(v) + LINE_PLOT_H + note + footer };
+    case "heatmap":
+      return { w, h: titleHeight(v) + LEGEND_H + heatmapLayout(v).bodyH + note + footer };
+    case "table":
+      return { w, h: titleHeight(v) + tableLayout(v).bodyH + note + footer };
   }
+}
+
+/** A legend row for charts whose colours name something: several bar or line series, and every heatmap. */
+function legendHeight(v: Visual): number {
+  if (v.kind === "heatmap") return LEGEND_H;
+  if (v.kind === "bar" || v.kind === "line") return v.series.length > 1 ? LEGEND_H : 0;
+  return 0;
 }
 
 export interface VisualRows {
@@ -102,7 +122,7 @@ export interface VisualRows {
 /** The vertical bands every visual is built from, top to bottom. They always add up to `visualSize(v).h`. */
 export function visualRows(v: Visual): VisualRows {
   const { h } = visualSize(v);
-  const legend = v.kind === "bar" && v.series.length > 1;
+  const legend = legendHeight(v) > 0;
   const top = titleHeight(v) + (legend ? LEGEND_H : 0);
   const bottom = h - footerHeight(v) - noteHeight(v);
   return {
@@ -373,4 +393,170 @@ export function calloutLines(v: CalloutVisual): string[] {
   }
   if (line) lines.push(line);
   return lines;
+}
+
+// ---------- line ----------
+
+const LINE_PLOT_H = 196;
+/** room one x label needs, so neighbours never touch */
+const LINE_LABEL_W = 64;
+
+export interface LineGeometry {
+  plot: Rect;
+  ticks: { value: number; pos: number; label: string }[];
+  /** x position of each category */
+  xs: number[];
+  /** category labels that fit, thinned evenly; always the first and last */
+  labels: { i: number; x: number; text: string }[];
+  series: { name: string; d: string; area: string; points: { i: number; x: number; y: number; value: number }[] }[];
+}
+
+/** A value scale on round numbers. Lines need not start at zero (areas do), so small changes stay visible. */
+export function lineDomain(values: number[], zero: boolean): { min: number; max: number; step: number } {
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  if (zero || lo === hi) return niceDomain(lo, hi);
+  const pad = (hi - lo) * 0.08;
+  lo -= pad;
+  hi += pad;
+  const raw = (hi - lo) / 4;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / mag;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag;
+  // stay on the data's side of zero rather than padding across it
+  const min = Math.floor(lo / step) * step;
+  return { min: Math.min(...values) >= 0 ? Math.max(0, min) : min, max: Math.ceil(hi / step) * step, step };
+}
+
+export function lineGeometry(v: LineVisual, w: number, h: number): LineGeometry {
+  const top = titleHeight(v) + legendHeight(v);
+  const bottom = h - footerHeight(v) - noteHeight(v);
+  const plot = { x: 14 + VALUE_AXIS_W, y: top + 10, w: w - 28 - VALUE_AXIS_W, h: bottom - top - 10 - 26 };
+  const all = v.series.flatMap((s) => s.values.filter((x): x is number => x !== null));
+  const dom = lineDomain(all.length ? all : [0], v.area);
+  const span = dom.max - dom.min || 1;
+  const y = (n: number) => clampPos(plot.y + plot.h - ((n - dom.min) / span) * plot.h);
+  const n = v.categories.length;
+  const xs = v.categories.map((_, i) => clampPos(plot.x + (n === 1 ? plot.w / 2 : (i / (n - 1)) * plot.w)));
+  const ticks: LineGeometry["ticks"] = [];
+  for (let t = dom.min; t <= dom.max + dom.step / 2; t += dom.step)
+    ticks.push({ value: t, pos: y(t), label: formatValue(t, v.unit) });
+  const room = Math.max(1, Math.floor(plot.w / LINE_LABEL_W));
+  const every = Math.max(1, Math.ceil(n / room));
+  const picked = v.categories.map((_, i) => i).filter((i) => i % every === 0);
+  // always label the last point; drop the label before it if the two would crowd
+  const lastPicked = picked.at(-1) ?? 0;
+  if (lastPicked !== n - 1) {
+    if ((xs[n - 1] ?? 0) - (xs[lastPicked] ?? 0) < LINE_LABEL_W && picked.length > 1) picked.pop();
+    picked.push(n - 1);
+  }
+  const labels = picked.map((i) => ({ i, x: xs[i] ?? 0, text: v.categories[i] ?? "" }));
+  const series = v.series.map((s) => {
+    const points = s.values
+      .map((value, i) => (value === null ? null : { i, x: xs[i] ?? 0, y: y(value), value }))
+      .filter((p): p is NonNullable<typeof p> => p !== null);
+    // a gap in the data breaks the line
+    let d = "";
+    let prev = -2;
+    for (const p of points) {
+      d += `${p.i === prev + 1 ? "L" : "M"}${p.x},${p.y} `;
+      prev = p.i;
+    }
+    const base = y(Math.max(dom.min, 0));
+    const area = points.length > 1 ? `${d}L${points.at(-1)?.x},${base} L${points[0]?.x},${base} Z` : "";
+    return { name: s.name, d: d.trim(), area, points };
+  });
+  return { plot, ticks, xs, labels, series };
+}
+
+// ---------- heatmap ----------
+
+const HEAT = { pad: 14, labelW: 116, cellH: 24, flatHead: 20 } as const;
+
+export interface HeatmapLayout {
+  w: number;
+  /** body height: column header plus rows */
+  bodyH: number;
+  cellW: number;
+  cellH: number;
+  labelW: number;
+  /** column header height; labels are angled when the cells are narrower than them */
+  headH: number;
+  angled: boolean;
+}
+
+export function heatmapLayout(v: Pick<HeatmapVisual, "columns" | "rows">): HeatmapLayout {
+  const cols = v.columns.length;
+  const cellW = cols <= 5 ? 56 : cols <= 8 ? 40 : cols <= 12 ? 30 : 24;
+  const longest = Math.min(16, Math.max(0, ...v.columns.map((c) => c.length)));
+  const angled = longest * 6.4 > cellW - 6;
+  const headH = angled ? Math.max(HEAT.flatHead, Math.round(longest * 4.6 + 12)) : HEAT.flatHead;
+  const w = Math.max(300, HEAT.pad * 2 + HEAT.labelW + cols * cellW);
+  return {
+    w,
+    bodyH: headH + v.rows.length * HEAT.cellH + 10,
+    cellW,
+    cellH: HEAT.cellH,
+    labelW: HEAT.labelW,
+    headH,
+    angled,
+  };
+}
+
+// ---------- table ----------
+
+const TABLE = { pad: 14, rowH: 22, headH: 24, more: 20, show: 12, maxW: 640, minW: 300, barW: 56 } as const;
+
+export interface TableLayout {
+  w: number;
+  bodyH: number;
+  rowH: number;
+  headH: number;
+  cols: { x: number; w: number; align: "left" | "right" }[];
+  /** rows drawn; the rest are counted under the table */
+  shown: number;
+  more: number;
+}
+
+/** A table cell as text: numbers compact with their unit, missing values as a dash. */
+export function cellText(v: string | number | null, unit?: string): string {
+  if (v === null) return "–";
+  return typeof v === "number" ? formatValue(v, unit) : v;
+}
+
+export function tableLayout(v: Pick<TableVisual, "columns" | "rows" | "bars" | "total">): TableLayout {
+  const shown = Math.min(v.rows.length, TABLE.show);
+  const widths = v.columns.map((c, i) => {
+    const longest = Math.max(
+      c.name.length,
+      ...v.rows.slice(0, shown).map((r) => cellText(r.cells[i] ?? null, c.unit).length + (r.tones[i] ? 2 : 0)),
+    );
+    // the first text column usually names the row, so it gets more room before it clips
+    const cap = i === 0 && c.type === "nominal" ? 42 : 28;
+    return Math.min(cap, Math.max(4, longest)) * 6.4 + 16 + (v.bars === i ? TABLE.barW : 0);
+  });
+  const natural = widths.reduce((a, b) => a + b, 0);
+  const room = TABLE.maxW - TABLE.pad * 2;
+  const k = natural > room ? room / natural : 1;
+  let x = TABLE.pad;
+  const cols = widths.map((cw, i) => {
+    const col = {
+      x: Math.round(x),
+      w: Math.round(Math.max(44, cw * k)),
+      align: (v.columns[i]?.type === "quantitative" ? "right" : "left") as "left" | "right",
+    };
+    x += col.w;
+    return col;
+  });
+  const w = Math.max(TABLE.minW, Math.round(x + TABLE.pad));
+  const more = v.total - shown;
+  return {
+    w,
+    bodyH: TABLE.headH + shown * TABLE.rowH + (more > 0 ? TABLE.more : 0) + 6,
+    rowH: TABLE.rowH,
+    headH: TABLE.headH,
+    cols,
+    shown,
+    more,
+  };
 }

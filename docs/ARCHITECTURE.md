@@ -98,11 +98,39 @@ tool_use present_bar {…}  ──►  argus MCP server (bridge/src/mcp/argus-se
 - **Look.** Series colours are the validated dataviz palette (`styles/visuals.css`, light and dark), a categorical slot per series or slice in fixed order, so a series keeps its colour. Text wears the app's text tokens. One shared tooltip (`visuals/tip.tsx`, a portal, so it ignores canvas zoom) shows on hover and keyboard focus, and every visual has a screen-reader table of the same numbers.
 - **Adding a kind:** add its Zod object to `visualSchema` and its size and geometry to `visual-layout.ts` (with tests); a description in `argus-server.ts`; a renderer in `web/visuals/` and a case in `VisualNode.tsx` and `Table.tsx`. The tool, the allow-list and the adapter pick it up from `VISUAL_KINDS`.
 
+## Views: the visual grammar
+
+`present_view` is how the agent shows data. It describes the data, not the chart, and the chooser in core decides how to draw it. Plan: [plans/deliverables.md](plans/deliverables.md).
+
+```
+tool_use present_view {fields, rows, intent, mark?, encoding?, emphasis?, deliverable?, unmet?}
+   │  argus server: chooseView → "Shown on the canvas as heatmap (x: …, y: …, color: …)", or the broken rule and the best fit
+   ▼
+ apply (state.ts): chooseView again (deterministic), hold in `pendingVisuals`, show on success ──► the same visual pipeline
+```
+
+- **Spec** (`view.ts`, Zod). Typed fields (`nominal`, `ordinal` with a `scale`, `quantitative` with a `unit`, `temporal`), up to 500 rows keyed by field name with a `ref` each, an `intent` (compare, trend, composition, distribution, relationship, flow, status, sequence, rank), and optionally a mark, an encoding, at most two emphases, the deliverable it belongs to, and `unmet` (what the agent wanted that no mark draws). `parseView` types every value (dates such as `2024-Q3` get a sortable key) and writes errors for the agent.
+- **Chooser** (`chooser.ts`). Every mark (`metric`, `bar`, `line`, `area`, `arc`, `heatmap`, `table`) proposes an encoding or says which hard rule rules it out (a line needs an ordered x, a donut 3–6 parts of one whole, one axis per unit, one row per cell, and so on). Soft rules score the rest for the intent: base scores per intent and mark, minus penalties such as too many categories, too few points for a line, close values on a donut, or fields a mark leaves out. A valid requested mark gets a bonus and is replaced only when the best scores more than 2 above it, with the reason sent back. A table is always valid, so a view without a mark always draws.
+- **Drawables.** `metric`, `bar` and `arc` resolve to the existing `present_*` shapes (an arc is a donut) and reuse their renderers; `line`, `heatmap` and `table` are grammar-only kinds. All carry `view` (`ViewMeta`: intent, emphasis, chooser warnings, unmet, refs), which the Inspector shows. Status words (red/amber/green, critical, blocked, on track…) take the reserved status colours with a glyph; other ordered scales and numbers use one sequential hue.
+- **Degradation** (`degrade.ts`). `degradeVisual(v, "tile")` shrinks a visual for a Board widget: the top bars (or latest, on an ordered axis), a heatmap's worst rows, emphasised table rows first. The agent never designs for the Board.
+- `present_metric`, `_bar` and `_donut` are no longer offered but still replay from older recordings; `present_callout` stays.
+
+## Deliverables
+
+A deliverable is the work product of a task, declared up front so the Board shows its shape before the answer exists (`deliverable.ts`).
+
+- `begin_task {id, title, goal, outline}` opens it with the outline as steps; `update_task {id, steps, bottom_line, lead, title}` marks steps `todo`/`doing`/`done`/`blocked` (with a note), keeps the bottom line (a line, and a verdict `go`/`hold`/`no-go`/`n/a` when the task calls for a decision) and picks the lead view. Both are applied once their call succeeds (`pendingTasks`); the server refuses an update to a task it never began.
+- Views join the deliverable they name; any other visual joins the latest deliverable of its turn. Each step and the bottom line record when they last changed, and each visual its `changedT`, so `deltaSince` can say what changed after a time.
+- **Canvas.** A `deliverable` node heads its turn's results lane: title, goal, a progress bar with a segment per step, the bottom line and the steps.
+- **Board.** `BoardWidget` gains `deliverable` (with `fresh` marks for what changed since you last looked) and `delta`. The widget shows what the agent is producing, the bottom line, the progress bar, its lead view at tile size, and the steps (on large widgets, or until there is a view). A "+N new" chip counts what changed since you looked.
+- `TASK_INSTRUCTIONS` tells the agent to begin a task with an outline and keep it current.
+
 ## The agent's nudges
 
 Two additions to its system prompt, both in core:
 
-- `VISUAL_INSTRUCTIONS`: the `present_*` tools exist, use them for the few results the answer rests on (at most five), give every number a `ref`, and still answer in words.
+- `VISUAL_INSTRUCTIONS`: `present_view` and `present_callout` exist; describe the data rather than the chart, present results as they settle, use at most six views, give every row a `ref`, and still answer in words.
+- `TASK_INSTRUCTIONS`: declare the deliverable with `begin_task` and keep its steps and bottom line current with `update_task`.
 - `CLAIM_INSTRUCTIONS`, the research lens: call `mcp__argus__declare_claim` when it settles on a claim worth weighing sources against (at most four), and `mcp__argus__cite_figure` with a label, value and ref for each key figure the answer rests on (at most six).
 
 Claims and figures arrive as structured tool calls; the adapter turns them into claim and figure nodes and draws no call card for them. Older recordings used `[[axis: …]]` and `[[fig: … | … | …]]` text markers instead; the adapter still reads those and strips them from reader-facing text.

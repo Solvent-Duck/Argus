@@ -1,7 +1,10 @@
 // The in-process `argus` MCP server: tools the agent calls to put things on the canvas, and the two `/setup` uses
 // to tailor how the canvas draws the agent's other tools.
-//  - present_*: charts and key findings. They only validate and acknowledge; the canvas draws from the tool call
-//    in the event stream, so a recording replays the same visuals with no server involved.
+//  - present_view, present_callout: views (data + intent; the chooser picks the chart) and key findings. They only
+//    validate and acknowledge; the canvas draws from the tool call in the event stream, so a recording replays the
+//    same visuals with no server involved. The older present_metric, _bar and _donut stay readable in recordings
+//    but are no longer offered: present_view covers them.
+//  - begin_task, update_task: the deliverable, a checklist and bottom line the Board shows while the agent works.
 //  - declare_claim, cite_figure: the research lens (claims to weigh sources against, key figures in the answer).
 //  - list_capabilities, save_toolkit: what the agent can use, and saving toolkit entries for it. Saving is not
 //    in the allow-list, so the user approves it on a permission card first.
@@ -13,7 +16,18 @@ import {
   type McpSdkServerConfigWithInstance,
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
-import { parseVisual, toolkitEntrySchema, VISUAL_KINDS, type VisualKind, visualInputShapes } from "@argus/core";
+import {
+  beginTaskShape,
+  chooseView,
+  describe,
+  parseTaskOp,
+  parseVisual,
+  toolkitEntrySchema,
+  updateTaskShape,
+  type VisualKind,
+  viewSpecSchema,
+  visualInputShapes,
+} from "@argus/core";
 import { z } from "zod";
 
 export const ARGUS_SERVER = "argus";
@@ -32,6 +46,9 @@ export interface ArgusHooks {
   readNotes?(): string;
 }
 
+/** The `present_<kind>` tools still offered; the other kinds are drawn through present_view. */
+export const OFFERED_VISUALS: VisualKind[] = ["callout"];
+
 const DESCRIPTIONS: Record<VisualKind, string> = {
   metric:
     "Show one key number on the canvas, optionally with a change against a baseline and a trend line. Use for a headline figure the answer rests on.",
@@ -47,6 +64,9 @@ const GUIDANCE =
 
 /** Tools the session allows without asking. `save_toolkit` is left out on purpose. */
 export const ARGUS_READ_ONLY = [
+  "present_view",
+  "begin_task",
+  "update_task",
   "declare_claim",
   "cite_figure",
   "list_capabilities",
@@ -63,7 +83,7 @@ const text = (t: string, isError = false) => ({
 /** A fresh server per agent: it remembers which ids it has shown so it can tell a revision from a new visual. */
 export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWithInstance {
   const shown = new Set<string>();
-  const visuals = VISUAL_KINDS.map((kind) =>
+  const visuals = OFFERED_VISUALS.map((kind) =>
     tool(
       `present_${kind}`,
       DESCRIPTIONS[kind] + GUIDANCE,
@@ -78,6 +98,58 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
       { annotations: { readOnlyHint: true }, alwaysLoad: true },
     ),
   );
+
+  const view = tool(
+    "present_view",
+    "Show data on the canvas. Describe it rather than drawing it: typed fields, one object per row (each with a ref), and the intent, the thing a reader should see (compare, trend, composition, distribution, relationship, flow, status, sequence, rank). The best chart for the data and intent is chosen and drawn for you (metric, bar, line, area, donut, heatmap or table); suggest a mark only when you are sure. Use emphasis for at most two things not to miss. Reuse an id to revise a view.",
+    viewSpecSchema.shape as AnyZodRawShape,
+    async (args: Record<string, unknown>) => {
+      const r = chooseView(args);
+      if (!r.ok) return text(`Not shown. Fix and call again:\n${r.error}`, true);
+      const { id, title } = r.visual;
+      const again = shown.has(id);
+      shown.add(id);
+      const how = r.candidates.find((c) => c.mark === r.mark);
+      const notes = r.warnings.map((w) => `\nNote: ${w}`).join("");
+      return text(
+        `${again ? "Updated" : "Shown"} on the canvas as ${how ? describe(how) : r.mark}: "${title}" (${id}).${notes}`,
+      );
+    },
+    { annotations: { readOnlyHint: true }, alwaysLoad: true },
+  );
+
+  // deliverables this agent has begun, so an update to an unknown id can be refused with a fix
+  const begun = new Set<string>();
+  const tasks = [
+    tool(
+      "begin_task",
+      "Declare what you are producing at the start of a task: an id, a title, its goal and an outline of the 3-8 steps or sections it will cover. People watching the board see it as a checklist that fills in, with your bottom line, before the answer exists. Call again with the same id to retitle or add steps.",
+      beginTaskShape as AnyZodRawShape,
+      async (args: Record<string, unknown>) => {
+        const r = parseTaskOp("mcp__argus__begin_task", args);
+        if (!r.ok || r.op.op !== "begin") return text(`Not started. Fix and call again:\n${r.ok ? "" : r.error}`, true);
+        const again = begun.has(r.op.data.id);
+        begun.add(r.op.data.id);
+        return text(
+          `${again ? "Updated" : "Started"} "${r.op.data.title}" with ${r.op.data.outline.length} steps. Mark steps and keep the bottom line current with update_task; place views in it with present_view's deliverable: "${r.op.data.id}".`,
+        );
+      },
+      { annotations: { readOnlyHint: true }, alwaysLoad: true },
+    ),
+    tool(
+      "update_task",
+      "Update a deliverable you began: step statuses (todo, doing, done, blocked, with an optional note), the bottom line (the conclusion so far in one line, with a verdict only when the task calls for a decision), and lead, the view to show first. Call it when something changes, not on every tool call.",
+      updateTaskShape as AnyZodRawShape,
+      async (args: Record<string, unknown>) => {
+        const r = parseTaskOp("mcp__argus__update_task", args);
+        if (!r.ok) return text(`Not updated. Fix and call again:\n${r.error}`, true);
+        if (!begun.has(r.op.data.id))
+          return text(`Not updated: there is no task "${r.op.data.id}". Call begin_task with that id first.`, true);
+        return text("Updated.");
+      },
+      { annotations: { readOnlyHint: true }, alwaysLoad: true },
+    ),
+  ];
 
   const research = [
     tool(
@@ -185,6 +257,6 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
   return createSdkMcpServer({
     name: ARGUS_SERVER,
     version: "0.2.0",
-    tools: [...visuals, ...research, ...setup, ...team, ...notes],
+    tools: [view, ...visuals, ...tasks, ...research, ...setup, ...team, ...notes],
   });
 }

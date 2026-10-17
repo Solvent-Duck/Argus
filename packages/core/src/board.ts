@@ -4,9 +4,11 @@
 // never `RunState`.
 
 import { isWorking } from "./cursor.ts";
+import { degradeVisual } from "./degrade.ts";
+import { type BottomLine, type Deliverable, deltaSince, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AgentProfile } from "./events.ts";
 import { buildStages, type Stage, type StageItem } from "./stages.ts";
-import { type Control, figureTrace, type RunState, visualTrace } from "./state.ts";
+import { type Control, figureTrace, type RunState, type ShownVisual, visualTrace } from "./state.ts";
 import { stripMarkers } from "./text.ts";
 
 /**
@@ -37,7 +39,11 @@ export interface BoardWidget {
   control: Control | null;
   /** how many requests are waiting on you */
   waiting: number;
-  /** its latest presented visual, the output graphic */
+  /** the deliverable it changed most recently */
+  deliverable: BoardDeliverable | null;
+  /** what changed since you last looked; null when nothing did or you never looked */
+  delta: { count: number; text: string } | null;
+  /** the output graphic: its deliverable's lead view, else its latest visual, sized for a tile */
   visual: Extract<StageItem, { type: "visual" }> | null;
   /** key figures from its latest turn, when it has no visual */
   figures: Extract<StageItem, { type: "figure" }>[];
@@ -47,6 +53,19 @@ export interface BoardWidget {
   turns: number;
   /** when the widget's state last changed: the request, the answer, or the current step */
   since: number;
+}
+
+/** The deliverable a widget shows: what the agent is producing, its bottom line and its steps. */
+export interface BoardDeliverable {
+  id: string;
+  title: string;
+  goal: string;
+  /** `fresh`: changed since you last looked */
+  bottom: (BottomLine & { fresh: boolean }) | null;
+  steps: (Step & { fresh: boolean })[];
+  progress: Progress;
+  /** other deliverables the agent has open */
+  others: number;
 }
 
 export interface BoardAgent {
@@ -92,10 +111,38 @@ function widget(p: AgentProfile, S: RunState, vt: number, seen: number): BoardWi
           ? "review"
           : "idle";
 
-  const shown = S.visuals.at(-1);
+  const d = S.deliverables.reduce<Deliverable | null>((a, x) => (!a || x.changedT >= a.changedT ? x : a), null);
+  const byId = (id: string | null | undefined) => (id ? S.visuals.find((x) => x.id === id) : undefined);
+  const shown: ShownVisual | undefined = (d && (byId(d.lead) ?? byId(d.panels.at(-1)))) ?? S.visuals.at(-1);
   const visual = shown
-    ? ({ type: "visual", id: shown.id, visual: shown.visual, trace: visualTrace(S, shown), rev: shown.rev } as const)
+    ? ({
+        type: "visual",
+        id: shown.id,
+        visual: degradeVisual(shown.visual, "tile"),
+        trace: visualTrace(S, shown),
+        rev: shown.rev,
+      } as const)
     : null;
+  const looked = seen >= 0;
+  const deliverable: BoardDeliverable | null = d && {
+    id: d.id,
+    title: d.title,
+    goal: d.goal,
+    bottom: d.bottom && { ...d.bottom, fresh: looked && d.bottom.t > seen },
+    steps: d.steps.map((s) => ({ ...s, fresh: looked && s.t > seen && s.t > d.t })),
+    progress: progressOf(d),
+    others: S.deliverables.length - 1,
+  };
+  let delta: BoardWidget["delta"] = null;
+  if (looked) {
+    if (d) {
+      const x = deltaSince(d, (id) => byId(id)?.changedT ?? -1, seen);
+      if (x.count) delta = { count: x.count, text: x.text };
+    } else {
+      const n = S.visuals.filter((v) => v.changedT > seen).length;
+      if (n) delta = { count: n, text: `${n} new view${n === 1 ? "" : "s"}` };
+    }
+  }
   const figures = visual
     ? []
     : S.figures
@@ -142,6 +189,8 @@ function widget(p: AgentProfile, S: RunState, vt: number, seen: number): BoardWi
     stage,
     control,
     waiting: pending.length,
+    deliverable,
+    delta,
     visual,
     figures,
     answer: lastAnswer && "text" in lastAnswer ? stripMarkers(lastAnswer.text) : "",

@@ -3,6 +3,16 @@
 // the Timeline takes structured clones as checkpoints, so state must stay structured-cloneable
 // (plain objects, arrays and Maps only).
 
+import { chooseView } from "./chooser.ts";
+import {
+  BEGIN_TASK_TOOL,
+  beginDeliverable,
+  type Deliverable,
+  parseTaskOp,
+  type TaskOp,
+  UPDATE_TASK_TOOL,
+  updateDeliverable,
+} from "./deliverable.ts";
 import {
   type AgentEvent,
   type ArgusEvent,
@@ -28,6 +38,7 @@ import {
   liteInput,
   type ToolInfo,
 } from "./tools.ts";
+import { VIEW_TOOL } from "./view.ts";
 import { parseVisual, refsOf, type Visual, visualKindOfTool } from "./visual.ts";
 
 export type Phase = "gather" | "weigh" | "conclude" | "done";
@@ -132,6 +143,8 @@ export interface ShownVisual {
   visual: Visual;
   /** when it first appeared */
   t: number;
+  /** when it last appeared or was revised */
+  changedT: number;
   rev: number;
   /** the turn it first appeared in; revisions stay in that band */
   turn: number;
@@ -233,7 +246,7 @@ export interface Todo {
   status: string;
 }
 interface ToolRef {
-  kind: "query" | "source" | "work" | "visual" | "marker";
+  kind: "query" | "source" | "work" | "visual" | "task" | "marker";
   ref: string;
   url?: string;
   name: string;
@@ -274,6 +287,10 @@ export interface RunState {
   visuals: ShownVisual[];
   /** validated visuals waiting for their tool_result: only a call that succeeded reaches the canvas */
   pendingVisuals: Map<string, Visual>;
+  /** work products the agent declared with begin_task, filled in as it works */
+  deliverables: Deliverable[];
+  /** validated task calls waiting for their tool_result */
+  pendingTasks: Map<string, TaskOp>;
   thoughts: Thought[];
   chat: ChatItem[];
   todos: Todo[];
@@ -330,6 +347,8 @@ export function freshState(): RunState {
     figures: [],
     visuals: [],
     pendingVisuals: new Map(),
+    deliverables: [],
+    pendingTasks: new Map(),
     thoughts: [],
     chat: [],
     todos: [],
@@ -790,13 +809,35 @@ function showVisual(S: RunState, v: Visual, t: number, turn: number): void {
   if (prev) {
     prev.visual = v;
     prev.rev++;
+    prev.changedT = t;
     touch(S, prev.turn);
   } else {
-    S.visuals.push({ id, visual: v, t, rev: 0, turn });
+    S.visuals.push({ id, visual: v, t, changedT: t, rev: 0, turn });
     touch(S, turn);
+  }
+  // a view joins the deliverable it names; any other visual joins the latest deliverable of its turn
+  const key = v.view?.deliverable;
+  const owner =
+    S.deliverables.find((x) => x.panels.includes(id)) ??
+    (key ? S.deliverables.find((x) => x.key === key) : S.deliverables.findLast((x) => x.turn === (prev?.turn ?? turn)));
+  if (owner) {
+    if (!owner.panels.includes(id)) owner.panels.push(id);
+    owner.changedT = t;
+    owner.rev++;
+    touch(S, owner.turn);
   }
   S.cursor = id;
   if (S.phase !== "done") S.phase = "conclude";
+}
+
+function applyTask(S: RunState, op: TaskOp, t: number, turn: number): void {
+  const d =
+    op.op === "begin"
+      ? beginDeliverable(S.deliverables, op.data, t, turn)
+      : updateDeliverable(S.deliverables, op.data, t);
+  if (!d) return;
+  touch(S, d.turn);
+  S.cursor = d.id;
 }
 
 function ensureSource(S: RunState, url: string, title: string | null, fromDot: string | undefined): Source {
@@ -843,12 +884,20 @@ function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void
     S.tools.set(b.id, { kind: "marker", ref: b.id, ...ref });
     return;
   }
-  // visuals the agent presents with mcp__argus__present_*: validated now, shown once the call succeeds
+  // visuals the agent presents with mcp__argus__present_*: validated now, shown once the call succeeds.
+  // present_view resolves through the chooser, which is deterministic, so a replay draws what the agent saw.
   const visualKind = visualKindOfTool(name);
-  if (visualKind) {
-    const parsed = parseVisual({ ...input, kind: visualKind });
+  if (visualKind || name === VIEW_TOOL) {
+    const parsed = visualKind ? parseVisual({ ...input, kind: visualKind }) : chooseView(input);
     if (parsed.ok) S.pendingVisuals.set(b.id, parsed.visual);
     S.tools.set(b.id, { kind: "visual", ref: b.id, ...ref });
+    return;
+  }
+  // the deliverable: begin_task and update_task, applied once the call succeeds
+  if (name === BEGIN_TASK_TOOL || name === UPDATE_TASK_TOOL) {
+    const parsed = parseTaskOp(name, input);
+    if (parsed.ok) S.pendingTasks.set(b.id, parsed.op);
+    S.tools.set(b.id, { kind: "task", ref: b.id, ...ref });
     return;
   }
   if (info.role === "search") {
@@ -958,6 +1007,10 @@ function onToolResult(
     const v = S.pendingVisuals.get(tool.ref);
     S.pendingVisuals.delete(tool.ref);
     if (v && !failed) showVisual(S, v, t, tool.turn);
+  } else if (tool.kind === "task") {
+    const op = S.pendingTasks.get(tool.ref);
+    S.pendingTasks.delete(tool.ref);
+    if (op && !failed) applyTask(S, op, t, tool.turn);
   } else {
     const w = S.workById.get(tool.ref);
     if (!w) return;

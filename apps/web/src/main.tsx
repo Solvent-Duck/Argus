@@ -4,6 +4,7 @@ import { App } from "./App.tsx";
 import "./styles/app.css";
 import "./styles/visuals.css";
 import "./styles/board.css";
+import "./styles/deliverable.css";
 import "./styles/integrations.css";
 import "./styles/frames.css";
 import "./styles/sessions.css";

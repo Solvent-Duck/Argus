@@ -1,4 +1,4 @@
-import { VISUAL_KINDS, visualKindOfTool, visualToolName } from "@argus/core";
+import { VIEW_TOOL, visualKindOfTool, visualToolName } from "@argus/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
@@ -14,20 +14,34 @@ async function connect(hooks?: ArgusHooks) {
 
 const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0] as { text: string }).text;
 
-const bar = {
+const view = {
   id: "capex",
   title: "Capex by company",
-  categories: ["Exxon", "Chevron"],
-  series: [{ name: "2025", values: [30, 19], ref: "https://example.com/capex" }],
+  intent: "compare",
+  fields: [
+    { name: "company", type: "nominal" },
+    { name: "capex", type: "quantitative", unit: "$B" },
+  ],
+  rows: [
+    { company: "Exxon", capex: 30, ref: "https://example.com/capex" },
+    { company: "Chevron", capex: 19, ref: "https://example.com/capex" },
+  ],
 };
 
 describe("argus MCP server", () => {
-  it("offers one tool per visual kind, each with an object input schema", async () => {
+  it("offers present_view and present_callout, each with an object input schema", async () => {
     const all = (await (await connect()).listTools()).tools;
     const tools = all.filter((t) => t.name.startsWith("present_"));
-    expect(tools.map((t) => t.name).sort()).toEqual(VISUAL_KINDS.map((k) => `present_${k}`).sort());
+    expect(tools.map((t) => t.name).sort()).toEqual(["present_callout", "present_view"]);
     expect(all.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["declare_claim", "cite_figure", "list_capabilities", "save_toolkit"]),
+      expect.arrayContaining([
+        "begin_task",
+        "update_task",
+        "declare_claim",
+        "cite_figure",
+        "list_capabilities",
+        "save_toolkit",
+      ]),
     );
     for (const t of tools) {
       expect(t.inputSchema.type).toBe("object");
@@ -39,40 +53,60 @@ describe("argus MCP server", () => {
   });
 
   it("names its tools the way the adapter will see them", async () => {
-    const { tools } = await (await connect()).listTools();
-    for (const t of tools.filter((x) => x.name.startsWith("present_")))
-      expect(visualKindOfTool(`mcp__${ARGUS_SERVER}__${t.name}`)).not.toBeNull();
+    expect(visualKindOfTool(`mcp__${ARGUS_SERVER}__present_callout`)).toBe("callout");
+    expect(ARGUS_READ_ONLY).toEqual(
+      expect.arrayContaining(["mcp__argus__present_view", "mcp__argus__begin_task", "mcp__argus__update_task"]),
+    );
     expect(ARGUS_READ_ONLY).not.toContain("mcp__argus__save_toolkit");
     expect(visualToolName("bar")).toBe("mcp__argus__present_bar");
+    expect(VIEW_TOOL).toBe(`mcp__${ARGUS_SERVER}__present_view`);
   });
 
-  it("accepts a valid call and tells a revision from a new visual", async () => {
+  it("draws a view with the chosen mark and tells a revision from a new visual", async () => {
     const client = await connect();
-    const first = await client.callTool({ name: "present_bar", arguments: bar });
+    const first = await client.callTool({ name: "present_view", arguments: view });
     expect(first.isError).toBeFalsy();
-    expect(text(first)).toBe('Shown on the canvas: "Capex by company" (capex).');
-    const second = await client.callTool({ name: "present_bar", arguments: { ...bar, title: "Capex, revised" } });
-    expect(text(second)).toBe('Updated on the canvas: "Capex, revised" (capex).');
+    expect(text(first)).toBe('Shown on the canvas as bar (x: company, y: capex): "Capex by company" (capex).');
+    const second = await client.callTool({ name: "present_view", arguments: { ...view, title: "Capex, revised" } });
+    expect(text(second)).toMatch(/^Updated on the canvas as bar/);
     // another session starts fresh
     const other = await connect();
-    expect(text(await other.callTool({ name: "present_bar", arguments: bar }))).toMatch(/^Shown/);
+    expect(text(await other.callTool({ name: "present_view", arguments: view }))).toMatch(/^Shown/);
   });
 
-  it("sends validation problems back to the agent", async () => {
+  it("sends a broken rule back with the best fit", async () => {
     const client = await connect();
-    const r = await client.callTool({
-      name: "present_bar",
-      arguments: { ...bar, series: [{ name: "2025", values: [30] }] },
-    });
+    const r = await client.callTool({ name: "present_view", arguments: { ...view, mark: "line" } });
     expect(r.isError).toBe(true);
-    expect(text(r)).toBe("Not shown. Fix and call again:\nseries.0.values: has 1 values but there are 2 categories");
+    expect(text(r)).toMatch(
+      /^Not shown\. Fix and call again:\nmark: line needs a temporal or ordinal x; company is nominal/,
+    );
+    expect(text(r)).toMatch(/Best fit for this data: bar/);
   });
 
   it("reports a malformed call as an error rather than throwing", async () => {
     const client = await connect();
-    const r = await client.callTool({ name: "present_donut", arguments: { id: "d", title: "Mix" } });
+    const r = await client.callTool({ name: "present_callout", arguments: { id: "d", title: "Mix" } });
     expect(r.isError).toBe(true);
-    expect(text(r)).toMatch(/slices/);
+  });
+
+  it("starts and updates a task, refusing updates to one it never began", async () => {
+    const client = await connect();
+    const unknown = await client.callTool({ name: "update_task", arguments: { id: "dd", steps: { Legal: "done" } } });
+    expect(unknown.isError).toBe(true);
+    expect(text(unknown)).toMatch(/Call begin_task/);
+    const begin = await client.callTool({
+      name: "begin_task",
+      arguments: { id: "dd", title: "Acme diligence", outline: ["Financial", "Legal"] },
+    });
+    expect(text(begin)).toMatch(/^Started "Acme diligence" with 2 steps/);
+    const ok = await client.callTool({
+      name: "update_task",
+      arguments: { id: "dd", steps: { Legal: "done" }, bottom_line: { line: "Clean so far", verdict: "go" } },
+    });
+    expect(ok.isError).toBeFalsy();
+    const empty = await client.callTool({ name: "update_task", arguments: { id: "dd" } });
+    expect(empty.isError).toBe(true);
   });
 
   it("acknowledges claims and figures", async () => {

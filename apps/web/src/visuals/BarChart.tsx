@@ -9,6 +9,7 @@ import {
   formatValue,
   type Rect,
   roundedBarPath,
+  type ViewMeta,
   type VisualRows,
 } from "@argus/core";
 import { useState } from "react";
@@ -27,7 +28,17 @@ function wrapLabel(s: string, n: number): string[] {
 }
 export const seriesColor = (i: number) => `var(--series-${i + 1})`;
 
-export function BarChart({ v, w, h, rows }: { v: BarVisual; w: number; h: number; rows: VisualRows }) {
+export function BarChart({
+  v,
+  w,
+  h,
+  rows,
+}: {
+  v: BarVisual & { view?: ViewMeta };
+  w: number;
+  h: number;
+  rows: VisualRows;
+}) {
   const [hot, setHot] = useState<number | null>(null);
   const g = barGeometry(v, w, h);
   const horizontal = g.orientation === "horizontal";
@@ -37,6 +48,11 @@ export function BarChart({ v, w, h, rows }: { v: BarVisual; w: number; h: number
   const single = v.series.length === 1;
   const labelBars = !v.stacked && single && (horizontal || band >= 30);
 
+  // the agent's emphasis: the categories it picked stay full strength, the rest recede
+  const x = v.view?.x;
+  const emph = new Set(
+    (v.view?.emphasis ?? []).flatMap((e) => (x && e.where[x] !== undefined ? [String(e.where[x])] : [])),
+  );
   const labelW = horizontal ? g.plot.x - 16 : 0;
   const catChars = horizontal ? Math.floor((labelW - 8) / 6.2) : Math.max(3, Math.floor((band - 4) / 6.2));
   // vertical labels wrap to two lines rather than being dropped; only a very narrow band thins them
@@ -120,7 +136,11 @@ export function BarChart({ v, w, h, rows }: { v: BarVisual; w: number; h: number
             ...(v.stacked && v.series.length > 1 ? [{ label: "Total", value: formatValue(total, v.unit) }] : []),
           ];
           return (
-            <g key={grp.label} opacity={dim ? 0.35 : 1} className="grp">
+            <g
+              key={grp.label}
+              opacity={dim ? 0.35 : hot === null && emph.size && !emph.has(grp.label) ? 0.45 : 1}
+              className="grp"
+            >
               {grp.bars.map((b) => {
                 const m = mark(b.rect, b.series, b.value);
                 if (m.rect.w <= 0 || m.rect.h <= 0) return null;

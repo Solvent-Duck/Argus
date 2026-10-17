@@ -1,5 +1,7 @@
-/* Visual primitives the agent presents (metric, bar, donut, callout).
-   Series colours come from the validated dataviz palette; text always wears the app's text tokens. */
+/* Visual primitives the agent presents (metric, bar, donut, callout, and the grammar's line, heatmap, table).
+   Series colours come from the validated dataviz palette; text always wears the app's text tokens.
+   Status colours are reserved for status (never a series) and always ship with a glyph or label.
+   The sequential ramp is one hue: light to dark on light surfaces, dark to light on dark ones. */
 
 :root {
   --series-1: #2a78d6;
@@ -8,6 +10,20 @@
   --series-4: #eda100;
   --series-5: #e87ba4;
   --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+  --status-neutral: #c3c2b7;
+  --seq-1: #cde2fb;
+  --seq-2: #9ec5f4;
+  --seq-3: #6da7ec;
+  --seq-4: #3987e5;
+  --seq-5: #256abf;
+  --seq-6: #184f95;
+  --seq-7: #0d366b;
   --viz-grid: #e4e7eb;
   --viz-axis: #c3c9d0;
   --viz-good: #006300;
@@ -21,6 +37,16 @@
     --series-4: #c98500;
     --series-5: #d55181;
     --series-6: #008300;
+    --series-7: #9085e9;
+    --series-8: #e66767;
+    --status-neutral: #6b6a66;
+    --seq-1: #104281;
+    --seq-2: #184f95;
+    --seq-3: #256abf;
+    --seq-4: #3987e5;
+    --seq-5: #6da7ec;
+    --seq-6: #9ec5f4;
+    --seq-7: #cde2fb;
     --viz-grid: #2a2f36;
     --viz-axis: #3a4048;
     --viz-good: #0ca30c;
@@ -34,6 +60,16 @@
   --series-4: #c98500;
   --series-5: #d55181;
   --series-6: #008300;
+  --series-7: #9085e9;
+  --series-8: #e66767;
+  --status-neutral: #6b6a66;
+  --seq-1: #104281;
+  --seq-2: #184f95;
+  --seq-3: #256abf;
+  --seq-4: #3987e5;
+  --seq-5: #6da7ec;
+  --seq-6: #9ec5f4;
+  --seq-7: #cde2fb;
   --viz-grid: #2a2f36;
   --viz-axis: #3a4048;
   --viz-good: #0ca30c;
@@ -337,4 +373,150 @@
 .viz-tip-row span {
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* line */
+.vis-svg .vis-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vis-svg .vis-point {
+  stroke: var(--card);
+  stroke-width: 2;
+}
+
+/* heatmap */
+.vis-svg .hm-cell.empty {
+  fill: none;
+  stroke: var(--viz-grid);
+  stroke-dasharray: 2 2;
+}
+.vis-svg .hm-emph {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  pointer-events: none;
+}
+.vis-svg .hm-glyph {
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+  fill: #fff;
+}
+.vis-svg .hm-glyph.t-warning,
+.vis-svg .hm-glyph.t-serious,
+.vis-svg .hm-glyph.t-neutral {
+  fill: #1a1a19;
+}
+.vis-svg .hm-num {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.vis-svg .hm-num.on-weak {
+  fill: #0b0b0b;
+}
+.vis-svg .hm-num.on-strong {
+  fill: #fff;
+}
+:root[data-theme="dark"] .vis-svg .hm-num.on-weak {
+  fill: #f0efec;
+}
+:root[data-theme="dark"] .vis-svg .hm-num.on-strong {
+  fill: #0b0b0b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .vis-svg .hm-num.on-weak {
+    fill: #f0efec;
+  }
+  :root:not([data-theme="light"]) .vis-svg .hm-num.on-strong {
+    fill: #0b0b0b;
+  }
+}
+.vis-legend .hm-key {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  font: 700 8.5px / 1 var(--font-ui);
+  font-style: normal;
+  color: #fff;
+}
+.vis-legend .hm-ramp {
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.vis-legend .hm-gradient {
+  width: 72px;
+  height: 8px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--seq-1), var(--seq-4), var(--seq-7));
+}
+
+/* table */
+.vis-table {
+  font-size: 11.5px;
+}
+.vis-table .tr {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--viz-grid);
+}
+.vis-table .tr.th {
+  top: 0;
+  border-top: 0;
+  color: var(--muted);
+  font: 500 10px / 24px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.vis-table .tr > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-table .tr > span > .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vis-table .tr > span.right {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.vis-table .tr.emph {
+  background: color-mix(in srgb, var(--series-1) 10%, transparent);
+  font-weight: 600;
+}
+.vis-table .tr.more {
+  border-top: 0;
+  padding: 0 14px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 20px;
+}
+.vis-table .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.vis-table .bar {
+  height: 6px;
+  border-radius: 0 3px 3px 0;
+  background: var(--series-1);
+  flex: none;
+  order: 1;
 }
