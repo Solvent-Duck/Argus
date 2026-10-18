@@ -54,9 +54,19 @@ const VALUE_FLAGS = new Set([
   "--speed",
   "--max-busy",
 ]);
+const BOOL_FLAGS = ["--fake", "--allow-code", "--allow-write", "--no-stance", "--no-distill"];
 const MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk"];
 
 export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
+  // `npm run start --runs-dir X` without a `--` makes the flag npm's (npm_config_runs_dir=true) and passes X on as a
+  // first prompt, which would start a real session; refuse instead
+  const swallowed = [...VALUE_FLAGS, ...BOOL_FLAGS].filter(
+    (f) => env[`npm_config_${f.slice(2).replaceAll("-", "_")}`] !== undefined && !argv.includes(f),
+  );
+  if (swallowed.length)
+    throw new Error(
+      `npm read ${swallowed.join(", ")} as its own option, so the bridge never saw it. Put -- before bridge flags: npm start -- ${swallowed[0]} …`,
+    );
   const flag = (name: string) => argv.includes(name);
   const opt = (name: string, dflt: string) => {
     const i = argv.indexOf(name);

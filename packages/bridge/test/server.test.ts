@@ -30,6 +30,15 @@ describe("config", () => {
     expect(c.firstPrompt).toBe("is oil good?");
     expect(c.stanceOn).toBe(false);
   });
+
+  it("refuses to start when npm took a bridge flag as its own, rather than reading its value as a prompt", () => {
+    // what `npm run start --workspace @argus/bridge --runs-dir X` hands the bridge
+    expect(() => parseConfig(["X"], { npm_config_runs_dir: "true" })).toThrow(
+      /npm read --runs-dir as its own option.*npm start -- --runs-dir/,
+    );
+    expect(() => parseConfig(["--fake"], { npm_config_no_distill: "true" })).toThrow(/--no-distill/);
+    expect(parseConfig(["--runs-dir", "X"], {}).firstPrompt).toBe("");
+  });
 });
 
 describe("stance prompt", () => {

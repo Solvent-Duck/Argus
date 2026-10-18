@@ -48,7 +48,7 @@ const entityItem = z.strictObject({
   name: text(80),
   subtitle: text(80).optional().describe("One line under the name: a sector, a role and employer, a strategy"),
   attributes: z
-    .record(z.string().trim().min(1).max(24), z.union([z.string().trim().min(1).max(40), z.number()]))
+    .record(z.string().trim().min(1).max(24), z.union([z.string().trim().min(1).max(80), z.number()]))
     .optional()
     .describe("Up to 4 short facts, e.g. {HQ: 'Austin', Revenue: '$40M', Employees: 220}"),
   fit: z

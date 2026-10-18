@@ -11,7 +11,9 @@
 //  - declare_claim, cite_figure: the research lens (claims to weigh sources against, key figures in the answer).
 //  - list_capabilities, save_toolkit: what the agent can use, and saving toolkit entries for it. Saving is not
 //    in the allow-list, so the user approves it on a permission card first.
-// Validation errors go back to the agent so it can fix its call.
+// Validation errors go back to the agent so it can fix its call, as "Fix and call again:" and one `path: message`
+// line per problem. The tools that put things on the canvas check their input with the core parsers rather than
+// letting the MCP server reject it first (see `selfChecked`), so a malformed call gets those lines too.
 
 import {
   type AnyZodRawShape,
@@ -103,6 +105,25 @@ const text = (t: string, isError = false) => ({
   content: [{ type: "text" as const, text: t }],
 });
 
+/**
+ * A tool shape whose JSON Schema is unchanged, so the model still sees every type, limit and description, but whose
+ * properties never fail the MCP server's own check: each falls back to the value it was given. The handler then
+ * validates with the core parser and answers in our format; otherwise the MCP SDK refuses the call before the
+ * handler runs and the agent reads a raw dump of zod issues.
+ */
+export function selfChecked(shape: Record<string, unknown>): AnyZodRawShape {
+  return Object.fromEntries(
+    Object.entries(shape).map(([k, v]) => {
+      const s = v as z.ZodType;
+      // writing the JSON Schema calls the catch with no ctx and shows what it returns as the default: keep the
+      // property's own default there
+      const empty = s.safeParse(undefined);
+      const fallback = empty.success ? empty.data : undefined;
+      return [k, s.catch((ctx?: { input: unknown }) => (ctx ? ctx.input : fallback))];
+    }),
+  ) as AnyZodRawShape;
+}
+
 /** A fresh server per agent: it remembers which ids it has shown so it can tell a revision from a new visual. */
 export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWithInstance {
   const shown = new Set<string>();
@@ -110,7 +131,7 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
     tool(
       `present_${kind}`,
       DESCRIPTIONS[kind] + GUIDANCE,
-      visualInputShapes[kind] as AnyZodRawShape,
+      selfChecked(visualInputShapes[kind]),
       async (args: Record<string, unknown>) => {
         const r = parseVisual({ kind, ...args });
         if (!r.ok) return text(`Not shown. Fix and call again:\n${r.error}`, true);
@@ -125,7 +146,7 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
   const view = tool(
     "present_view",
     "Show data on the canvas. Describe it rather than drawing it: typed fields, one object per row (each with a ref), and the intent, the thing a reader should see (compare, trend, composition, distribution, relationship, flow, status, sequence, rank). The best chart for the data and intent is chosen and drawn for you (metric, bar, line, area, donut, heatmap, table, point for two numbers, waterfall for a bridge between totals, funnel for narrowing stages, timeline for dated events, facet for small multiples); suggest a mark only when you are sure. If none fits what you wanted (a Sankey, a map), say so in unmet. Use emphasis for at most two things not to miss. Reuse an id to revise a view.",
-    viewSpecSchema.shape as AnyZodRawShape,
+    selfChecked(viewSpecSchema.shape),
     async (args: Record<string, unknown>) => {
       const r = chooseView(args);
       if (!r.ok) return text(`Not shown. Fix and call again:\n${r.error}`, true);
@@ -147,7 +168,7 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
     tool(
       name,
       description,
-      shape as AnyZodRawShape,
+      selfChecked(shape),
       async (args: Record<string, unknown>) => {
         const r = parseObject(kind, args);
         if (!r.ok) return text(`Not shown. Fix and call again:\n${r.error}`, true);
@@ -195,7 +216,7 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
     tool(
       "begin_task",
       `Declare what you are producing at the start of a task: an id, a title, its goal and an outline of the 3-8 steps or sections it will cover, or a preset (${PRESET_LIST}) that brings a standard outline and suggests the views that usually carry that work. People watching the board see it as a checklist that fills in, with your bottom line, before the answer exists. Call again with the same id to retitle or add steps.`,
-      beginTaskShape as AnyZodRawShape,
+      selfChecked(beginTaskShape),
       async (args: Record<string, unknown>) => {
         const r = parseTaskOp("mcp__argus__begin_task", args);
         if (!r.ok || r.op.op !== "begin") return text(`Not started. Fix and call again:\n${r.ok ? "" : r.error}`, true);
@@ -224,7 +245,7 @@ export function createArgusServer(hooks: ArgusHooks = {}): McpSdkServerConfigWit
     tool(
       "update_task",
       "Update a deliverable you began: step statuses (todo, doing, done, blocked, with an optional note), the bottom line (the conclusion so far in one line, with a verdict only when the task calls for a decision), and lead, the view to show first. Call it when something changes, not on every tool call.",
-      updateTaskShape as AnyZodRawShape,
+      selfChecked(updateTaskShape),
       async (args: Record<string, unknown>) => {
         const r = parseTaskOp("mcp__argus__update_task", args);
         if (!r.ok) return text(`Not updated. Fix and call again:\n${r.error}`, true);

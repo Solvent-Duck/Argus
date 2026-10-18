@@ -62,6 +62,23 @@ describe("object schemas", () => {
     expect(objectKindOfTool("mcp__argus__present_view")).toBeNull();
   });
 
+  it("takes an attribute up to 80 characters, such as a person's background line", () => {
+    const prior = "Prior: SVP Engineering at Stripe; Director, Payments Infrastructure at Google";
+    expect(prior.length).toBeGreaterThan(40);
+    const r = parseObject("entity", {
+      id: "people",
+      title: "Leaders",
+      items: [{ id: "cto", name: "Dana Lee", kind: "person", attributes: { Background: prior } }],
+    });
+    expect(r.ok).toBe(true);
+    const long = parseObject("entity", {
+      id: "people",
+      title: "Leaders",
+      items: [{ id: "cto", name: "Dana Lee", attributes: { Background: "x".repeat(81) } }],
+    });
+    expect(!long.ok && long.error).toMatch(/^items\.0\.attributes\.Background: /);
+  });
+
   it("writes errors for the agent as path: message", () => {
     const r = parseObject("entity", {
       id: "t",

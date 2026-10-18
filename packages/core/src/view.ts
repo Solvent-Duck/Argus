@@ -60,6 +60,8 @@ const field = z.strictObject({
 });
 
 const cell = z.union([z.number(), z.string().max(120), z.null()]);
+// a row's source: URLs run long, so `ref` gets more room than the other cells; parseView checks its form
+const rowRef = z.union([z.string().max(500), z.null()]).optional();
 
 export const viewSpecSchema = z.strictObject({
   id: visualId.describe("Stable id. Reuse an id to revise a view you already showed"),
@@ -72,7 +74,7 @@ export const viewSpecSchema = z.strictObject({
     ),
   fields: z.array(field).min(1).max(8).describe("The columns of the data, with their types"),
   rows: z
-    .array(z.record(z.string(), cell))
+    .array(z.object({ ref: rowRef }).catchall(cell))
     .min(1)
     .max(MAX_ROWS)
     .describe(
