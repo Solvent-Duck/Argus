@@ -12,10 +12,22 @@
 }
 .dl-line {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
   min-width: 0;
+}
+/* on the canvas core wraps the text (`deliverableLayout`) and each line is drawn as given */
+.dl-card .ln {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-line.wrapped {
+  display: flex;
+  flex-direction: column;
+  line-height: 18px;
 }
 .dl-verdict {
   flex: none;
@@ -83,11 +95,21 @@
 }
 .dl-steps li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  height: 22px;
+  padding: 3px 0;
+  box-sizing: border-box;
   min-width: 0;
   color: var(--ink);
+}
+.dl-steps.wrapped li {
+  padding: 5px 0;
+}
+.dl-steps .tx {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 17px;
 }
 .dl-steps .g {
   flex: none;
@@ -95,21 +117,23 @@
   text-align: center;
   color: var(--faint);
 }
-.dl-steps .l {
-  flex: none;
-  max-width: 60%;
-  white-space: nowrap;
+/* on the Board the label and note wrap in the flow, two lines each */
+.dl-steps .l,
+.dl-steps .n {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .dl-steps .n {
-  flex: 1;
-  min-width: 0;
   font-size: 11.5px;
+  line-height: 15px;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.dl-steps.wrapped .l,
+.dl-steps.wrapped .n {
+  display: flex;
+  flex-direction: column;
 }
 .dl-steps .s-todo {
   color: var(--muted);
@@ -195,20 +219,16 @@
   font-size: 14px;
   font-weight: 600;
   line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 .dl-head .dl-progress {
   margin-top: 4px;
 }
 .dl-goal {
   font-size: 11.5px;
-  line-height: 18px;
+  line-height: 16px;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 .dl-card .dl-bottom {
   padding-top: 8px;
@@ -250,7 +270,7 @@
 }
 /* the full conclusion matters more on the Board than on the canvas card */
 .widget .dl-line {
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 5;
 }
 /* text on one side, the lead view on the other, when the widget is wide; stacked otherwise */
 .widget-split {

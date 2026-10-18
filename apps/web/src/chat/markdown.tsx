@@ -1,11 +1,12 @@
-// A small Markdown renderer for agent-written text (plans): headings, lists, code fences, paragraphs,
-// **bold** and `code`. It builds React elements, so nothing is ever injected as HTML.
+// A small Markdown renderer for agent-written text (plans, answers on the Board): headings, lists, tables, code
+// fences, paragraphs, **bold**, `code` and links (shown as their label). It builds React elements, so nothing is
+// ever injected as HTML.
 
 import type { ReactNode } from "react";
 
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
     if (m.index > last) out.push(text.slice(last, m.index));
@@ -13,6 +14,8 @@ function inline(text: string): ReactNode[] {
     out.push(
       t.startsWith("**") ? (
         <strong key={m.index}>{t.slice(2, -2)}</strong>
+      ) : t.startsWith("[") ? (
+        <span key={m.index}>{t.slice(1, t.indexOf("]("))}</span>
       ) : (
         <code key={m.index}>{t.slice(1, -1)}</code>
       ),
@@ -27,8 +30,19 @@ type Block = { id: number } & (
   | { type: "h"; level: number; text: string }
   | { type: "ul" | "ol"; items: string[] }
   | { type: "code"; text: string }
+  | { type: "table"; head: string[]; rows: string[][] }
   | { type: "p"; text: string }
 );
+
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+/** "| a | b |" -> ["a", "b"] */
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
 
 export function parseBlocks(src: string): Block[] {
   const blocks: Block[] = [];
@@ -45,6 +59,16 @@ export function parseBlocks(src: string): Block[] {
       const code: string[] = [];
       for (i++; i < lines.length && !/^```/.test(lines[i] ?? ""); i++) code.push(lines[i] ?? "");
       blocks.push({ id: blocks.length, type: "code", text: code.join("\n") });
+      continue;
+    }
+    // a table: a row of cells, a separator row of dashes, then rows until a line without a pipe
+    if (line.includes("|") && TABLE_SEP.test(lines[i + 1] ?? "")) {
+      flush();
+      const head = cells(line);
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && (lines[i] ?? "").includes("|"); i++) rows.push(cells(lines[i] ?? ""));
+      i--;
+      blocks.push({ id: blocks.length, type: "table", head, rows });
       continue;
     }
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
@@ -75,6 +99,35 @@ function List({ items, ordered }: { items: string[]; ordered: boolean }) {
   return ordered ? <ol>{children}</ol> : <ul>{children}</ul>;
 }
 
+/** A table in its own scroll box, so a wide one scrolls rather than widening the card. */
+function Table({ head, rows }: { head: string[]; rows: string[][] }) {
+  return (
+    <div className="md-table">
+      <table>
+        <thead>
+          <tr>
+            {head.map((h, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: columns are positional
+              <th key={i}>{inline(h)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, ri) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional
+            <tr key={ri}>
+              {head.map((_, ci) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: columns are positional
+                <td key={ci}>{inline(r[ci] ?? "")}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
     <div className={`md ${className ?? ""}`}>
@@ -91,6 +144,8 @@ export function Markdown({ text, className }: { text: string; className?: string
             return <List key={b.id} items={b.items} ordered={b.type === "ol"} />;
           case "code":
             return <pre key={b.id}>{b.text}</pre>;
+          case "table":
+            return <Table key={b.id} head={b.head} rows={b.rows} />;
           default:
             return <p key={b.id}>{inline(b.text)}</p>;
         }

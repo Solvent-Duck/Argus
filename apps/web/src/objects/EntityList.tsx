@@ -1,14 +1,7 @@
-// Entities as chips, best fit first: a ring that fills with the fit score, the name, a one-line subtitle, the few
-// facts that decide fit, and the reason for the score. Rows and heights come from core's `entityLayout`.
+// Entities as chips, best fit first: a ring that fills with the fit score, the name, the subtitle, the few facts
+// that decide fit, and the reason for the score, each wrapped by core. Rows and heights come from core's `entityLayout`.
 
-import {
-  ENTITY_BADGE,
-  type EntityItem,
-  type EntityVisual,
-  entityFacts,
-  entityLayout,
-  type VisualRows,
-} from "@argus/core";
+import { ENTITY_BADGE, type EntityItem, type EntityVisual, entityLayout, type VisualRows } from "@argus/core";
 import { tipHandlers } from "../visuals/tip.tsx";
 
 const KIND_GLYPH: Record<EntityItem["kind"], string> = { company: "▦", person: "●", fund: "◆", product: "▲" };
@@ -17,8 +10,7 @@ export function EntityList({ v, rows }: { v: EntityVisual; rows: VisualRows }) {
   const L = entityLayout(v);
   return (
     <div className="obj-list" style={{ top: rows.body.y, height: rows.body.h }}>
-      {L.rows.map(({ item, y, h, lines }) => {
-        const facts = entityFacts(item);
+      {L.rows.map(({ item, y, h, lines, sub = [], facts = [] }) => {
         const score = item.fit ? Math.round(item.fit.score) : null;
         return (
           <div
@@ -46,8 +38,18 @@ export function EntityList({ v, rows }: { v: EntityVisual; rows: VisualRows }) {
                 </i>
                 {item.name}
               </div>
-              {item.subtitle && <div className="ent-sub">{item.subtitle}</div>}
-              {facts && <div className="ent-facts">{facts}</div>}
+              {sub.map((l, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: wrapped lines are positional
+                <div key={i} className="ent-sub">
+                  {l}
+                </div>
+              ))}
+              {facts.map((l, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: wrapped lines are positional
+                <div key={i} className="ent-facts">
+                  {l}
+                </div>
+              ))}
               {lines.map((l, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: wrapped lines are positional
                 <div key={i} className="ent-why">

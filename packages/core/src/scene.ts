@@ -30,7 +30,7 @@ import {
 import { domainOf } from "./text.ts";
 import type { CallExtra, CallKind } from "./tools.ts";
 import type { Visual } from "./visual.ts";
-import { visualSize } from "./visual-layout.ts";
+import { visualSize, wrapText } from "./visual-layout.ts";
 
 export interface Rect {
   x: number;
@@ -311,14 +311,70 @@ export function figureLines(value: string): number {
 
 export const figureHeight = (value: string): number => 76 + (figureLines(value) - 1) * FIGURE_LINE;
 
-/** Rows of a deliverable card: its header (title, goal, progress bar), the bottom line, and one row per step. */
-export const DELIVERABLE_ROWS = { head: 62, goal: 18, bottom: 56, step: 22, pad: 10 } as const;
-export const deliverableHeight = (d: Pick<Deliverable, "goal" | "bottom" | "steps">): number =>
-  DELIVERABLE_ROWS.head +
-  (d.goal ? DELIVERABLE_ROWS.goal : 0) +
-  (d.bottom ? DELIVERABLE_ROWS.bottom : 0) +
-  d.steps.length * DELIVERABLE_ROWS.step +
-  DELIVERABLE_ROWS.pad;
+/** Rows of a deliverable card: its header (kicker, title, progress bar), the goal, the bottom line, the steps. */
+export const DELIVERABLE_ROWS = {
+  /** kicker, gaps and progress bar; each title line adds `titleLine` */
+  head: 44,
+  titleLine: 18,
+  goalLine: 16,
+  bottomLine: 18,
+  /** padding above and below the bottom line */
+  bottomPad: 14,
+  stepLabel: 17,
+  stepNote: 15,
+  /** a step's top and bottom padding; a one-line step is 22 tall */
+  stepPad: 5,
+  pad: 10,
+} as const;
+/** text width of the card: 300 wide less its padding (28), at a conservative width per character */
+const DL_TEXT_W = WIDTH.deliverable - 28;
+const DL_CHARS = {
+  title: Math.floor(DL_TEXT_W / 7.8),
+  goal: Math.floor(DL_TEXT_W / 6.2),
+  bottom: Math.floor(DL_TEXT_W / 7.4),
+  // steps start after the glyph column (20)
+  step: Math.floor((DL_TEXT_W - 20) / 6.8),
+  note: Math.floor((DL_TEXT_W - 20) / 6.2),
+} as const;
+
+export interface DeliverableLayout {
+  h: number;
+  headH: number;
+  title: string[];
+  goal: string[];
+  goalH: number;
+  bottom: string[];
+  bottomH: number;
+  steps: { label: string[]; note: string[]; h: number }[];
+}
+
+/**
+ * The card's text wrapped to its width and each row's height: the title to three lines, the goal to three, the
+ * bottom line to five, and each step's label and note to two each (the note on its own line under the label).
+ */
+export function deliverableLayout(
+  d: Pick<Deliverable, "title" | "goal" | "steps"> & { bottom?: Pick<BottomLine, "line" | "verdict"> | null },
+): DeliverableLayout {
+  const R = DELIVERABLE_ROWS;
+  const title = wrapText(d.title, DL_CHARS.title, 3);
+  const goal = d.goal ? wrapText(d.goal, DL_CHARS.goal, 3) : [];
+  // the verdict pill takes about eight characters of the bottom line's room
+  const bottom = d.bottom ? wrapText(d.bottom.line, DL_CHARS.bottom - (d.bottom.verdict ? 8 : 0), 5) : [];
+  const steps = d.steps.map((s) => {
+    const label = wrapText(s.label, DL_CHARS.step, 2);
+    const note = s.note ? wrapText(s.note, DL_CHARS.note, 2) : [];
+    return { label, note, h: R.stepPad * 2 + label.length * R.stepLabel + note.length * R.stepNote };
+  });
+  const headH = R.head + title.length * R.titleLine;
+  const goalH = goal.length * R.goalLine + (goal.length ? 2 : 0);
+  const bottomH = bottom.length ? R.bottomPad + bottom.length * R.bottomLine : 0;
+  const h = headH + goalH + bottomH + steps.reduce((a, s) => a + s.h, 0) + R.pad;
+  return { h, headH, title, goal, goalH, bottom, bottomH, steps };
+}
+
+export const deliverableHeight = (
+  d: Pick<Deliverable, "title" | "goal" | "steps"> & { bottom?: Pick<BottomLine, "line" | "verdict"> | null },
+): number => deliverableLayout(d).h;
 
 /** Card height by kind, so layout and DOM agree; the renderer sets it explicitly and clips overflow. */
 export function callHeight(w: Pick<Work, "kind" | "extra">): number {

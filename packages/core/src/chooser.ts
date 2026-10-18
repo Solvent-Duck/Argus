@@ -770,8 +770,10 @@ function build(c: Candidate, v: NormView, view: ViewMeta): Visual {
       }
       const stacked = v.spec.stack ?? (v.spec.intent === "composition" && series.length > 1);
       const longest = Math.max(...xs.map((x) => x.s.length));
+      // ordered categories read left to right, unless their names are too long for a column's width, when they
+      // read top to bottom instead
       const orientation =
-        xf.type === "temporal" || (xf.type === "ordinal" && xs.length <= 12)
+        xf.type === "temporal" || (xf.type === "ordinal" && xs.length <= 12 && longest * xs.length <= 60)
           ? "vertical"
           : xs.length > 5 || longest > 8
             ? "horizontal"

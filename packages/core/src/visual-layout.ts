@@ -79,13 +79,14 @@ export function titleHeight(v: Visual): number {
 }
 
 const NOTE_LINE_H = 14;
-const NOTE_MAX_LINES = 3;
+/** Lines a footnote may take before it ends in an ellipsis; the renderer clamps at the same count. */
+export const NOTE_MAX_LINES = 6;
 
-/** Height of the footnote: it wraps to up to three lines (rarely more is read), sized for a conservative character width. */
+/** Height of the footnote: it wraps to up to six lines, sized for a conservative character width. */
 export function noteHeight(v: Visual): number {
   if (!v.note) return 0;
   const perLine = Math.floor((visualWidth(v) - 28) / 6);
-  return Math.min(NOTE_MAX_LINES, Math.ceil(v.note.length / perLine)) * NOTE_LINE_H + 6;
+  return wrapText(v.note, perLine, NOTE_MAX_LINES).length * NOTE_LINE_H + 6;
 }
 
 /**
@@ -553,15 +554,39 @@ export function heatmapLayout(v: Pick<HeatmapVisual, "columns" | "rows">): Heatm
 
 // ---------- table ----------
 
-const TABLE = { pad: 14, rowH: 22, headH: 24, more: 20, show: 12, maxW: 640, minW: 300, barW: 56 } as const;
+const TABLE = {
+  pad: 14,
+  rowH: 22,
+  lineH: 15,
+  headH: 24,
+  more: 20,
+  show: 12,
+  maxW: 640,
+  minW: 300,
+  barW: 56,
+  maxLines: 4,
+} as const;
+/** conservative width of one character of a table cell, in px */
+const TABLE_CHAR_W = 6.4;
+
+export interface TableRow {
+  /** top within the body, below the header */
+  y: number;
+  h: number;
+  /** each cell's text wrapped to its column: numbers stay on one line, words wrap to up to four */
+  lines: string[][];
+}
 
 export interface TableLayout {
   w: number;
   bodyH: number;
+  /** height of a one-line row */
   rowH: number;
+  lineH: number;
   headH: number;
   cols: { x: number; w: number; align: "left" | "right" }[];
-  /** rows drawn; the rest are counted under the table */
+  /** rows drawn, each as tall as its longest cell; the rest are counted under the table */
+  rows: TableRow[];
   shown: number;
   more: number;
 }
@@ -579,9 +604,9 @@ export function tableLayout(v: Pick<TableVisual, "columns" | "rows" | "bars" | "
       c.name.length,
       ...v.rows.slice(0, shown).map((r) => cellText(r.cells[i] ?? null, c.unit).length + (r.tones[i] ? 2 : 0)),
     );
-    // the first text column usually names the row, so it gets more room before it clips
+    // the first text column usually names the row, so it gets more room; longer cells wrap
     const cap = i === 0 && c.type === "nominal" ? 42 : 28;
-    return Math.min(cap, Math.max(4, longest)) * 6.4 + 16 + (v.bars === i ? TABLE.barW : 0);
+    return Math.min(cap, Math.max(4, longest)) * TABLE_CHAR_W + 16 + (v.bars === i ? TABLE.barW : 0);
   });
   const natural = widths.reduce((a, b) => a + b, 0);
   const room = TABLE.maxW - TABLE.pad * 2;
@@ -597,13 +622,30 @@ export function tableLayout(v: Pick<TableVisual, "columns" | "rows" | "bars" | "
     return col;
   });
   const w = Math.max(TABLE.minW, Math.round(x + TABLE.pad));
+  let y = TABLE.headH;
+  const rows = v.rows.slice(0, shown).map((r) => {
+    const lines = v.columns.map((c, i) => {
+      const text = cellText(r.cells[i] ?? null, c.unit);
+      const val = r.cells[i] ?? null;
+      if (typeof val === "number" || val === null) return [text];
+      const room = (cols[i]?.w ?? 44) - 16 - (r.tones[i] ? 14 : 0) - (v.bars === i ? TABLE.barW : 0);
+      return wrapText(text, Math.max(3, Math.floor(room / TABLE_CHAR_W)), TABLE.maxLines);
+    });
+    const n = Math.max(1, ...lines.map((l) => l.length));
+    const h = n === 1 ? TABLE.rowH : TABLE.rowH + (n - 1) * TABLE.lineH;
+    const row = { y, h, lines };
+    y += h;
+    return row;
+  });
   const more = v.total - shown;
   return {
     w,
-    bodyH: TABLE.headH + shown * TABLE.rowH + (more > 0 ? TABLE.more : 0) + 6,
+    bodyH: y + (more > 0 ? TABLE.more : 0) + 6,
     rowH: TABLE.rowH,
+    lineH: TABLE.lineH,
     headH: TABLE.headH,
     cols,
+    rows,
     shown,
     more,
   };
@@ -646,6 +688,9 @@ export interface ObjectRow<T> {
   y: number;
   h: number;
   lines: string[];
+  /** an entity's subtitle and facts, wrapped */
+  sub?: string[];
+  facts?: string[];
 }
 
 export interface ListLayout<T> {
@@ -668,15 +713,21 @@ export function entityFacts(x: EntityItem): string {
     .join(" · ");
 }
 
-/** Entities best fit first, each row as tall as its subtitle, facts and the reason for its score need. */
+/**
+ * Entities best fit first, each row as tall as its subtitle, facts and the reason for its score need: the subtitle,
+ * the facts and the reason for its score each wrap to up to three lines.
+ */
 export function entityLayout(v: Pick<EntityVisual, "items">): ListLayout<EntityItem> {
   const order = entityOrder(v.items);
   let y = 4;
   const rows = order.slice(0, OBJ.show).map((item) => {
-    const why = item.fit?.why ? wrapText(item.fit.why, ENTITY_CHARS, 2) : [];
-    const lines = (item.subtitle ? 1 : 0) + (item.attributes && Object.keys(item.attributes).length ? 1 : 0);
-    const h = Math.max(ENTITY_BADGE + 8, OBJ.pad + OBJ.name + (lines + why.length) * OBJ.line + 6);
-    const row = { item, y, h, lines: why };
+    const why = item.fit?.why ? wrapText(item.fit.why, ENTITY_CHARS, 3) : [];
+    const sub = item.subtitle ? wrapText(item.subtitle, ENTITY_CHARS, 3) : [];
+    const factText = entityFacts(item);
+    const facts = factText ? wrapText(factText, ENTITY_CHARS, 3) : [];
+    const n = sub.length + facts.length + why.length;
+    const h = Math.max(ENTITY_BADGE + 8, OBJ.pad + OBJ.name + n * OBJ.line + 6);
+    const row = { item, y, h, lines: why, sub, facts };
     y += h;
     return row;
   });
@@ -688,12 +739,12 @@ export function entityLayout(v: Pick<EntityVisual, "items">): ListLayout<EntityI
 export const FINDING_GLYPH = 26;
 const FINDING_CHARS = Math.floor((VISUAL_WIDTH.finding - 28 - FINDING_GLYPH) / 6.6);
 
-/** Findings worst first under a strip of counts by severity; each statement wraps to up to three lines. */
+/** Findings worst first under a strip of counts by severity; each statement wraps to up to six lines. */
 export function findingLayout(v: Pick<FindingVisual, "items">): ListLayout<FindingItem> {
   const order = findingOrder(v.items);
   let y = OBJ.head;
   const rows = order.slice(0, OBJ.show).map((item) => {
-    const lines = wrapText(item.statement, FINDING_CHARS, 3);
+    const lines = wrapText(item.statement, FINDING_CHARS, 6);
     const h = OBJ.pad + lines.length * 16 + 14 + 8;
     const row = { item, y, h, lines };
     y += h;
@@ -874,67 +925,115 @@ export function funnelGeometry(v: FunnelVisual, w: number, top: number): FunnelG
 
 // ---------- timeline ----------
 
-const TIMELINE = { row: 26, detailRow: 40, more: 20 } as const;
+const TIMELINE = { pad: 4, labelLine: 16, detailLine: 15, gap: 6, more: 20 } as const;
+/** room right of the date column and the rule: 360 wide less padding (28), date (88), dot (12) and gaps (12) */
+const TIMELINE_TEXT_W = VISUAL_WIDTH.timeline - 28 - 88 - 12 - 12;
+const TIMELINE_LABEL_CHARS = Math.floor(TIMELINE_TEXT_W / 6.6);
+const TIMELINE_DETAIL_CHARS = Math.floor(TIMELINE_TEXT_W / 6.1);
 
+export interface TimelineRow {
+  y: number;
+  h: number;
+  /** the event (and its end, after an arrow), wrapped to up to three lines */
+  label: string[];
+  /** its second line, wrapped to up to two lines */
+  detail: string[];
+}
+
+/** One row per event, each as tall as its wrapped label and detail. */
 export function timelineLayout(v: Pick<TimelineVisual, "events" | "total">): {
   bodyH: number;
-  rowH: number;
+  rows: TimelineRow[];
   more: number;
 } {
-  const rowH = v.events.some((e) => e.detail) ? TIMELINE.detailRow : TIMELINE.row;
+  let y = 0;
+  const rows = v.events.map((e) => {
+    const label = wrapText(e.end ? `${e.label} → ${e.end}` : e.label, TIMELINE_LABEL_CHARS, 3);
+    const detail = e.detail ? wrapText(e.detail, TIMELINE_DETAIL_CHARS, 2) : [];
+    const h = TIMELINE.pad + label.length * TIMELINE.labelLine + detail.length * TIMELINE.detailLine + TIMELINE.gap;
+    const row = { y, h, label, detail };
+    y += h;
+    return row;
+  });
   const more = v.total - v.events.length;
-  return { rowH, more, bodyH: v.events.length * rowH + 8 + (more > 0 ? TIMELINE.more : 0) };
+  return { rows, more, bodyH: y + 8 + (more > 0 ? TIMELINE.more : 0) };
 }
 
 // ---------- facet ----------
 
-const FACET = { cols: 3, gap: 10, cellH: 84, plotTop: 30, plotBottom: 8, scaleRow: 22 } as const;
+const FACET = { cols: 3, gap: 10, cellH: 84, plotTop: 30, ownPlotTop: 36, plotBottom: 8, scaleRow: 22 } as const;
 
 export interface FacetLayout {
   bodyH: number;
   cols: number;
   cellW: number;
   cellH: number;
-  /** the shared scale every panel is drawn on */
+  /** the scale every panel is drawn on, when they share one */
   domain: { min: number; max: number; step: number };
+  /** each panel's scale: the shared one, or its own when the panels measure things of very different size */
+  domains: { min: number; max: number; step: number }[];
+  shared: boolean;
+  /** where the plot starts in a cell: below the name, and below the panel's range when it has its own scale */
+  plotTop: number;
   more: number;
 }
+
+/**
+ * Panels whose largest values differ by more than this factor get a scale each: on a shared scale the small ones
+ * would draw as flat lines along the floor (headcount in the hundreds next to payment volume in billions).
+ */
+export const FACET_SHARED_RATIO = 4;
 
 export function facetLayout(v: Pick<FacetVisual, "panels" | "total">, w: number): FacetLayout {
   const cols = Math.min(FACET.cols, Math.max(1, v.panels.length));
   const cellW = (w - 28 - (cols - 1) * FACET.gap) / cols;
   const rows = Math.ceil(v.panels.length / cols);
-  const all = v.panels.flatMap((p) => p.values.filter((x): x is number => x !== null));
+  const nums = (p: FacetVisual["panels"][number]) => p.values.filter((x): x is number => x !== null);
+  const all = v.panels.flatMap(nums);
+  const peaks = v.panels.map((p) => Math.max(0, ...nums(p).map(Math.abs))).filter((x) => x > 0);
+  const shared = peaks.length < 2 || Math.max(...peaks) / Math.min(...peaks) <= FACET_SHARED_RATIO;
+  const domain = lineDomain(all.length ? all : [0], false);
+  const domains = v.panels.map((p) => {
+    if (shared) return domain;
+    const own = nums(p);
+    return lineDomain(own.length ? own : [0], false);
+  });
   const more = v.total - v.panels.length;
   return {
-    // the shared-scale line under the panels also says how many are not shown
+    // the scale line under the panels also says how many are not shown
     bodyH: rows * (FACET.cellH + FACET.gap) + FACET.scaleRow,
     cols,
     cellW,
     cellH: FACET.cellH,
-    domain: lineDomain(all.length ? all : [0], false),
+    domain,
+    domains,
+    shared,
+    plotTop: shared ? FACET.plotTop : FACET.ownPlotTop,
     more,
   };
 }
 
-/** One panel's line inside its cell, on the shared scale; a gap in the data breaks the line. */
+/**
+ * One panel's line inside its cell, on its scale. The x positions are every panel's dates together, so a date
+ * this panel has no value for is stepped over rather than breaking the line.
+ */
 export function facetPath(
   values: (number | null)[],
   layout: FacetLayout,
+  panel = 0,
 ): { d: string; last: { x: number; y: number; value: number } | null } {
-  const { domain, cellW, cellH } = layout;
+  const { cellW, cellH } = layout;
+  const domain = layout.domains[panel] ?? layout.domain;
   const pw = cellW - 16;
-  const ph = cellH - FACET.plotTop - FACET.plotBottom;
+  const ph = cellH - layout.plotTop - FACET.plotBottom;
   const n = values.length;
   let d = "";
-  let prev = -2;
   let last: { x: number; y: number; value: number } | null = null;
   values.forEach((val, i) => {
     if (val === null) return;
     const x = clampPos(8 + (n === 1 ? pw / 2 : (i / (n - 1)) * pw));
-    const y = clampPos(FACET.plotTop + ph - ((val - domain.min) / (domain.max - domain.min || 1)) * ph);
-    d += `${i === prev + 1 ? "L" : "M"}${x},${y} `;
-    prev = i;
+    const y = clampPos(layout.plotTop + ph - ((val - domain.min) / (domain.max - domain.min || 1)) * ph);
+    d += `${last ? "L" : "M"}${x},${y} `;
     last = { x, y, value: val };
   });
   return { d: d.trim(), last };

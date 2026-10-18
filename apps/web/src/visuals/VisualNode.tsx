@@ -1,7 +1,7 @@
 // Draws one `visual` scene node. The shell (title, note, provenance row) is shared; the body is per kind.
 // Positions come from core's `visualRows` so the node is exactly as tall as its content.
 
-import { type SceneNode, visualRows, visualSize } from "@argus/core";
+import { NOTE_MAX_LINES, type SceneNode, visualRows, visualSize } from "@argus/core";
 import { EntityList } from "../objects/EntityList.tsx";
 import { MessageBody, messageTag, StatusPill } from "../objects/Envelope.tsx";
 import { FindingList } from "../objects/FindingList.tsx";
@@ -57,7 +57,11 @@ export function VisualNode({ n }: { n: Pick<VisualSceneNode, "visual" | "trace">
       {v.kind === "finding" && <FindingList v={v} rows={rows} />}
       {v.kind === "message" && <MessageBody v={v} rows={rows} />}
       {v.note && rows.note && (
-        <div className="vis-note" style={{ top: rows.note.y, height: rows.note.h }} title={v.note}>
+        <div
+          className="vis-note"
+          style={{ top: rows.note.y, height: rows.note.h, WebkitLineClamp: NOTE_MAX_LINES }}
+          title={v.note}
+        >
           {v.note}
         </div>
       )}

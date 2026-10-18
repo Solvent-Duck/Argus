@@ -126,8 +126,8 @@
   color: var(--muted);
   font-size: 11px;
   line-height: 14px;
+  /* the line clamp comes from core's NOTE_MAX_LINES, set inline */
   display: -webkit-box;
-  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -385,7 +385,8 @@
 }
 
 /* line */
-.vis-svg .vis-line {
+.vis-svg .vis-line,
+.vis-facet .vis-line {
   fill: none;
   stroke-width: 2;
   stroke-linecap: round;
@@ -488,18 +489,35 @@
   top: 0;
   bottom: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
-  padding: 0 8px;
+  padding: 3.5px 8px 0;
   box-sizing: border-box;
+  line-height: 15px;
   white-space: nowrap;
+  overflow: hidden;
+}
+.vis-table .tr.th > span {
+  align-items: center;
+  padding-top: 0;
+  line-height: inherit;
+  text-overflow: ellipsis;
+}
+/* core wraps each cell to its column (`tableLayout`), so the lines are drawn as given */
+.vis-table .tr > span > .t {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vis-table .tr > span > .t > .ln {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.vis-table .tr > span > .t {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.vis-table .tr > span > .dot {
+  margin-top: 3.5px;
+}
+.vis-table .tr > span > .bar {
+  margin-top: 4.5px;
 }
 .vis-table .tr > span.right {
   justify-content: flex-end;
@@ -599,6 +617,7 @@
 }
 .vis-timeline li {
   position: relative;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 88px 12px minmax(0, 1fr);
   align-items: start;
@@ -632,21 +651,24 @@
   flex-direction: column;
   min-width: 0;
 }
-.vis-timeline .label,
+/* core wraps the label and detail (`timelineLayout`); each line is drawn as given */
+.vis-timeline .ev,
 .vis-timeline .detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vis-timeline .ln {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.vis-timeline .label {
+.vis-timeline .ev {
   font-size: 12px;
   line-height: 16px;
 }
-.vis-timeline li.emph .label {
+.vis-timeline li.emph .ev {
   font-weight: 600;
-}
-.vis-timeline .end {
-  color: var(--muted);
 }
 .vis-timeline .detail {
   font-size: 11px;
@@ -705,6 +727,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.vis-facet .own {
+  padding: 0 8px;
+  font: 400 9.5px / 12px var(--font-mono);
+  color: var(--muted);
 }
 .vis-facet .last {
   flex: none;
