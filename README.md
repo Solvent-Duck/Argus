@@ -30,6 +30,7 @@ Other entry points:
 | `npm run dev:fake` | Same as `dev`, but the bridge replays recordings from `fixtures/sessions` instead of calling Claude. No tokens spent. Start your message with a recording's name (`permission-queue: …`, `plan-approve: …`) to pick it; otherwise you get the question session. |
 | `npm run build && npm start` | Production: the bridge serves the built app and API on http://localhost:8787 |
 | `npm start -- "your question"` | Serve and start a session immediately |
+| `npm start -- --runs-dir ~/argus-runs --port 9000` | Bridge flags go after `--` (see below) |
 | `npm test` | Unit tests (Vitest) for every package |
 | `npm run test:e2e` | Browser tests (Playwright) against the production build. Add `PW_CHANNEL=chrome` to use your installed Chrome. |
 | `npm run lint` / `npm run format` | Biome |
@@ -39,7 +40,7 @@ Other entry points:
 
 Agents run as researchers, not with your Claude Code CLI defaults: Opus unless you pick another model, the default output style, a research brief in the system prompt, and Claude Code's coding and admin tools (cron, workflows, worktrees, …) hidden. Your MCP servers, connectors, skills and plugins still load.
 
-Bridge flags (after `npm start --`): `--model` (default `opus`, or `ARGUS_MODEL`), `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--no-distill`, `--distill-model`, `--runs-dir`, `--max-busy` (how many of a session's agents may work at once, default 4, or `ARGUS_MAX_BUSY`). Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
+Bridge flags go after `npm start --` (or `npm run dev:bridge --`); without the `--`, npm keeps a flag for itself and the bridge refuses to start rather than read its value as a question. Most have an environment variable too, which works from any script: `ARGUS_RUNS_DIR`, `ARGUS_MODEL`, `ARGUS_PERMISSION_MODE`, `ARGUS_RUNTIME=fake`, `ARGUS_SCENARIO`, `PORT`. Flags: `--model` (default `opus`, or `ARGUS_MODEL`), `--permission-mode` (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`), `--allow-code` (pre-approves `python3`), `--allow-write` (pre-approves writes), `--fake`, `--scenario`, `--speed`, `--port`, `--host`, `--no-stance`, `--stance-model`, `--no-distill`, `--distill-model`, `--runs-dir`, `--max-busy` (how many of a session's agents may work at once, default 4, or `ARGUS_MAX_BUSY`). Read-only tools (search, fetch, read) never ask; everything else asks in the chat unless your Claude Code permission rules already allow it.
 
 **Source scoring** needs `ANTHROPIC_API_KEY` (see [.env.example](.env.example)). A small model labels where each fetched source stands on each claim the agent weighs and which organization its data really comes from. That fills the tallies on claim cards. Without a key everything else works and the tallies stay empty.
 

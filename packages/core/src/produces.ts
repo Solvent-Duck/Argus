@@ -223,7 +223,7 @@ export function produce(
           .slice(0, 4)
           .map(([k, path]) => [k, getPath(r, path)] as const)
           .filter(([, v]) => typeof v === "number" || (typeof v === "string" && v.trim()))
-          .map(([k, v]) => [k, typeof v === "string" ? clip(v.trim(), 40) : v]),
+          .map(([k, v]) => [k, typeof v === "string" ? clip(v.trim(), 80) : v]),
       );
       const raw = p.item.fit ? Number(getPath(r, p.item.fit)) : Number.NaN;
       const score = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw <= 1 ? raw * 100 : raw)) : null;

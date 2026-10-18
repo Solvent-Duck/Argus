@@ -1,11 +1,25 @@
-import { ENTITIES_TOOL, FINDINGS_TOOL, MESSAGE_TOOL, VIEW_TOOL, visualKindOfTool, visualToolName } from "@argus/core";
+import { type AnyZodRawShape, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import {
+  beginTaskShape,
+  ENTITIES_TOOL,
+  entitiesShape,
+  FINDINGS_TOOL,
+  findingsShape,
+  MESSAGE_TOOL,
+  messageShape,
+  updateTaskShape,
+  VIEW_TOOL,
+  viewSpecSchema,
+  visualInputShapes,
+  visualKindOfTool,
+  visualToolName,
+} from "@argus/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { ARGUS_READ_ONLY, ARGUS_SERVER, type ArgusHooks, createArgusServer } from "../src/mcp/argus-server.ts";
 
-async function connect(hooks?: ArgusHooks) {
-  const server = createArgusServer(hooks);
+async function connect(hooks?: ArgusHooks, server = createArgusServer(hooks)) {
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.instance.connect(a), client.connect(b)]);
@@ -101,6 +115,75 @@ describe("argus MCP server", () => {
     const client = await connect();
     const r = await client.callTool({ name: "present_callout", arguments: { id: "d", title: "Mix" } });
     expect(r.isError).toBe(true);
+  });
+
+  it("takes a row ref longer than the other cells may be", async () => {
+    const client = await connect();
+    const ref = `https://www.sec.gov/Archives/edgar/data/1234567/${"0".repeat(200 - 48)}`;
+    expect(ref).toHaveLength(200);
+    const rows = view.rows.map((r) => ({ ...r, ref }));
+    const r = await client.callTool({ name: "present_view", arguments: { ...view, rows } });
+    expect(r.isError).toBeFalsy();
+    expect(text(r)).toMatch(/^Shown on the canvas as bar/);
+  });
+
+  // The MCP SDK checks a call against the tool's input schema before the handler runs; these tools let their own
+  // parser do it, so a call that breaks the schema still gets "Fix and call again" with one path: message per line.
+  const SELF_CHECKED: [string, Record<string, unknown>, RegExp][] = [
+    ["present_view", { ...view, title: "t".repeat(101) }, /^Not shown\. Fix and call again:\ntitle: /],
+    [
+      "present_view",
+      { ...view, rows: [{ company: "c".repeat(121), capex: 3, ref: "https://example.com" }] },
+      /^Not shown\. Fix and call again:\nrows\.0\.company: /,
+    ],
+    ["present_view", { id: "v", title: "No rows" }, /^Not shown\. Fix and call again:\nintent: [^\n]+\nfields: /],
+    [
+      "present_entities",
+      { id: "p", title: "People", items: [{ id: "a", name: "A", attributes: { Prior: "p".repeat(81) } }] },
+      /^Not shown\. Fix and call again:\nitems\.0\.attributes\.Prior: /,
+    ],
+    [
+      "present_findings",
+      { id: "f", title: "Flags", items: [{ id: "x", severity: "bad", statement: "s" }] },
+      /^Not shown\. Fix and call again:\nitems\.0\.severity: /,
+    ],
+    ["present_message", { id: "m", to: [], ask: "Reply", body: "Hi" }, /^Not shown\. Fix and call again:\nto: /],
+    ["present_callout", { id: "d", title: "Mix" }, /^Not shown\. Fix and call again:\n/],
+    ["begin_task", { id: "Bad Id!", title: "T" }, /^Not started\. Fix and call again:\nid: /],
+    ["update_task", { id: "dd", steps: { Legal: "finished" } }, /^Not updated\. Fix and call again:\nsteps\.Legal: /],
+  ];
+  it.each(SELF_CHECKED)("answers a %s call that breaks its schema in our format", async (name, args, error) => {
+    const r = await (await connect()).callTool({ name, arguments: args });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(error);
+    expect(text(r)).not.toMatch(/MCP error|Input validation error|"origin"/);
+  });
+
+  it("still describes every self-checked tool's input in full", async () => {
+    const strict: [string, Record<string, unknown>][] = [
+      ["present_view", viewSpecSchema.shape],
+      ["present_callout", visualInputShapes.callout],
+      ["present_entities", entitiesShape],
+      ["present_findings", findingsShape],
+      ["present_message", messageShape],
+      ["begin_task", beginTaskShape],
+      ["update_task", updateTaskShape],
+    ];
+    const reference = createSdkMcpServer({
+      name: ARGUS_SERVER,
+      tools: strict.map(([name, shape]) =>
+        tool(name, "", shape as AnyZodRawShape, async () => ({ content: [] }), { alwaysLoad: true }),
+      ),
+    });
+    const want = new Map((await (await connect(undefined, reference)).listTools()).tools.map((t) => [t.name, t]));
+    const got = (await (await connect()).listTools()).tools.filter((t) => want.has(t.name));
+    expect(got).toHaveLength(strict.length);
+    for (const t of got) expect(t.inputSchema, t.name).toEqual(want.get(t.name)?.inputSchema);
+    const rows = got.find((t) => t.name === "present_view")?.inputSchema.properties?.rows as {
+      items: { properties: { ref: unknown }; additionalProperties: unknown };
+    };
+    expect(JSON.stringify(rows.items.properties.ref)).toContain('"maxLength":500');
+    expect(JSON.stringify(rows.items.additionalProperties)).toContain('"maxLength":120');
   });
 
   it("merges list objects by id and says what each call changed", async () => {

@@ -64,6 +64,20 @@ describe("parseView", () => {
     }
   });
 
+  it("takes a long source URL as a row's ref, while other cells stay short", () => {
+    const url = `https://example.com/investor-relations/${"q".repeat(200 - 39)}`;
+    expect(url).toHaveLength(200);
+    const r = parseView(spec("compare", [N("company"), Q("capex")], [{ company: "Acme", capex: 3, ref: url }]));
+    expect(r.ok && r.view.rows[0]?.ref).toBe(url);
+    expect(r.ok && r.view.refs).toEqual([url]);
+    const tooLong = parseView(spec("compare", [N("company")], [{ company: "x".repeat(121), ref: url }]));
+    expect(!tooLong.ok && tooLong.error).toMatch(/^rows\.0\.company: /);
+    const refTooLong = parseView(
+      spec("compare", [N("company")], [{ company: "Acme", ref: `${url}${"q".repeat(301)}` }]),
+    );
+    expect(!refTooLong.ok && refTooLong.error).toMatch(/^rows\.0\.ref: /);
+  });
+
   it("explains an unknown mark and how to ask for one", () => {
     const r = parseView(spec("flow", [N("a"), Q("b")], [{ a: "x", b: 1 }], { mark: "sankey" }));
     expect(r.ok).toBe(false);

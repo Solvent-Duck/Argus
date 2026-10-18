@@ -86,6 +86,7 @@ Every task gets a work product with a visual shape that fills in as the agent wo
 - [x] P7: distiller for text-only turns: a deliverable built from the answer on the Claude Code login, labelled distilled everywhere (`--no-distill`, `--distill-model`)
   - [ ] A per-session switch in the UI (today a bridge flag)
 - [x] P8: team presets in `~/.argus/presets.json` and `./argus.presets.json`, written by `/setup` with `save_presets` after review, streamed as `argus/presets`
+- [x] First real run (three Opus agents on a company): row refs up to 500 characters (4 of 9 views were lost to long URLs), entity facts up to 80, every canvas tool's schema errors answered as `path: message` instead of the MCP SDK's raw dump, `npm start -- <flags>` reaching the bridge
 
 ## M1 · Canvas engine
 
