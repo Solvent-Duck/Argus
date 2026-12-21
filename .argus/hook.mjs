@@ -10,8 +10,13 @@
 // It also tells the agents this session goes on to start who started them. When a session starts, the hook puts
 // `ARGUS_PARENT=<this session>` into the environment the provider gives the session's commands: Claude Code reads it
 // from the file named by `CLAUDE_ENV_FILE`, and Cursor takes it from the reply (`session-env`). An agent launched
-// from there inherits it, its own hook reports it, and the fleet draws the two as parent and child. Codex and
-// Antigravity have no such way in, so their children are linked only if whoever launches them sets `ARGUS_PARENT`.
+// from there inherits it, its own hook reports it, and the fleet draws the two as parent and child.
+//
+// Codex and Antigravity have no such way in, so there is a second way that needs nothing from the provider: the
+// process tree. A hook is run by its agent, and an agent started by another agent's command is that agent's
+// descendant. So each session's hook leaves a note naming the session beside its agent's process id
+// (`~/.argus/lineage`), and a session nobody named a parent for looks up its own ancestors for such a note. The
+// process table is read once per session; after that the answer is kept beside the session.
 //
 // On a machine other than the bridge's, it reports over HTTP instead of to a file: given a URL and a token
 // (`ARGUS_URL` and `ARGUS_TOKEN`, or `{"url", "token"}` in `~/.argus/remote.json`), it posts the same line to the
@@ -25,7 +30,16 @@
 // Argus's own inbox, whose own hook already reports. Everywhere else it does nothing.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -94,6 +108,98 @@ function where(cwd        )                                     {
   }
 }
 
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh", "env"]);
+const readJson = (file        )                                 => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"))                           ;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The session that started this one, or "". It also leaves this session's own note beside its agent's process, for
+ * the sessions it goes on to start. One process can hold several sessions in turn (or at once, as an app does), so
+ * the note names whichever reported last: the one whose command is running.
+ *
+ * `told` is the parent the environment names. It is exact where the provider set it for this session, but it is
+ * also inherited: through a Codex session, which cannot change it, it still names the session above. So the
+ * process tree's answer is taken when that session itself comes from the one the environment names, and the
+ * environment's otherwise.
+ */
+function lineage(id        , dir        , told        )         {
+  const asTold = told === id ? "" : told;
+  if (process.platform === "win32") return asTold;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const mine = join(dir, `s-${id}.json`);
+    const note = (pid        , start        ) => {
+      const file = join(dir, `p-${pid}.json`);
+      if (readJson(file)?.session !== id || readJson(file)?.start !== start)
+        writeFileSync(file, JSON.stringify({ session: id, start }), { mode: 0o600 });
+    };
+    const known = readJson(mine);
+    if (known && typeof known.pid === "number" && typeof known.start === "string") {
+      note(known.pid, known.start);
+      return typeof known.parent === "string" ? known.parent : "";
+    }
+
+    // every process: its parent, when it started (a process id is reused, a start time with it is not) and its name
+    const table = new Map                                                       ();
+    const ps = execFileSync("ps", ["-axo", "pid=,ppid=,lstart=,comm="], {
+      encoding: "utf8",
+      timeout: 2000,
+      env: { ...env, LC_ALL: "C" },
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    for (const row of ps.split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)\s+((?:\S+\s+){4}\S+)\s+(.*)$/.exec(row);
+      if (m) table.set(Number(m[1]), { ppid: Number(m[2]), start: m[3]          , name: basename(m[4]          ) });
+    }
+    // this hook's ancestors, nearest first; the first that is not a shell is the agent that ran it
+    const up           = [];
+    for (let pid = process.ppid; pid > 1 && table.has(pid) && up.length < 40; pid = table.get(pid)?.ppid ?? 0)
+      up.push(pid);
+    const at = up.findIndex((pid) => !SHELLS.has((table.get(pid)?.name ?? "").replace(/^-/, "")));
+    if (at < 0) return asTold;
+    const agent = up[at]          ;
+    let found = "";
+    for (const pid of up.slice(at + 1)) {
+      const theirs = readJson(join(dir, `p-${pid}.json`));
+      if (
+        theirs &&
+        theirs.start === table.get(pid)?.start &&
+        typeof theirs.session === "string" &&
+        theirs.session !== id
+      ) {
+        found = theirs.session;
+        break;
+      }
+    }
+    // is the session the tree found a descendant of the one the environment names?
+    let between = false;
+    for (let s = found, hops = 0; asTold && s && hops < 20 && !between; hops++) {
+      s = String(readJson(join(dir, `s-${s}.json`))?.parent ?? "");
+      between = s === asTold;
+    }
+    const parent = asTold && !between ? asTold : found;
+    const start = table.get(agent)?.start ?? "";
+    writeFileSync(mine, JSON.stringify({ pid: agent, start, parent }), { mode: 0o600 });
+    note(agent, start);
+    // tidy: notes for processes that have ended, and sessions' answers a day old (one still going asks again)
+    for (const f of readdirSync(dir)) {
+      const pid = /^p-(\d+)\.json$/.exec(f)?.[1];
+      const file = join(dir, f);
+      if (pid ? !table.has(Number(pid)) : f.startsWith("s-") && Date.now() - statSync(file).mtimeMs > 86_400_000)
+        unlinkSync(file);
+    }
+    return parent;
+  } catch {
+    return asTold;
+  }
+}
+
 /** The environment this session's commands should run with: it is their parent, and they are not hosted by Argus. */
 const forChildren = (id        ) => ({ ARGUS_PARENT: id, ARGUS_HOSTED: "" });
 
@@ -116,15 +222,18 @@ try {
       );
     // a session Argus started is already on its canvas: reporting it again would show it twice
     if (!env.ARGUS_HOSTED) {
+      const to = remote();
+      const inbox = env.ARGUS_INBOX || join(env.ARGUS_HOME || join(homedir(), ".argus"), "inbox");
+      // a project's copy writes nothing on the machine it runs on, so it has no notes to leave or find
+      const told = env.ARGUS_PARENT ?? "";
+      const parent = id && !PROJECT_COPY ? lineage(id, join(dirname(inbox), "lineage"), told) : told;
       const line = {
         provider,
         t: Date.now(),
         ...(env.ARGUS_TASK ? { task: env.ARGUS_TASK } : {}),
-        ...(env.ARGUS_PARENT ? { parent: env.ARGUS_PARENT } : {}),
+        ...(parent ? { parent } : {}),
         payload: clip(payload),
       };
-      const to = remote();
-      const inbox = env.ARGUS_INBOX || join(env.ARGUS_HOME || join(homedir(), ".argus"), "inbox");
       if (PROJECT_COPY && (!to || existsSync(inbox))) {
         // a project's copy with nowhere to report, or on a machine whose own hook reports already: nothing to do
       } else if (to) {
