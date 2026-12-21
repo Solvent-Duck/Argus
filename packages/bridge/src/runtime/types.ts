@@ -85,6 +85,6 @@ export interface ModelChoice {
 }
 
 export interface Runtime {
-  name: "sdk" | "fake";
+  name: "sdk" | "fake" | "acp";
   start(init: RuntimeInit): RuntimeHandle;
 }

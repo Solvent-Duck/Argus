@@ -199,6 +199,8 @@ export interface AgentProfile {
   effort?: EffortName;
   /** CSS color for its avatar and labels */
   color: string;
+  /** who runs it: absent or `claude` for Claude, else an ACP provider the bridge knows (`cursor`, ...) */
+  provider?: string;
   /** the library agent it was copied from */
   libraryId?: string;
   /** stop giving it new turns once it has spent this much (USD, as the SDK reports it at the end of a turn); 0 or absent: no budget */

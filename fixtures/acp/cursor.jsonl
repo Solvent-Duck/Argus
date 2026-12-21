@@ -1,0 +1,17 @@
+{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"simplify","description":"Find low-info comments"}]}
+{"sessionUpdate":"session_info_update","title":"Read File Command"}
+{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"The"}}
+{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" user wants the file read and ls run."}}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I'll"}}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" read `note.txt` and run `ls` now."}}
+{"sessionUpdate":"tool_call","toolCallId":"call-c328-0\nfc_0f26_0","title":"Read File","kind":"read","status":"pending","rawInput":{}}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-c328-0\nfc_0f26_0","title":"Read note.txt","rawInput":{"path":"/home/user/shop/note.txt"},"locations":[{"path":"/home/user/shop/note.txt"}]}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-c328-0\nfc_0f26_0","status":"in_progress"}
+{"sessionUpdate":"tool_call","toolCallId":"call-c328-1\nfc_0f26_1","title":"Terminal","kind":"execute","status":"pending","rawInput":{}}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-c328-1\nfc_0f26_1","title":"`ls`","rawInput":{"command":"ls"}}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-c328-1\nfc_0f26_1","status":"in_progress"}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-c328-0\nfc_0f26_0","status":"completed","rawOutput":{"content":"argus hook check\n"}}
+{"sessionUpdate":"tool_call_update","toolCallId":"call-c328-1\nfc_0f26_1","status":"completed","rawOutput":{"exitCode":0,"stdout":"note.txt\n","stderr":""}}
+{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"The contents are \"argus hook check\"."}}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"arg"}}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"us hook check"}}

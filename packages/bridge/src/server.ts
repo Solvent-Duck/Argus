@@ -22,6 +22,7 @@
 //   GET/POST /api/sessions/:id/agents        the roster; add {libraryId} or {profile}
 //   PUT/DELETE /api/sessions/:id/agents/:a   edit or remove an agent; POST …/:a/save saves it to the library
 //   GET/POST /api/agents, PUT/DELETE /api/agents/:id             the agent library
+//   GET  /api/providers                                          who an agent can run as (Claude, and ACP agents)
 //   GET  /*                                                      the built web app
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -299,6 +300,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
         lifecycleClients.add(res);
         return;
       }
+      if (req.method === "GET" && path === "/api/providers") return json(res, 200, sessions.providers.list());
       if (req.method === "GET" && path === "/api/sessions") return json(res, 200, sessions.list());
       if (req.method === "POST" && path === "/api/sessions") {
         checkWrite(req);

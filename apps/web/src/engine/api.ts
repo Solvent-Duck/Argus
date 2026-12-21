@@ -72,6 +72,15 @@ export const api = {
       ...(agent ? { agent } : {}),
     }),
   // ---------- agents ----------
+  /** Who an agent can run as: Claude, and the ACP agents the bridge knows. */
+  providers: async (): Promise<{ id: string; name: string }[]> => {
+    try {
+      const r = await fetch("/api/providers");
+      return r.ok ? r.json() : [];
+    } catch {
+      return [];
+    }
+  },
   library: async (): Promise<AgentProfile[]> => {
     const r = await fetch("/api/agents");
     return r.ok ? r.json() : [];

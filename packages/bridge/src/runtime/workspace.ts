@@ -43,6 +43,8 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
   appendSystemPrompt: string;
   /** in-process servers for one agent, given what they can reach in this session (a fresh argus server each) */
   serversFor?: (hooks: ArgusHooks) => Record<string, McpServerConfig>;
+  /** the runtime for an agent that is not Claude (an ACP provider); undefined runs it on the workspace's own */
+  runtimeFor?: (profile: AgentProfile) => Runtime | undefined;
   /** the toolkit every agent's calls are drawn with; streamed as `argus/toolkit` */
   toolkit?: ToolkitStore;
   /** the team's task presets; streamed as `argus/presets` */
@@ -337,7 +339,7 @@ export class Workspace {
       if (patch.model && patch.model !== cur.model) await runner.setModel(patch.model);
       if (patch.permissionMode && patch.permissionMode !== cur.permissionMode)
         await runner.setPermissionMode(patch.permissionMode);
-      restartNeeded = ["name", "role", "instructions", "effort"].some(
+      restartNeeded = ["name", "role", "instructions", "effort", "provider"].some(
         (k) => k in patch && patch[k as keyof typeof patch] !== cur[k as keyof AgentProfile],
       );
     }
@@ -696,7 +698,7 @@ export class Workspace {
     }
     r = new AgentRunner(
       id,
-      this.runtime,
+      this.base.runtimeFor?.(profile) ?? this.runtime,
       options,
       (ev) => this.emit(ev, id),
       past,

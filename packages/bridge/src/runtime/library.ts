@@ -18,6 +18,11 @@ export const ProfileFields = z.strictObject({
     .regex(/^[\w.:[\]-]{1,100}$/)
     .optional(),
   permissionMode: z.enum(MODES).optional(),
+  /** who runs it; the bridge checks it is one it knows before the agent starts */
+  provider: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,30}$/)
+    .optional(),
   effort: z.enum(EFFORTS).optional(),
   /** USD; 0 means no budget */
   budgetUsd: z.number().min(0).max(10_000).optional(),

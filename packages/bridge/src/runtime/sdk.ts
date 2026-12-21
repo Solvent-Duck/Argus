@@ -60,7 +60,8 @@ export const sdkRuntime: Runtime = {
             }
           : {}),
         // `env` replaces the child's environment, so keep the parent's.
-        env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+        // ARGUS_HOSTED keeps Argus's own hooks (in the user's Claude Code settings) from reporting this session twice
+        env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ARGUS_HOSTED: "1" },
         pathToClaudeCodeExecutable: o.claudePath,
         stderr: (d) => process.stderr.write(d),
       },

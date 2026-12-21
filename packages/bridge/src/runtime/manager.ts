@@ -28,6 +28,7 @@ import { StanceScorer } from "../stance.ts";
 import { ToolkitStore } from "../toolkit.ts";
 import { Inbox, isWatched } from "./inbox.ts";
 import { AgentLibrary, slugId } from "./library.ts";
+import { Providers } from "./providers.ts";
 import { listRecordings, type SessionSummary } from "./sessions.ts";
 import type { Runtime } from "./types.ts";
 import { type History, rosterOf, Workspace } from "./workspace.ts";
@@ -82,6 +83,8 @@ export class SessionManager {
   active: Workspace | null = null;
   /** sessions started outside Argus, reported by their hooks; watched, never run from here */
   readonly inbox: Inbox;
+  /** who an agent can run as: Claude, and the ACP providers */
+  readonly providers: Providers;
   readonly library: AgentLibrary;
   /** how integration calls are drawn; shared by every session */
   readonly toolkit: ToolkitStore;
@@ -95,6 +98,7 @@ export class SessionManager {
     this.library = new AgentLibrary(join(cfg.argusHome, "agents.json"));
     this.toolkit = new ToolkitStore(cfg.toolkitFile, cfg.projectToolkit);
     this.presets = new PresetStore(cfg.presetsFile, cfg.projectPresets);
+    this.providers = new Providers(cfg.runtime === "fake" ? null : join(cfg.argusHome, "acp.json"));
     this.inbox = new Inbox({ dir: cfg.inboxDir, runsDir: cfg.runsDir, onChange: () => this.fleetChanged() });
   }
 
@@ -252,6 +256,19 @@ export class SessionManager {
     return events;
   }
 
+  /** The runtime for an agent that is not Claude. Under the fake runtime every agent replays, whatever it names. */
+  private runtimeFor(profile: AgentProfile): Runtime | undefined {
+    const id = profile.provider;
+    if (!id || id === "claude" || this.cfg.runtime === "fake") return undefined;
+    const runtime = this.providers.runtime(id);
+    if (!runtime)
+      throw Object.assign(
+        new Error(`Argus does not know the provider "${id}". Add its ACP command to ~/.argus/acp.json.`),
+        { status: 400 },
+      );
+    return runtime;
+  }
+
   /** Makes room for a session to become active: an idle one is closed, a busy one refuses. */
   private takeOver(): void {
     const prev = this.active;
@@ -292,6 +309,7 @@ export class SessionManager {
         toolkit: this.toolkit,
         presets: this.presets,
         maxBusy: this.cfg.maxBusy,
+        runtimeFor: (profile) => this.runtimeFor(profile),
         plugins: [this.cfg.pluginDir],
         claudePath: this.cfg.claudePath,
       },

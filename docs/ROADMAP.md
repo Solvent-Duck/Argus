@@ -75,7 +75,11 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
 - [x] P2: Codex, Cursor and Antigravity (which replaced Gemini CLI) hook mappings and installers; cards resolved by tool `kind`
   - [x] Codex and Cursor checked against real sessions (Cursor's mapping corrected to what its CLI really sends)
   - [ ] Check Antigravity against a real session: its fixture is written from the hook reference
-- [ ] P3: ACP runtime, so Argus can start any provider; more than one hosted session live
+- [~] P3: start in Argus, any provider
+  - [x] ACP runtime and translator, providers (`~/.argus/acp.json`), "Runs on" on the agent card; checked with a real Cursor agent
+  - [ ] More than one hosted session live
+  - [ ] A session that works in a folder you choose (ACP agents start in the session's own work folder)
+  - [ ] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, resume
 - [ ] P4: tasks and parent links; the fleet canvas with swarm trees
 - [ ] P5: HTTP ingest for other machines; cloud sessions
 

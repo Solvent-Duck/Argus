@@ -23,7 +23,8 @@ function clip(v: unknown, depth = 0): unknown {
 
 try {
   const provider = process.argv[2] ?? "";
-  if (/^[a-z][a-z0-9-]{0,30}$/.test(provider)) {
+  // a session Argus started is already on its canvas: reporting it again would show it twice
+  if (!process.env.ARGUS_HOSTED && /^[a-z][a-z0-9-]{0,30}$/.test(provider)) {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
     const payload: unknown = JSON.parse(raw);
