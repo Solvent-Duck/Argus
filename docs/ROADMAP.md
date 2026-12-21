@@ -88,7 +88,8 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [x] HTTP ingest: a token-protected listener (`--ingest-port`) and the hook's HTTP mode, with the machine, repository and branch on each line
   - [ ] Encryption in transit (today: a tunnel or proxy in front), and resending reports that did not get through
   - [x] A relay the cloud can reach (`packages/relay`, deployed on Railway) that the bridge collects from; checked end to end from this machine
-  - [ ] Hooks a cloud sandbox can run: a copy of the hook in the project, with project-level hook settings
+  - [x] Hooks a cloud sandbox can run: `npm run hooks -- install claude|cursor --project <folder>` writes a plain-JavaScript copy of the hook and the project's hook settings; checked as a sandbox would run it, through the relay
+  - [ ] Check with a real cloud session (needs the relay's address and write token in the cloud environment)
   - [ ] Cursor's Cloud Agents API, for sessions whose hooks cannot report
 
 ## Deliverables

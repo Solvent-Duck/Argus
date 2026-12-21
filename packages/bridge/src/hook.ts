@@ -17,9 +17,15 @@
 // (`ARGUS_URL` and `ARGUS_TOKEN`, or `{"url", "token"}` in `~/.argus/remote.json`), it posts the same line to the
 // bridge's ingest listener, with this machine's name and the repository and branch of the folder the agent is in,
 // which the bridge cannot look up for itself. A report that does not get through is dropped: the agent goes on.
+//
+// A copy of this file can also live in a project (`npm run hooks -- install <provider> --project <dir>`), for
+// sandboxes that have the project and nothing else, such as a cloud session. The copy is the same code with
+// `PROJECT_COPY` set. It is committed, so it runs for everyone who opens the project, and it reports only where it
+// is certainly meant to: when `ARGUS_URL` and `ARGUS_TOKEN` are in the environment, and not on a machine that has
+// Argus's own inbox, whose own hook already reports. Everywhere else it does nothing.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -32,6 +38,9 @@ function clip(v: unknown, depth = 0): unknown {
   if (Array.isArray(v)) return v.map((x) => clip(x, depth + 1));
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clip(x, depth + 1)]));
 }
+
+/** Set in the copy that is installed into a project. The line is rewritten by the installer: keep it as it is. */
+const PROJECT_COPY = false;
 
 const env = process.env;
 const provider = process.argv[2] ?? "";
@@ -52,6 +61,8 @@ function self(p: Record<string, unknown>): string {
 /** Where to report when the bridge is on another machine, if this machine has been told. */
 function remote(): { url: string; token: string } | null {
   if (env.ARGUS_URL && env.ARGUS_TOKEN) return { url: env.ARGUS_URL, token: env.ARGUS_TOKEN };
+  // a project's copy goes only where the environment sends it, never by a file on whoever's machine it runs on
+  if (PROJECT_COPY) return null;
   try {
     const file = join(env.ARGUS_HOME || join(homedir(), ".argus"), "remote.json");
     const v = JSON.parse(readFileSync(file, "utf8")) as { url?: unknown; token?: unknown };
@@ -113,7 +124,10 @@ try {
         payload: clip(payload),
       };
       const to = remote();
-      if (to) {
+      const inbox = env.ARGUS_INBOX || join(env.ARGUS_HOME || join(homedir(), ".argus"), "inbox");
+      if (PROJECT_COPY && (!to || existsSync(inbox))) {
+        // a project's copy with nowhere to report, or on a machine whose own hook reports already: nothing to do
+      } else if (to) {
         // the bridge is elsewhere: send the line, with what only this machine knows about where the agent is
         const roots = [payload.cwd, payload.workspace_roots, payload.workspacePaths].flat();
         const cwd = roots.find((v): v is string => typeof v === "string" && !!v) ?? "";
@@ -124,12 +138,11 @@ try {
           signal: AbortSignal.timeout(3000),
         });
       } else {
-        const dir = env.ARGUS_INBOX || join(env.ARGUS_HOME || join(homedir(), ".argus"), "inbox");
         // prompts and tool output pass through here: the folder and its files are the user's alone
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        mkdirSync(inbox, { recursive: true, mode: 0o700 });
         // one append per event, so lines from agents writing at once never interleave
         appendFileSync(
-          join(dir, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`),
+          join(inbox, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`),
           `${JSON.stringify(line)}\n`,
           { mode: 0o600 },
         );

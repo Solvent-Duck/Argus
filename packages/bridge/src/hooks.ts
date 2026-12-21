@@ -4,13 +4,16 @@
 //   npm run hooks -- show <provider>                print what would be added, change nothing
 //   npm run hooks -- install <provider>             add Argus's hooks to the provider's hook file
 //   npm run hooks -- uninstall <provider>           take them out again
-//   --settings <file>                               another file (a project's own hook file)
+//   --settings <file>                               another settings file
+//   --project <folder>                              a project's own hooks, with its own copy of the hook, for
+//                                                   sandboxes that have only the project (claude and cursor)
 //
 // Providers: claude (~/.claude/settings.json), codex (~/.codex/hooks.json), cursor (~/.cursor/hooks.json) and
 // antigravity (~/.gemini/config/hooks.json). Only Argus's own entries are touched: they are recognised by the path
 // of the hook command they run. Every hook only reports; none decides whether a tool may run.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -191,35 +194,127 @@ export const HOOK_PROVIDERS: Record<string, HookProvider> = {
   },
 };
 
+// ---------- a project's own copy ----------
+
+/** Where a project keeps its copy of the hook, and its hook settings for each provider that reads them from it. */
+export const PROJECT_HOOK = ".argus/hook.mjs";
+const PROJECT: Record<string, { file: string; hookFile: string }> = {
+  // Claude Code runs a project's hooks with the project's folder in CLAUDE_PROJECT_DIR
+  claude: { file: ".claude/settings.json", hookFile: `$CLAUDE_PROJECT_DIR/${PROJECT_HOOK}` },
+  // Cursor runs a project's hooks from the project's folder
+  cursor: { file: ".cursor/hooks.json", hookFile: PROJECT_HOOK },
+};
+
+/**
+ * The hook as a project carries it: plain JavaScript, so it runs on whatever Node a sandbox has, with
+ * `PROJECT_COPY` set, so it reports only where the environment sends it.
+ */
+export function projectHookSource(source = readFileSync(HOOK_FILE, "utf8")): string {
+  const flag = "const PROJECT_COPY = false;";
+  if (!source.includes(flag))
+    throw new Error("hook.ts no longer has the PROJECT_COPY line the project copy is made from.");
+  // stripping types is marked experimental, and says so on stderr every time; the output is checked by the tests
+  const warn = process.emitWarning;
+  process.emitWarning = () => {};
+  try {
+    return stripTypeScriptTypes(source.replace(flag, "const PROJECT_COPY = true;"));
+  } finally {
+    process.emitWarning = warn;
+  }
+}
+
+function readJson(file: string): Json | null {
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as Json;
+  } catch {
+    console.error(`${file} is not valid JSON; fix it first, nothing was changed.`);
+    return null;
+  }
+}
+function writeJson(file: string, value: Json): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.argus-tmp`;
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(tmp, file);
+}
+
+/** Installs, removes or shows a provider's hooks in a project folder, with the project's own copy of the hook. */
+function project(action: string, name: string, dir: string): number {
+  const at = PROJECT[name];
+  const provider = HOOK_PROVIDERS[name];
+  if (!at || !provider) {
+    console.error(`A project can carry hooks for: ${Object.keys(PROJECT).join(", ")}.`);
+    return 2;
+  }
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    console.error(`There is no folder at ${dir}.`);
+    return 1;
+  }
+  const file = join(dir, at.file);
+  const copy = join(dir, PROJECT_HOOK);
+  const current = readJson(file);
+  if (!current) return 1;
+  if (action === "show") {
+    console.log(`Would write ${copy} (the hook, as plain JavaScript) and add to ${file}:`);
+    console.log(JSON.stringify(provider.with({}, at.hookFile), null, 2));
+    return 0;
+  }
+  if (action === "uninstall") {
+    const next = provider.without(current, at.hookFile);
+    // a file left holding nothing of anyone's (at most Cursor's version number) goes too
+    if (Object.keys(next).some((k) => k !== "version")) writeJson(file, next);
+    else rmSync(file, { force: true });
+    // the copy goes once no provider's settings in the project use it
+    const used = Object.values(PROJECT).some((p) => {
+      const f = join(dir, p.file);
+      return existsSync(f) && readFileSync(f, "utf8").includes(PROJECT_HOOK);
+    });
+    if (!used) rmSync(copy, { force: true });
+    console.log(`Removed Argus's hooks from ${file}${used ? "" : ` and ${copy}`}.`);
+    return 0;
+  }
+  mkdirSync(dirname(copy), { recursive: true });
+  writeFileSync(copy, projectHookSource());
+  writeJson(file, provider.with(current, at.hookFile));
+  console.log(
+    [
+      `Added Argus's hooks for ${provider.events.length} events to ${file}, and the hook itself as ${copy}.`,
+      "Commit both. They do nothing until a session's environment has ARGUS_URL (the relay's address) and",
+      "ARGUS_TOKEN (its write token): set those in the cloud environment's settings, not in the project, and",
+      "allow the relay's address there if the environment limits network access.",
+    ].join("\n"),
+  );
+  return 0;
+}
+
 function main(argv: string[]): number {
   const [action, name = ""] = argv;
   const provider = HOOK_PROVIDERS[name];
+  const usage = `Usage: hooks show|install|uninstall ${Object.keys(HOOK_PROVIDERS).join("|")} [--settings <file> | --project <folder>]`;
   if (!["show", "install", "uninstall"].includes(action ?? "") || !provider) {
-    console.error(`Usage: hooks show|install|uninstall ${Object.keys(HOOK_PROVIDERS).join("|")} [--settings <file>]`);
+    console.error(usage);
     return 2;
+  }
+  const inProject = argv.indexOf("--project");
+  if (inProject >= 0) {
+    if (!argv[inProject + 1]) {
+      console.error(usage);
+      return 2;
+    }
+    return project(action as string, name, resolve(argv[inProject + 1] as string));
   }
   const at = argv.indexOf("--settings");
   const file = resolve(at >= 0 && argv[at + 1] ? (argv[at + 1] as string) : provider.file(process.env));
-  let current: Json = {};
-  if (existsSync(file)) {
-    try {
-      current = JSON.parse(readFileSync(file, "utf8")) as Json;
-    } catch {
-      console.error(`${file} is not valid JSON; fix it first, nothing was changed.`);
-      return 1;
-    }
-  }
+  const current = readJson(file);
+  if (!current) return 1;
   if (action === "show") {
     console.log(`Would add to ${file}:`);
     console.log(JSON.stringify(provider.with({}, HOOK_FILE), null, 2));
     if (provider.note) console.log(provider.note);
     return 0;
   }
-  const next = action === "install" ? provider.with(current, HOOK_FILE) : provider.without(current, HOOK_FILE);
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.argus-tmp`;
-  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
-  renameSync(tmp, file);
+  writeJson(file, action === "install" ? provider.with(current, HOOK_FILE) : provider.without(current, HOOK_FILE));
   if (action === "uninstall") console.log(`Removed Argus's hooks from ${file}.`);
   else {
     console.log(`Added Argus's hooks for ${provider.events.length} events to ${file}. They report to ~/.argus/inbox.`);
