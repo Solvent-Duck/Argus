@@ -11,7 +11,7 @@ const REPO = resolve("../..");
 
 test.afterEach(async ({ request }) => endActiveSession(request));
 
-function hooks(session: string, provider = "claude") {
+function hooks(session: string, provider = "claude", extra: Record<string, string> = {}) {
   mkdirSync(INBOX, { recursive: true });
   const file = join(INBOX, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`);
   return (event: string, more: Record<string, unknown> = {}) =>
@@ -21,6 +21,7 @@ function hooks(session: string, provider = "claude") {
         provider,
         t: Date.now(),
         task: "checkout",
+        ...extra,
         payload: { session_id: session, cwd: REPO, hook_event_name: event, ...more },
       })}\n`,
     );
@@ -34,6 +35,7 @@ test("a session started outside Argus appears on the fleet, updates live and ope
 
   await page.goto("/");
   await page.getByRole("button", { name: "Fleet" }).click();
+  await page.getByRole("button", { name: "List" }).click();
   const tile = page.locator(`.fleet-tile[data-session="claude-e2e-${stamp}"]`);
   await expect(tile).toBeVisible({ timeout: 10_000 });
   await expect(tile).toContainText(`Fix the cart total ${stamp}`);
@@ -79,6 +81,7 @@ test("sessions from different providers share one fleet, and their calls read th
   });
 
   await page.goto("/#fleet");
+  await page.getByRole("button", { name: "List" }).click();
   const a = page.locator(`.fleet-tile[data-session="claude-mix-a-${stamp}"]`);
   const b = page.locator(`.fleet-tile[data-session="codex-mix-b-${stamp}"]`);
   await expect(a).toContainText("Claude Code", { timeout: 10_000 });
@@ -124,4 +127,50 @@ test("a second session starts while the first waits on you, and the first is reo
   await card.getByRole("button", { name: /Bear/ }).click();
   await card.getByRole("button", { name: "Answer" }).click();
   await expect(page.locator(".msg-answer").first()).toContainText("2027", { timeout: 15_000 });
+});
+
+test("a swarm draws as a tree on the canvas, under its task, and nests on the list", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const task = `swarm-${stamp}`;
+  const lead = hooks(`lead-${stamp}`, "claude", { task });
+  lead("UserPromptSubmit", { prompt: `Lead ${stamp}` });
+  lead("PreToolUse", { tool_name: "Bash", tool_input: { command: "codex exec fix" }, tool_use_id: "l1" });
+  // two agents the lead started: they name it as their parent, whoever runs them
+  const parent = `claude-lead-${stamp}`;
+  const one = hooks(`one-${stamp}`, "codex", { task, parent });
+  one("UserPromptSubmit", { prompt: `Worker one ${stamp}` });
+  one("PermissionRequest", { tool_name: "Bash", tool_input: { command: "npm i" } });
+  const two = hooks(`two-${stamp}`, "claude", { task, parent });
+  two("UserPromptSubmit", { prompt: `Worker two ${stamp}` });
+
+  // the canvas is how the fleet opens
+  await page.goto("/#fleet");
+  const tile = (id: string) => page.locator(`.fleet-tile[data-session="${id}"]`);
+  const top = tile(parent);
+  const kids = [tile(`codex-one-${stamp}`), tile(`claude-two-${stamp}`)];
+  await expect(top).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".fleet-viewport")).toBeVisible();
+  for (const k of kids) await expect(k).toBeVisible();
+  // the children sit below the session that started them
+  const y = async (l: typeof top) => (await l.boundingBox())?.y ?? 0;
+  expect(await y(kids[0] as typeof top)).toBeGreaterThan(await y(top));
+  expect(await y(kids[1] as typeof top)).toBeCloseTo(await y(kids[0] as typeof top), 0);
+  expect(await page.locator(".fleet-edges path").count()).toBeGreaterThanOrEqual(2);
+  // the one that needs someone is marked, and the lead says it started two
+  await expect(kids[0] as typeof top).toHaveClass(/input/);
+  await expect(top).toContainText("started 2");
+
+  // by task: the swarm has a frame of its own, named for the task
+  await page.getByRole("button", { name: "By task" }).click();
+  await expect(page.locator(".fleet-frame.level-0", { hasText: task })).toBeVisible();
+
+  // the list shows the same tree, the children nested under the lead
+  await page.getByRole("button", { name: "List" }).click();
+  const nest = page.locator(".fleet-tree", { has: top }).first().locator(".fleet-children");
+  await expect(nest.locator(".fleet-tile")).toHaveCount(2);
+
+  // a tile on the canvas opens its session
+  await page.getByRole("button", { name: "Canvas" }).click();
+  await (kids[1] as typeof top).click();
+  await expect(page.locator(".msg-user").first()).toContainText(`Worker two ${stamp}`);
 });

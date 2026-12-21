@@ -118,7 +118,12 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
       const child = spawn(bin, args, {
         cwd: options.cwd,
         // ARGUS_HOSTED tells Argus's own hooks to stay quiet: this session is already on the canvas
-        env: { ...process.env, ARGUS_HOSTED: "1" },
+        env: {
+          ...process.env,
+          ARGUS_HOSTED: "1",
+          // ...and ARGUS_SESSION lets them tell the agents it launches which session started them
+          ...(options.argusSession ? { ARGUS_SESSION: options.argusSession } : {}),
+        },
         stdio: ["pipe", "pipe", "pipe"],
       });
       const peer = new Peer(child);

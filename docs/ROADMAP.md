@@ -80,7 +80,9 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [x] More than one hosted session live: a busy session works on in the background when another starts, and is reopened from the Fleet
   - [ ] A session that works in a folder you choose (ACP agents start in the session's own work folder)
   - [ ] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, resume
-- [ ] P4: tasks and parent links; the fleet canvas with swarm trees
+- [x] P4: tasks and parent links; the fleet canvas with swarm trees (checked with a real Claude Code session that launched another)
+  - [ ] Open a session's full canvas inside the fleet canvas, instead of leaving it
+  - [ ] Parent links for children of Codex and Antigravity sessions
 - [ ] P5: HTTP ingest for other machines; cloud sessions
 
 ## Deliverables

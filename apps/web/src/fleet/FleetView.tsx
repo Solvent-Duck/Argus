@@ -1,47 +1,40 @@
 // The Fleet: every session at once, whoever started it (Argus, or an agent in a terminal reporting through its
-// hooks), grouped by repository and then branch. One tile per session, the ones that need someone first. It is
-// drawn from the bridge's session summaries, so it costs the same whether a session has ten events or ten thousand;
-// a session's events load when its tile is opened.
+// hooks). Two ways to look at it: a canvas, where groups are frames and a session that another started hangs under
+// it, so a swarm reads as a tree; and a board, the same groups as lists. Either groups by repository and branch, or
+// by the task sessions name. It is drawn from the bridge's session summaries, so it costs the same whether a
+// session has ten events or ten thousand; a session's events load when its tile is opened.
 
-import { buildFleet, type FleetSession, type SessionSummary } from "@argus/core";
+import { buildFleet, type FleetGrouping, type FleetSession, type SessionSummary } from "@argus/core";
 import { useEffect, useMemo, useState } from "react";
 import { ThemeButton } from "../canvas/CanvasControls.tsx";
 import { api } from "../engine/api.ts";
-import { openFleetSession } from "../engine/runs.ts";
-import { set, setView, useApp } from "../engine/store.ts";
+import { setView, useApp } from "../engine/store.ts";
+import { FleetCanvas } from "./FleetCanvas.tsx";
+import { BranchGlyph, Tile } from "./Tile.tsx";
 
-const PROVIDER: Record<string, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  antigravity: "Antigravity",
+type Look = "canvas" | "board";
+const stored = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+  try {
+    const v = localStorage.getItem(key) as T | null;
+    return v && allowed.includes(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
 };
-
-/** Who runs the session: the provider's product for a watched one, Argus for one started here. */
-const startedBy = (s: SessionSummary) =>
-  s.origin === "external" ? (PROVIDER[s.provider ?? ""] ?? s.provider ?? "External") : "Argus";
-
-function ago(ms: number, now: number): string {
-  const s = Math.max(0, Math.round((now - ms) / 1000));
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
-}
-
-/** What the session is doing, in a line. */
-function statusLine(f: FleetSession, now: number): string {
-  const s = f.session;
-  if (f.attention === "input") return "Waiting for someone";
-  if (f.attention === "active") return s.verb || "Working";
-  if (s.status === "running") return `Quiet since ${ago(s.updated, now)}`;
-  return `${s.status === "closed" || !s.status ? "Ended" : "Finished its turn"} ${ago(s.updated, now)}`;
-}
+const remember = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* still applies for this visit */
+  }
+};
 
 export function FleetView() {
   const rev = useApp((s) => s.fleetRev);
   const [list, setList] = useState<SessionSummary[] | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [look, setLook] = useState<Look>(() => stored("argus.fleet.look", ["canvas", "board"], "canvas"));
+  const [grouping, setGrouping] = useState<FleetGrouping>(() => stored("argus.fleet.group", ["repo", "task"], "repo"));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: read the list again whenever the bridge says it changed
   useEffect(() => {
@@ -62,10 +55,14 @@ export function FleetView() {
     return () => clearInterval(t);
   }, []);
 
-  const fleet = useMemo(() => buildFleet(list ?? [], now), [list, now]);
+  const fleet = useMemo(() => buildFleet(list ?? [], now, grouping), [list, now, grouping]);
+  const pick = <T extends string>(key: string, value: T, apply: (v: T) => void) => {
+    apply(value);
+    remember(key, value);
+  };
 
   return (
-    <section id="fleet" aria-label="Fleet: every session at once">
+    <section id="fleet" data-look={look} aria-label="Fleet: every session at once">
       <div className="board-top">
         <div className="fleet-lead">
           <button className="chipbtn home-btn" type="button" onClick={() => setView("board")}>
@@ -79,6 +76,50 @@ export function FleetView() {
           </p>
         </div>
         <div className="glance-actions">
+          {(fleet.tasks || grouping === "task") && (
+            // biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar
+            <div className="viewtoggle" role="group" aria-label="Group by">
+              <button
+                className="chipbtn"
+                type="button"
+                aria-pressed={grouping === "repo"}
+                onClick={() => pick("argus.fleet.group", "repo", setGrouping)}
+                title="Group sessions by repository, then branch"
+              >
+                By repo
+              </button>
+              <button
+                className="chipbtn"
+                type="button"
+                aria-pressed={grouping === "task"}
+                onClick={() => pick("argus.fleet.group", "task", setGrouping)}
+                title="Group sessions by the task they name (ARGUS_TASK)"
+              >
+                By task
+              </button>
+            </div>
+          )}
+          {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar */}
+          <div className="viewtoggle" role="group" aria-label="View">
+            <button
+              className="chipbtn"
+              type="button"
+              aria-pressed={look === "canvas"}
+              onClick={() => pick("argus.fleet.look", "canvas", setLook)}
+              title="Every session on one canvas, each swarm as a tree"
+            >
+              Canvas
+            </button>
+            <button
+              className="chipbtn"
+              type="button"
+              aria-pressed={look === "board"}
+              onClick={() => pick("argus.fleet.look", "board", setLook)}
+              title="The same groups as lists"
+            >
+              List
+            </button>
+          </div>
           <ThemeButton />
         </div>
       </div>
@@ -95,25 +136,27 @@ export function FleetView() {
           <pre>npm run hooks -- install claude</pre>
           <p>Sessions that ended more than 12 hours ago are in Sessions, in the chat panel.</p>
         </div>
+      ) : look === "canvas" ? (
+        <FleetCanvas fleet={fleet} now={now} />
       ) : (
-        fleet.repos.map((r) => (
-          <section className="fleet-repo" key={r.repo} aria-label={r.name}>
+        fleet.groups.map((g) => (
+          <section className="fleet-repo" key={g.key} aria-label={g.name}>
             <header className="fleet-repo-head">
-              <h2>{r.name}</h2>
-              {r.repo && <span className="fleet-path">{r.repo}</span>}
+              <h2>{g.name}</h2>
+              {g.detail && <span className="fleet-path">{g.detail}</span>}
             </header>
-            {r.branches.map((b) => (
-              <div className="fleet-branch" key={b.branch}>
-                {r.repo && (
+            {g.subgroups.map((b) => (
+              <div className="fleet-branch" key={b.key}>
+                {(b.name || g.detail) && (
                   <h3>
                     <BranchGlyph />
-                    {b.branch || "no branch"}
-                    <span className="fleet-n">{b.sessions.length}</span>
+                    {b.name || "no branch"}
+                    <span className="fleet-n">{b.count}</span>
                   </h3>
                 )}
                 <div className="fleet-grid">
-                  {b.sessions.map((f) => (
-                    <Tile key={f.session.id} f={f} now={now} />
+                  {b.roots.map((f) => (
+                    <Tree key={f.session.id} f={f} now={now} within={b.name} />
                   ))}
                 </div>
               </div>
@@ -125,51 +168,18 @@ export function FleetView() {
   );
 }
 
-function Tile({ f, now }: { f: FleetSession; now: number }) {
-  const s = f.session;
-  const [opening, setOpening] = useState(false);
-  const open = async () => {
-    setOpening(true);
-    try {
-      await openFleetSession(s);
-    } catch (err) {
-      set({ notice: `Could not open that session: ${(err as Error).message}` });
-      setOpening(false);
-    }
-  };
+/** A session and, indented under it, the sessions it started. */
+function Tree({ f, now, within }: { f: FleetSession; now: number; within: string }) {
   return (
-    <button type="button" className={`fleet-tile ${f.attention}`} data-session={s.id} disabled={opening} onClick={open}>
-      <span className="fleet-tile-top">
-        <span className={`fleet-by${s.origin === "external" ? " external" : ""}`}>{startedBy(s)}</span>
-        {s.task && <span className="fleet-task">{s.task}</span>}
-      </span>
-      <span className="fleet-title">{s.title}</span>
-      <span className="fleet-status">
-        <span className="fleet-dot" aria-hidden="true" />
-        {statusLine(f, now)}
-      </span>
-      <span className="fleet-facts">
-        {[`${s.turns} turn${s.turns === 1 ? "" : "s"}`, s.agents.length > 1 ? `${s.agents.length} agents` : ""]
-          .filter(Boolean)
-          .join(" · ")}
-      </span>
-    </button>
+    <div className="fleet-tree">
+      <Tile f={f} now={now} within={within} />
+      {f.children.length > 0 && (
+        <div className="fleet-children">
+          {f.children.map((c) => (
+            <Tree key={c.session.id} f={c} now={now} within={within} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
-
-const BranchGlyph = () => (
-  <svg
-    width="12"
-    height="12"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.6"
-    aria-hidden="true"
-  >
-    <circle cx="4" cy="3.5" r="1.8" />
-    <circle cx="4" cy="12.5" r="1.8" />
-    <circle cx="12" cy="5.5" r="1.8" />
-    <path d="M4 5.3v5.4M12 7.3c0 2.6-3 2.2-6.2 3.4" />
-  </svg>
-);

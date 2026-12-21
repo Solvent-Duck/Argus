@@ -166,6 +166,46 @@ describe("the hook command", () => {
     expect(arg("claude", "anything-else", "{}")).toBe("");
   });
 
+  it("tells the agents a session starts who started them, and reports its own parent", () => {
+    const t = setup();
+    const envFile = join(t.runs, "claude-env");
+    writeFileSync(envFile, "");
+    const start = JSON.stringify({ session_id: "abc 1", hook_event_name: "SessionStart" });
+    // a Claude Code session started by another: it reports that parent, and names itself for its own children
+    run(start, { ARGUS_INBOX: t.dir, CLAUDE_ENV_FILE: envFile, ARGUS_PARENT: "claude-lead", ARGUS_HOSTED: "" });
+    expect(readFileSync(envFile, "utf8")).toBe("export ARGUS_PARENT='claude-abc_1'\nexport ARGUS_HOSTED=''\n");
+    const [name = ""] = readdirSync(t.dir).filter((f) => f.startsWith("claude-"));
+    expect(JSON.parse(readFileSync(join(t.dir, name), "utf8").trim())).toMatchObject({ parent: "claude-lead" });
+
+    // only the session's start writes it
+    run(JSON.stringify({ session_id: "abc 1", hook_event_name: "Stop" }), {
+      ARGUS_INBOX: t.dir,
+      CLAUDE_ENV_FILE: envFile,
+    });
+    expect(readFileSync(envFile, "utf8").split("\n").filter(Boolean)).toHaveLength(2);
+
+    // a session Argus hosts stays out of the inbox, but its children are told the Argus session started them
+    const hosted = setup();
+    const hostedEnv = join(hosted.runs, "claude-env");
+    writeFileSync(hostedEnv, "");
+    run(start, {
+      ARGUS_INBOX: hosted.dir,
+      CLAUDE_ENV_FILE: hostedEnv,
+      ARGUS_HOSTED: "1",
+      ARGUS_SESSION: "2026-12-21T18-01-47",
+    });
+    expect(readdirSync(hosted.dir)).toEqual([]);
+    expect(readFileSync(hostedEnv, "utf8")).toContain("export ARGUS_PARENT='2026-12-21T18-01-47'");
+
+    // Cursor takes it from the session-start hook's reply
+    const cursor = execFileSync(process.execPath, [HOOK, "cursor", "session-env"], {
+      input: JSON.stringify({ conversation_id: "conv-9", hook_event_name: "sessionStart" }),
+      env: { ...process.env, ARGUS_INBOX: t.dir, ARGUS_HOSTED: "" },
+      encoding: "utf8",
+    });
+    expect(JSON.parse(cursor)).toEqual({ env: { ARGUS_PARENT: "cursor-conv-9", ARGUS_HOSTED: "" } });
+  });
+
   it("exits quietly on input it cannot read, so it never fails the agent", () => {
     const t = setup();
     expect(run("not json", { ARGUS_INBOX: t.dir })).toBe("");
@@ -210,6 +250,7 @@ describe("installing hooks", () => {
     expect(Object.keys(added.hooks).filter((e) => /^(pre|before)(Tool|Shell|MCP|Read|Tab)/.test(e))).toEqual([]);
     expect(added.hooks.beforeSubmitPrompt?.[0]?.command).toBe('node "/argus/hook.ts" cursor continue');
     expect(added.hooks.postToolUse?.[0]?.command).toBe('node "/argus/hook.ts" cursor');
+    expect(added.hooks.sessionStart?.[0]?.command).toBe('node "/argus/hook.ts" cursor session-env');
     expect(added.hooks.stop).toHaveLength(2);
     expect(cursor.with(added, HOOK)).toEqual(added);
     expect(cursor.without(added, HOOK)).toEqual(mine);

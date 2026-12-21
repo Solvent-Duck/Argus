@@ -148,8 +148,16 @@ export const HOOK_PROVIDERS: Record<string, HookProvider> = {
       for (const event of CURSOR_EVENTS)
         hooks[event] = [
           ...(hooks[event] ?? []),
-          // the prompt hook must answer, or Cursor holds the prompt back; "continue" lets it through unchanged
-          { command: command(hookFile, "cursor", event === "beforeSubmitPrompt" ? "continue" : ""), timeout: 10 },
+          // the prompt hook must answer, or Cursor holds the prompt back; "continue" lets it through unchanged.
+          // The session-start hook answers with the environment that tells child agents who started them.
+          {
+            command: command(
+              hookFile,
+              "cursor",
+              event === "beforeSubmitPrompt" ? "continue" : event === "sessionStart" ? "session-env" : "",
+            ),
+            timeout: 10,
+          },
         ];
       return { version: 1, ...clean, hooks };
     },

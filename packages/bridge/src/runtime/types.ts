@@ -13,6 +13,8 @@ import type { ArgusHooks } from "../mcp/argus-server.ts";
 
 export interface SessionOptions {
   cwd: string;
+  /** the Argus session this agent belongs to, so agents it launches can name it as their parent */
+  argusSession?: string;
   model?: string;
   permissionMode: PermissionMode;
   allowedTools: string[];

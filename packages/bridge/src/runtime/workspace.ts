@@ -672,6 +672,7 @@ export class Workspace {
     };
     const hooks = this.hooksFor(id, () => this.runners.get(id));
     options.argus = hooks;
+    options.argusSession = this.id;
     // a write over a teammate's newer change is refused, whatever the permission mode
     options.preToolUse = (tool, input) => {
       const stale = this.files.check(id, tool, input, (a) => this.agent(a)?.name ?? a);
