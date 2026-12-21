@@ -75,6 +75,8 @@ export interface StartOptions {
   roster?: (Omit<AgentProfile, "id"> & { id?: string })[];
   /** which agent gets the first message (by its id in the roster); the first agent by default */
   to?: string;
+  /** a folder for the agents to work in (an existing one, by full path); omitted: the session's own work folder */
+  cwd?: string;
 }
 
 export class SessionManager {
@@ -149,7 +151,7 @@ export class SessionManager {
     });
 
     const id = this.uniqueId();
-    const ws = this.open(id, roster);
+    const ws = this.open(id, roster, undefined, id, start.cwd);
     const to = start.to && ws.agent(start.to) ? start.to : ws.lead;
     ws.send(prompt, "next", attachments, to);
     console.log(`session ${id} (${roster.map((a) => a.name).join(", ")}): ${prompt}`);
@@ -182,7 +184,7 @@ export class SessionManager {
     }
     const events = this.ours(id);
     this.takeOver();
-    const ws = this.open(id, rosterOf(events), { events, from: id, fork: false });
+    const ws = this.open(id, rosterOf(events), { events, from: id, fork: false }, id, this.folderOf(events));
     console.log(`session ${id} resumed`);
     return ws;
   }
@@ -197,7 +199,7 @@ export class SessionManager {
     const work = this.list().find((s) => s.id === id)?.work ?? id;
     this.takeOver();
     const next = this.uniqueId();
-    const ws = this.open(next, rosterOf(events), { events, from: id, fork: true, work }, work);
+    const ws = this.open(next, rosterOf(events), { events, from: id, fork: true, work }, work, this.folderOf(events));
     console.log(`session ${next} forked from ${id}`);
     return ws;
   }
@@ -286,7 +288,19 @@ export class SessionManager {
   }
 
   /** Opens a workspace (new, resumed or forked) with the bridge's options, and makes it active. */
-  private open(id: string, roster: AgentProfile[], history?: History, workOf = id): Workspace {
+  /**
+   * The folder a recorded session worked in, if the user chose one for it. Picking the session up again needs the
+   * folder to still be there.
+   */
+  private folderOf(events: AgentEvent[]): string | undefined {
+    const header = events.find((e) => e.type === "argus" && e.subtype === "header") as { cwd?: string } | undefined;
+    if (!header?.cwd) return undefined;
+    if (!existsSync(header.cwd) || !statSync(header.cwd).isDirectory())
+      throw Object.assign(new Error(`The folder this session worked in is gone: ${header.cwd}`), { status: 409 });
+    return header.cwd;
+  }
+
+  private open(id: string, roster: AgentProfile[], history?: History, workOf = id, folder?: string): Workspace {
     const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName), ...ARGUS_READ_ONLY];
     if (this.cfg.allowCode) allowed.push("Bash(python3:*)");
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
@@ -297,7 +311,9 @@ export class SessionManager {
       {
         // agents share one work folder, so files one makes are there for the others; a fork keeps its original's
         // folder, since its SDK sessions (and the files they refer to) live there
-        cwd: join(this.cfg.runsDir, "work", workOf),
+        // ...unless the user chose a folder of their own; attachments then stay in the session's folder
+        cwd: folder ?? join(this.cfg.runsDir, "work", workOf),
+        ...(folder ? { folder, attachmentsDir: join(this.cfg.runsDir, "work", workOf) } : {}),
         model: this.cfg.model,
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,

@@ -3,7 +3,7 @@
 //   GET  /api/token                          per-process token required on every POST (same-origin pages only)
 //   GET  /api/events                         SSE: session lifecycle (which session is active, its status), fleet ticks
 //   GET  /api/sessions/:id/events            SSE: one session's events (open here, or watched); resumes after Last-Event-ID
-//   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?}   start a session
+//   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?, cwd?}   start a session
 //   POST /api/sessions/:id/messages          {text, priority?, attachments?}   send a turn
 //   POST /api/sessions/:id/interrupt                             stop the current turn
 //   POST /api/sessions/:id/tasks/:taskId/stop {agent?}           stop a sub-agent or background task
@@ -28,7 +28,8 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, join, normalize, sep } from "node:path";
+import { homedir } from "node:os";
+import { extname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, AgentProfile } from "@argus/core";
 import { AttachmentStore } from "./attachments.ts";
@@ -221,6 +222,15 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     return out;
   }
 
+  /** A folder for a session to work in: a full path (or one under `~`) to a directory that exists. */
+  function folderFrom(v: unknown): string {
+    if (typeof v !== "string" || !v.trim() || v.length > 1000) throw new HttpError(400, "Give the folder's full path.");
+    const path = normalize(v.trim().replace(/^~(?=$|[/\\])/, homedir()));
+    if (!isAbsolute(path)) throw new HttpError(400, "Give the folder's full path, starting from / or ~.");
+    if (!existsSync(path) || !statSync(path).isDirectory()) throw new HttpError(400, `There is no folder at ${path}.`);
+    return path.length > 1 ? path.replace(/[/\\]+$/, "") : path;
+  }
+
   /** An agent id from a request, or undefined when absent. */
   function agentParam(v: unknown): string | undefined {
     if (v === undefined || v === null || v === "") return undefined;
@@ -316,6 +326,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
             ...(agents ? { agents } : {}),
             ...(roster ? { roster } : {}),
             ...(agentParam(body.agent) ? { to: agentParam(body.agent) } : {}),
+            ...(body.cwd === undefined ? {} : { cwd: folderFrom(body.cwd) }),
           },
         );
         return json(res, 200, { id: s.id });

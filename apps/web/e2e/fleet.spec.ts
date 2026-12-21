@@ -174,3 +174,34 @@ test("a swarm draws as a tree on the canvas, under its task, and nests on the li
   await (kids[1] as typeof top).click();
   await expect(page.locator(".msg-user").first()).toContainText(`Worker two ${stamp}`);
 });
+
+test("a session started in Argus works in the folder you pick, and the fleet groups it with that repository", async ({
+  page,
+}) => {
+  const stamp = Date.now().toString(36);
+  await page.goto("/#canvas");
+  const picker = page.getByLabel("Folder to work in");
+  await expect(page.locator(".pick.folder .pick-label")).toHaveText("Scratch folder");
+
+  // a folder that does not exist is refused, with the reason, and nothing starts
+  page.once("dialog", (d) => void d.accept("/no/such/folder/anywhere"));
+  await picker.selectOption({ label: "Another folder…" });
+  await page.getByLabel("Question").fill(`Nowhere ${stamp}?`);
+  await page.getByRole("button", { name: "Ask" }).click();
+  await expect(page.locator(".note.error")).toContainText("There is no folder at /no/such/folder/anywhere");
+
+  // this repository: the path is typed, since a page cannot browse folders
+  page.once("dialog", (d) => void d.accept(REPO));
+  await picker.selectOption({ label: "Another folder…" });
+  await expect(page.locator(".pick.folder .pick-label")).toHaveText(REPO.split("/").pop() ?? "");
+  await page.getByLabel("Question").fill(`In the repo ${stamp}?`);
+  await page.getByRole("button", { name: "Ask" }).click();
+  await expect(page.locator(".control.question.pending")).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("button", { name: /Board/ }).click();
+  await page.getByRole("button", { name: "Fleet" }).click();
+  await page.getByRole("button", { name: "List" }).click();
+  const tile = page.locator(".fleet-tile", { hasText: `In the repo ${stamp}` });
+  await expect(tile).toContainText("Argus", { timeout: 10_000 });
+  await expect(page.locator(".fleet-repo", { has: tile }).locator(".fleet-path")).toHaveText(REPO);
+});

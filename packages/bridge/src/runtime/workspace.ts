@@ -30,6 +30,7 @@ import type { PresetStore } from "../presets.ts";
 import type { ToolkitStore } from "../toolkit.ts";
 import { AgentRunner, type RunnerHistory } from "./agent.ts";
 import { FileRegistry } from "./files.ts";
+import { gitIdentity } from "./inbox.ts";
 import { slugId } from "./library.ts";
 import type { ResumeInfo, Runtime, SessionOptions } from "./types.ts";
 
@@ -43,6 +44,8 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
   appendSystemPrompt: string;
   /** in-process servers for one agent, given what they can reach in this session (a fresh argus server each) */
   serversFor?: (hooks: ArgusHooks) => Record<string, McpServerConfig>;
+  /** set when the session works in a folder the user chose (it is `cwd`), rather than in its own work folder */
+  folder?: string;
   /** the runtime for an agent that is not Claude (an ACP provider); undefined runs it on the workspace's own */
   runtimeFor?: (profile: AgentProfile) => Runtime | undefined;
   /** the toolkit every agent's calls are drawn with; streamed as `argus/toolkit` */
@@ -156,6 +159,8 @@ export class Workspace {
   private statusListeners = new Set<(s: SessionStatus) => void>();
   private runtime: Runtime;
   private base: BaseOptions;
+  /** the branch the chosen folder was last seen on */
+  private branch = "";
   private agentListeners = new Set<(agent: string, runner: AgentRunner) => void>();
   /** the recording this workspace continues, when it was resumed or forked */
   private history: History | undefined;
@@ -222,6 +227,8 @@ export class Workspace {
         session: id,
         created: new Date().toISOString(),
         runtime: runtime.name,
+        // a session working in a folder of the user's says where, so the fleet groups it with that repository
+        ...(base.folder ? { cwd: base.folder, ...this.at(base.folder) } : {}),
       });
     }
     this.emitRoster();
@@ -439,6 +446,14 @@ export class Workspace {
   /** An agent's turn ended: count what it spent, and stop it taking new work if that used up its budget. */
   private afterTurn(agent: string, result: AgentEvent): void {
     this.charge(agent, result);
+    // a branch switched during the turn shows on the fleet once the turn ends
+    if (this.base.folder) {
+      const branch = gitIdentity(this.base.folder).branch ?? "";
+      if (branch !== this.branch) {
+        this.branch = branch;
+        this.emit({ type: "argus", subtype: "meta", branch }, this.lead);
+      }
+    }
     if (this.isOverBudget(agent) && !this.overBudget.has(agent)) {
       this.overBudget.add(agent);
       this.runners.get(agent)?.cancelAllQueued();
@@ -652,6 +667,13 @@ export class Workspace {
     const text = typeof r.result === "string" ? r.result.trim() : "";
     if (r.is_error) c.finish(text || "They stopped before answering.", "failed");
     else c.finish(text || "(They finished without saying anything.)", "replied");
+  }
+
+  /** The repository and branch of the folder the session works in, remembering the branch. */
+  private at(folder: string): { repo?: string; branch?: string } {
+    const id = gitIdentity(folder);
+    this.branch = id.branch ?? "";
+    return id;
   }
 
   private owner(prefixedId: string): AgentRunner | undefined {

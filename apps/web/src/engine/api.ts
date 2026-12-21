@@ -57,6 +57,8 @@ export const api = {
     attachments: string[] = [],
     roster?: AgentProfile[],
     agent?: string,
+    /** a folder for the agents to work in, by full path; omitted: the session's own scratch folder */
+    cwd?: string,
   ) =>
     post<{ id: string }>("/api/sessions", {
       prompt,
@@ -64,6 +66,7 @@ export const api = {
       ...(attachments.length ? { attachments } : {}),
       ...(roster?.length ? { roster } : {}),
       ...(agent ? { agent } : {}),
+      ...(cwd ? { cwd } : {}),
     }),
   send: (id: string, text: string, priority: Priority = "next", attachments: string[] = [], agent?: string) =>
     post<{ agent: string } & ({ turn: number } | { queued: string })>(`/api/sessions/${id}/messages`, {
