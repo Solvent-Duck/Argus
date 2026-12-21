@@ -83,7 +83,7 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [ ] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, resume
 - [x] P4: tasks and parent links; the fleet canvas with swarm trees (checked with a real Claude Code session that launched another)
   - [ ] Open a session's full canvas inside the fleet canvas, instead of leaving it
-  - [x] Parent links for children of Codex and Antigravity sessions, from the process tree (any provider). Checked with a real Codex session: its hook's note names the process its commands descend from. Not yet checked with a real agent started by Codex (its sandbox stops the child reporting), or with Antigravity
+  - [x] Parent links for children of Codex and Antigravity sessions, from the process tree (any provider). Checked with real sessions three deep: Claude Code started Codex, which started Claude Code, and each hung under the one that started it. A child of a sandboxed Codex session cannot report at all (no network, no writes to `~/.argus`). Not yet checked with Antigravity
 - [~] P5: other machines and cloud
   - [x] HTTP ingest: a token-protected listener (`--ingest-port`) and the hook's HTTP mode, with the machine, repository and branch on each line
   - [ ] Encryption in transit (today: a tunnel or proxy in front), and resending reports that did not get through
