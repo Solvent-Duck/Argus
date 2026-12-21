@@ -7,7 +7,7 @@ import {
   type AgentEvent,
   type ArgusHeader,
   DEFAULT_AGENT,
-  JOINED_TEXT,
+  isPlaceholderTurn,
   parseJsonl,
   type SessionStatus,
   type SessionSummary,
@@ -58,7 +58,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     if (!watched && e.type === "system" && e.subtype === "init" && typeof e.session_id === "string") resumable = true;
   }
   // a session first seen mid-turn is named by the first prompt Argus did see
-  const first = (turns.find((t) => (t as { text?: string }).text !== JOINED_TEXT) ?? turns[0]) as
+  const first = (turns.find((t) => !isPlaceholderTurn((t as { text?: string }).text)) ?? turns[0]) as
     | { text?: string }
     | undefined;
   const created = header?.created ?? new Date(mtimeMs).toISOString();

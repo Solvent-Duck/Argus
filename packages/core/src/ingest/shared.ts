@@ -9,6 +9,9 @@ import type { HookLine, IngestState } from "../ingest.ts";
  * its provider reports none (a headless Cursor run).
  */
 export const JOINED_TEXT = "(prompt not reported)";
+/** Whether a turn's text is that placeholder, in this wording or the one recordings were first made with. */
+export const isPlaceholderTurn = (text: unknown): boolean =>
+  text === JOINED_TEXT || text === "(already running when Argus first saw it)";
 
 export const str = (v: unknown): string => (typeof v === "string" ? v : "");
 export const obj = (v: unknown): Record<string, unknown> =>

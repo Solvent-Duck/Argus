@@ -8,7 +8,7 @@ import { claudeHook } from "./ingest/claude.ts";
 import { codexHook } from "./ingest/codex.ts";
 import { cursorHook, cursorSession } from "./ingest/cursor.ts";
 
-export { JOINED_TEXT } from "./ingest/shared.ts";
+export { isPlaceholderTurn, JOINED_TEXT } from "./ingest/shared.ts";
 
 /** One hook call, as `argus hook` wrote it. */
 export interface HookLine {
