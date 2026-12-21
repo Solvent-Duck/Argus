@@ -49,6 +49,8 @@ interface Live extends WatchedSession {
   seq: number;
   cwd: string;
   branch: string;
+  /** it runs on another machine: where it is comes from its lines, never from this machine's folders */
+  remote: boolean;
   /** when its last line arrived (wall clock), and the summary made from the events up to `summarySeq` */
   touched: number;
   summary: SessionSummary | null;
@@ -245,16 +247,22 @@ export class Inbox {
     for (const ev of events) {
       let e = ev;
       if (e.type === "argus" && e.subtype === "header") {
-        // which repository and branch the session is in: the hook says only where it runs
         s.cwd = (e as ArgusHeader).cwd ?? "";
-        const at = s.cwd ? this.git(s.cwd) : {};
-        s.branch = at.branch ?? "";
-        e = { ...e, ...at } as AgentEvent;
+        if (line.host) {
+          // from another machine: its hook already said the repository and branch, and its folder is not here
+          s.remote = true;
+          s.branch = line.branch ?? "";
+        } else {
+          // which repository and branch the session is in: a local hook says only where it runs
+          const at = s.cwd ? this.git(s.cwd) : {};
+          s.branch = at.branch ?? "";
+          e = { ...e, ...at } as AgentEvent;
+        }
       }
       out.push(e);
       // a turn's end is when a branch switch made during it shows up
-      if (e.type === "result" && s.cwd) {
-        const branch = this.git(s.cwd).branch ?? "";
+      if (e.type === "result" && (s.remote ? line.host : s.cwd)) {
+        const branch = (s.remote ? line.branch : this.git(s.cwd).branch) ?? "";
         if (branch !== s.branch) {
           s.branch = branch;
           out.push({ type: "argus", subtype: "meta", branch });
@@ -292,6 +300,7 @@ export class Inbox {
       seq: events.reduce((m, e) => Math.max(m, e.seq ?? 0), 0),
       cwd: header?.cwd ?? "",
       branch,
+      remote: !!header?.host,
       touched: 0,
       summary: null,
       summarySeq: -1,

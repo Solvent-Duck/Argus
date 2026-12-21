@@ -1,0 +1,177 @@
+import { execFile, execFileSync } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { parseJsonl } from "@argus/core";
+import { describe, expect, it } from "vitest";
+import { createIngest, INGEST_LIMIT, ingestToken } from "../src/ingest.ts";
+import { Inbox } from "../src/runtime/inbox.ts";
+import { tmpRuns } from "./helpers.ts";
+
+const HOOK = fileURLToPath(new URL("../src/hook.ts", import.meta.url));
+const TOKEN = "t".repeat(43);
+const run = promisify(execFile);
+
+async function listen(dir: string): Promise<{ url: string; server: Server }> {
+  const server = createIngest({ dir, token: TOKEN });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
+}
+const send = (url: string, body: string, token = TOKEN, path = "/ingest", method = "POST") =>
+  fetch(`${url}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/x-ndjson" },
+    ...(method === "POST" ? { body } : {}),
+  });
+const line = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    provider: "claude",
+    t: 1_797_800_000_000,
+    payload: { session_id: "far-1", cwd: "/srv/shop", hook_event_name: "UserPromptSubmit", prompt: "Fix it" },
+    ...over,
+  });
+const inboxLines = (dir: string) =>
+  readdirSync(dir)
+    .filter((f) => f.endsWith(".jsonl"))
+    .flatMap((f) => readFileSync(join(dir, f), "utf8").trim().split("\n"))
+    .map((l) => JSON.parse(l));
+
+describe("the ingest listener", () => {
+  it("takes hook lines with the token and nothing else", async () => {
+    const dir = join(tmpRuns(), "inbox");
+    const { url, server } = await listen(dir);
+    expect((await send(url, line(), "wrong".repeat(9))).status).toBe(401);
+    expect((await send(url, line(), "")).status).toBe(401);
+    expect((await send(url, line(), TOKEN, "/api/sessions")).status).toBe(404);
+    expect((await send(url, "", TOKEN, "/ingest", "GET")).status).toBe(404);
+    expect((await send(url, "x".repeat(INGEST_LIMIT + 10))).status).toBe(413);
+    expect((await send(url, 'not json\n{"provider":"nobody","payload":{}}\n')).status).toBe(400);
+
+    // a line from another machine keeps the name it gave; one without a name gets the address it came from
+    const res = await send(
+      url,
+      `${line({ host: "build-box", repo: "/srv/shop", branch: "main" })}\nnot a line\n${line()}\n`,
+    );
+    expect(res.status).toBe(204);
+    const got = inboxLines(dir);
+    expect(got).toHaveLength(2);
+    expect(got[0]).toMatchObject({ provider: "claude", host: "build-box", repo: "/srv/shop", branch: "main" });
+    expect(got[1].host).toMatch(/127\.0\.0\.1/);
+    // the file is the user's alone, like the ones the local hooks write
+    const [name = ""] = readdirSync(dir);
+    expect(statSync(join(dir, name)).mode & 0o077).toBe(0);
+    server.close();
+  });
+
+  it("keeps its token in a file only the owner can read, and keeps using it", () => {
+    const file = join(tmpRuns(), "home", "ingest-token");
+    const token = ingestToken(file);
+    expect(token.length).toBeGreaterThanOrEqual(40);
+    expect(statSync(file).mode & 0o077).toBe(0);
+    expect(ingestToken(file)).toBe(token);
+  });
+});
+
+describe("a session on another machine", () => {
+  it("is recorded with the machine, repository and branch its hook reported, without looking here", () => {
+    const runs = tmpRuns();
+    const dir = join(runs, "inbox");
+    mkdirSync(dir);
+    let looked = 0;
+    const inbox = new Inbox({
+      dir,
+      runsDir: runs,
+      git: () => {
+        looked++;
+        return { repo: "/wrong", branch: "wrong" };
+      },
+    });
+    const far = { host: "build-box", repo: "/srv/shop", branch: "main" };
+    writeFileSync(
+      join(dir, "claude-2026-12-21.jsonl"),
+      `${line(far)}\n${line({ ...far, branch: "fix/cart", payload: { session_id: "far-1", cwd: "/srv/shop", hook_event_name: "Stop", last_assistant_message: "Done." } })}\n`,
+    );
+    inbox.poll(Date.parse("2026-12-21T12:00:00Z"));
+    expect(looked).toBe(0);
+    const evs = parseJsonl(readFileSync(join(runs, "claude-far-1.jsonl"), "utf8"));
+    expect(evs[0]).toMatchObject({
+      subtype: "header",
+      host: "build-box",
+      repo: "/srv/shop",
+      branch: "main",
+      cwd: "/srv/shop",
+    });
+    // the branch it switched to shows when its turn ends
+    expect(inbox.summaries().get("claude-far-1")).toMatchObject({
+      host: "build-box",
+      repo: "/srv/shop",
+      branch: "fix/cart",
+    });
+  });
+});
+
+describe("the hook command, reporting to another machine", () => {
+  /** A folder that is a git repository with one commit, on `branch`. */
+  function repo(branch: string): string {
+    const dir = join(tmpRuns(), "project");
+    mkdirSync(dir);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        stdio: "ignore",
+      });
+    git("init", "-q", "-b", branch);
+    git("commit", "-q", "--allow-empty", "-m", "start");
+    return dir;
+  }
+  const hook = async (input: string, env: Record<string, string>) => {
+    const child = run(process.execPath, [HOOK, "claude"], { env: { ...process.env, ARGUS_HOSTED: "", ...env } });
+    child.child.stdin?.end(input);
+    return (await child).stdout;
+  };
+
+  it("posts the line with this machine's name and where the agent is, instead of writing a file", async () => {
+    const dir = join(tmpRuns(), "inbox");
+    const local = join(tmpRuns(), "local-inbox");
+    const { url, server } = await listen(dir);
+    const project = repo("feat/remote");
+    const out = await hook(
+      JSON.stringify({ session_id: "s1", cwd: project, hook_event_name: "UserPromptSubmit", prompt: "Hi" }),
+      {
+        ARGUS_URL: `${url}/`,
+        ARGUS_TOKEN: TOKEN,
+        ARGUS_INBOX: local,
+        ARGUS_TASK: "checkout",
+      },
+    );
+    expect(out).toBe("");
+    const [got] = inboxLines(dir);
+    expect(got).toMatchObject({ provider: "claude", task: "checkout", host: hostname(), branch: "feat/remote" });
+    expect(got.repo.endsWith("/project")).toBe(true);
+    expect(got.payload.prompt).toBe("Hi");
+    // nothing was written on this side
+    expect(() => readdirSync(local)).toThrow();
+    server.close();
+  });
+
+  it("reads where to report from a file, and stays quiet when it cannot get through", async () => {
+    const dir = join(tmpRuns(), "inbox");
+    const { url, server } = await listen(dir);
+    const home = join(tmpRuns(), "home");
+    mkdirSync(home);
+    writeFileSync(join(home, "remote.json"), JSON.stringify({ url, token: TOKEN }));
+    const input = JSON.stringify({ session_id: "s2", cwd: "/nowhere", hook_event_name: "Stop" });
+    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: "", ARGUS_TOKEN: "" })).toBe("");
+    expect(inboxLines(dir)).toHaveLength(1);
+    expect(inboxLines(dir)[0]).not.toHaveProperty("repo");
+
+    // a wrong token, then a bridge that is not there: the agent's hook still exits cleanly
+    expect(await hook(input, { ARGUS_URL: url, ARGUS_TOKEN: "nope" })).toBe("");
+    server.close();
+    expect(await hook(input, { ARGUS_URL: url, ARGUS_TOKEN: TOKEN })).toBe("");
+    expect(inboxLines(dir)).toHaveLength(1);
+  });
+});

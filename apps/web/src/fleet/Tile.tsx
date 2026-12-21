@@ -53,6 +53,11 @@ export function Tile({ f, now, within }: { f: FleetSession; now: number; within:
       <span className="fleet-tile-top">
         <span className={`fleet-by${s.origin === "external" ? " external" : ""}`}>{startedBy(s)}</span>
         {s.task && <span className="fleet-task">{s.task}</span>}
+        {s.host && (
+          <span className="fleet-task" title="The machine this session runs on">
+            {s.host}
+          </span>
+        )}
         {elsewhere && (
           <span className="fleet-task" title="The branch this session is on">
             {elsewhere}

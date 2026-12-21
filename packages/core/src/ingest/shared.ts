@@ -68,6 +68,14 @@ export function begin(line: HookLine, st: IngestState, info: SessionInfo) {
         ...(info.cwd ? { cwd: info.cwd } : {}),
         ...(line.task ? { task: line.task } : {}),
         ...(line.parent ? { parent: line.parent } : {}),
+        // from another machine: where it runs is what that machine's hook said
+        ...(line.host
+          ? {
+              host: line.host,
+              ...(line.repo ? { repo: line.repo } : {}),
+              ...(line.branch ? { branch: line.branch } : {}),
+            }
+          : {}),
       },
       {
         type: "system",

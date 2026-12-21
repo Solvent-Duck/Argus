@@ -83,6 +83,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     ...(branch ? { branch } : {}),
     ...(header?.task ? { task: header.task } : {}),
     ...(header?.parent ? { parent: header.parent } : {}),
+    ...(header?.host ? { host: header.host } : {}),
     ...(status ? { status } : {}),
     ...(verb && status === "running" ? { verb } : {}),
   };

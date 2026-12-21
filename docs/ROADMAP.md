@@ -84,7 +84,10 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
 - [x] P4: tasks and parent links; the fleet canvas with swarm trees (checked with a real Claude Code session that launched another)
   - [ ] Open a session's full canvas inside the fleet canvas, instead of leaving it
   - [ ] Parent links for children of Codex and Antigravity sessions
-- [ ] P5: HTTP ingest for other machines; cloud sessions
+- [~] P5: other machines and cloud
+  - [x] HTTP ingest: a token-protected listener (`--ingest-port`) and the hook's HTTP mode, with the machine, repository and branch on each line
+  - [ ] Encryption in transit (today: a tunnel or proxy in front), and resending reports that did not get through
+  - [ ] Cloud sessions: needs a bridge the cloud can reach; Cursor's Cloud Agents API
 
 ## Deliverables
 

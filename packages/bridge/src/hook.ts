@@ -12,10 +12,16 @@
 // from the file named by `CLAUDE_ENV_FILE`, and Cursor takes it from the reply (`session-env`). An agent launched
 // from there inherits it, its own hook reports it, and the fleet draws the two as parent and child. Codex and
 // Antigravity have no such way in, so their children are linked only if whoever launches them sets `ARGUS_PARENT`.
+//
+// On a machine other than the bridge's, it reports over HTTP instead of to a file: given a URL and a token
+// (`ARGUS_URL` and `ARGUS_TOKEN`, or `{"url", "token"}` in `~/.argus/remote.json`), it posts the same line to the
+// bridge's ingest listener, with this machine's name and the repository and branch of the folder the agent is in,
+// which the bridge cannot look up for itself. A report that does not get through is dropped: the agent goes on.
 
-import { appendFileSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import { basename, dirname, join } from "node:path";
 
 /** Long strings (a file a tool read, a command's output) are cut: the inbox is for watching, not for keeping. */
 const MAX_STRING = 16_000;
@@ -43,6 +49,40 @@ function self(p: Record<string, unknown>): string {
   );
   return id ? `${provider}-${String(id).replace(/[^\w.-]/g, "_")}`.slice(0, 120) : "";
 }
+/** Where to report when the bridge is on another machine, if this machine has been told. */
+function remote(): { url: string; token: string } | null {
+  if (env.ARGUS_URL && env.ARGUS_TOKEN) return { url: env.ARGUS_URL, token: env.ARGUS_TOKEN };
+  try {
+    const file = join(env.ARGUS_HOME || join(homedir(), ".argus"), "remote.json");
+    const v = JSON.parse(readFileSync(file, "utf8")) as { url?: unknown; token?: unknown };
+    return typeof v.url === "string" && typeof v.token === "string" && v.url && v.token
+      ? { url: v.url, token: v.token }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The repository a folder belongs to (a worktree's is its main checkout's) and its branch, as the bridge would find. */
+function where(cwd: string): { repo?: string; branch?: string } {
+  try {
+    const [common = "", branch = ""] = execFileSync(
+      "git",
+      ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--abbrev-ref", "HEAD"],
+      { encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"] },
+    )
+      .trim()
+      .split("\n");
+    if (!common) return {};
+    return {
+      repo: basename(common) === ".git" ? dirname(common) : common,
+      ...(branch && branch !== "HEAD" ? { branch } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
 /** The environment this session's commands should run with: it is their parent, and they are not hosted by Argus. */
 const forChildren = (id: string) => ({ ARGUS_PARENT: id, ARGUS_HOSTED: "" });
 
@@ -65,9 +105,6 @@ try {
       );
     // a session Argus started is already on its canvas: reporting it again would show it twice
     if (!env.ARGUS_HOSTED) {
-      const dir = env.ARGUS_INBOX || join(env.ARGUS_HOME || join(homedir(), ".argus"), "inbox");
-      // prompts and tool output pass through here: the folder and its files are the user's alone
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
       const line = {
         provider,
         t: Date.now(),
@@ -75,12 +112,28 @@ try {
         ...(env.ARGUS_PARENT ? { parent: env.ARGUS_PARENT } : {}),
         payload: clip(payload),
       };
-      // one append per event, so lines from agents writing at once never interleave
-      appendFileSync(
-        join(dir, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`),
-        `${JSON.stringify(line)}\n`,
-        { mode: 0o600 },
-      );
+      const to = remote();
+      if (to) {
+        // the bridge is elsewhere: send the line, with what only this machine knows about where the agent is
+        const roots = [payload.cwd, payload.workspace_roots, payload.workspacePaths].flat();
+        const cwd = roots.find((v): v is string => typeof v === "string" && !!v) ?? "";
+        await fetch(`${to.url.replace(/\/+$/, "")}/ingest`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${to.token}`, "content-type": "application/x-ndjson" },
+          body: `${JSON.stringify({ ...line, host: hostname(), ...(cwd ? where(cwd) : {}) })}\n`,
+          signal: AbortSignal.timeout(3000),
+        });
+      } else {
+        const dir = env.ARGUS_INBOX || join(env.ARGUS_HOME || join(homedir(), ".argus"), "inbox");
+        // prompts and tool output pass through here: the folder and its files are the user's alone
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        // one append per event, so lines from agents writing at once never interleave
+        appendFileSync(
+          join(dir, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`),
+          `${JSON.stringify(line)}\n`,
+          { mode: 0o600 },
+        );
+      }
     }
   }
 } catch {

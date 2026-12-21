@@ -83,6 +83,8 @@ export interface ArgusHeader extends Stamped {
   /** the task it works on and the session that spawned it, from `ARGUS_TASK` and `ARGUS_PARENT` */
   task?: string;
   parent?: string;
+  /** the machine it runs on, when that is not the bridge's (it reported over HTTP) */
+  host?: string;
 }
 /** A user turn. Emitted by the bridge when it hands the message to the agent. */
 export interface ArgusTurn extends Stamped {
@@ -382,6 +384,7 @@ export interface SessionSummary {
   branch?: string;
   task?: string;
   parent?: string;
+  host?: string;
   /** what it was last doing ("Running npm test"), while it works */
   verb?: string;
 }

@@ -90,6 +90,13 @@ test("sessions from different providers share one fleet, and their calls read th
   // the same repository and branch: one group holds both
   await expect(page.locator(".fleet-branch", { has: a })).toContainText(`Codex task ${stamp}`);
 
+  // a session on another machine says which, and sits under the repository its own hook reported
+  const far = hooks(`mix-c-${stamp}`, "claude", { host: "build-box", repo: `/srv/shop-${stamp}`, branch: "main" });
+  far("UserPromptSubmit", { prompt: `Remote task ${stamp}` });
+  const c = page.locator(`.fleet-tile[data-session="claude-mix-c-${stamp}"]`);
+  await expect(c).toContainText("build-box", { timeout: 10_000 });
+  await expect(page.locator(".fleet-repo", { has: c }).locator(".fleet-path")).toHaveText(`/srv/shop-${stamp}`);
+
   await b.click();
   await expect(page.locator(".chatmeta")).toContainText("watching");
   await expect(page.locator(".msg-user").first()).toContainText(`Codex task ${stamp}`);

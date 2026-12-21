@@ -8,6 +8,7 @@
 // Flags:  --port 8787  --host 127.0.0.1  --model <id|alias>  --permission-mode default|acceptEdits|plan|auto|dontAsk
 //         --allow-code (python3)  --allow-write  --no-stance  --stance-model claude-haiku-5-5  --runs-dir ./runs  --max-busy 4
 //         --fake  --scenario <recording.jsonl>  --speed 2
+//         --ingest-port 8790  --ingest-host 127.0.0.1   (take reports from agents on other machines; see ingest.ts)
 // Env:    ANTHROPIC_API_KEY (stance scoring only), ARGUS_CLAUDE_PATH (use your own claude binary), ARGUS_RUNTIME=fake,
 //         ARGUS_MODEL, ARGUS_PERMISSION_MODE, ARGUS_RUNS_DIR, ARGUS_SCENARIO, ARGUS_STANCE_MODEL,
 //         ARGUS_HOME (~/.argus), ARGUS_TOOLKIT (the toolkit /setup saves), ARGUS_PROJECT_TOOLKIT (./argus.toolkit.json)
@@ -16,6 +17,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseJsonl } from "@argus/core";
 import { parseConfig } from "./config.ts";
+import { createIngest, ingestToken } from "./ingest.ts";
 import { fakeRuntime } from "./runtime/fake.ts";
 import { SessionManager } from "./runtime/manager.ts";
 import type { Runtime } from "./runtime/types.ts";
@@ -42,6 +44,10 @@ function loadScenarios(path: string) {
   return Object.fromEntries(files.map((f) => [basename(f, ".jsonl"), parseJsonl(readFileSync(join(path, f), "utf8"))]));
 }
 const bridge = createBridge(cfg, sessions);
+// where agents on other machines report, when asked for: its own listener, apart from the bridge's
+const ingest = cfg.ingestPort
+  ? createIngest({ dir: cfg.inboxDir, token: ingestToken(cfg.ingestTokenFile) }).listen(cfg.ingestPort, cfg.ingestHost)
+  : null;
 
 bridge.server.listen(cfg.port, cfg.host, () => {
   console.log(`Argus bridge: http://localhost:${cfg.port}`);
@@ -55,6 +61,10 @@ bridge.server.listen(cfg.port, cfg.host, () => {
   console.log(`  distiller: ${cfg.distillOn ? `on (${cfg.distillModel})` : "off"}`);
   console.log(`  recordings: ${cfg.runsDir}`);
   console.log(`  inbox: ${cfg.inboxDir} (sessions started elsewhere; \`npm run hooks -- show claude\`)`);
+  if (ingest)
+    console.log(
+      `  ingest: http://${cfg.ingestHost}:${cfg.ingestPort}/ingest (other machines; token in ${cfg.ingestTokenFile})`,
+    );
   const tk = sessions.toolkit;
   console.log(`  toolkit: ${tk.entries.length} entries${tk.files.length ? ` from ${tk.files.join(", ")}` : ""}`);
   const ps = sessions.presets;
@@ -66,5 +76,6 @@ for (const sig of ["SIGINT", "SIGTERM"] as const)
   process.on(sig, () => {
     sessions.closeAll();
     bridge.server.close();
+    ingest?.close();
     process.exit(0);
   });

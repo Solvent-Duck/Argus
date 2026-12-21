@@ -19,6 +19,13 @@ export interface HookLine {
   /** `ARGUS_TASK` and `ARGUS_PARENT` from the agent's environment */
   task?: string;
   parent?: string;
+  /**
+   * Set when the call came from another machine (over HTTP): that machine's name, and the repository and branch
+   * its hook found there, since the bridge cannot look in a folder it does not have.
+   */
+  host?: string;
+  repo?: string;
+  branch?: string;
   payload: Record<string, unknown>;
 }
 
@@ -78,6 +85,9 @@ export function parseHookLine(text: string): HookLine | null {
       t: typeof v.t === "number" ? v.t : 0,
       ...(typeof v.task === "string" && v.task ? { task: v.task } : {}),
       ...(typeof v.parent === "string" && v.parent ? { parent: v.parent } : {}),
+      ...(typeof v.host === "string" && v.host ? { host: v.host.slice(0, 120) } : {}),
+      ...(typeof v.repo === "string" && v.repo ? { repo: v.repo.slice(0, 500) } : {}),
+      ...(typeof v.branch === "string" && v.branch ? { branch: v.branch.slice(0, 250) } : {}),
       payload: v.payload as Record<string, unknown>,
     };
   } catch {
