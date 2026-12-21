@@ -87,7 +87,9 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
 - [~] P5: other machines and cloud
   - [x] HTTP ingest: a token-protected listener (`--ingest-port`) and the hook's HTTP mode, with the machine, repository and branch on each line
   - [ ] Encryption in transit (today: a tunnel or proxy in front), and resending reports that did not get through
-  - [ ] Cloud sessions: needs a bridge the cloud can reach; Cursor's Cloud Agents API
+  - [x] A relay the cloud can reach (`packages/relay`, deployed on Railway) that the bridge collects from; checked end to end from this machine
+  - [ ] Hooks a cloud sandbox can run: a copy of the hook in the project, with project-level hook settings
+  - [ ] Cursor's Cloud Agents API, for sessions whose hooks cannot report
 
 ## Deliverables
 

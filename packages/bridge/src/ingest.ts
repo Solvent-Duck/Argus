@@ -28,6 +28,34 @@ export function ingestToken(file: string): string {
   return token;
 }
 
+/**
+ * Appends hook lines that came from another machine to the inbox, and says how many it took. One hook call a
+ * line; anything that is not one is left out rather than failing the rest. Every line taken says which machine it
+ * came from (`from` if it does not say itself): the bridge must not go looking in its own folders for a session
+ * that runs somewhere else.
+ */
+export function appendHookLines(dir: string, texts: readonly string[], from: string): number {
+  const byProvider = new Map<string, string[]>();
+  for (const text of texts) {
+    const line = text.trim() && parseHookLine(text);
+    if (!line || !HOOK_PROVIDERS.includes(line.provider)) continue;
+    const stamped = JSON.stringify({ ...line, host: line.host || from });
+    const list = byProvider.get(line.provider);
+    if (list) list.push(stamped);
+    else byProvider.set(line.provider, [stamped]);
+  }
+  if (!byProvider.size) return 0;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const day = new Date().toISOString().slice(0, 10);
+  let taken = 0;
+  for (const [provider, lines] of byProvider) {
+    // one append for the lot, so they never interleave with a local hook's
+    appendFileSync(join(dir, `${provider}-${day}.jsonl`), `${lines.join("\n")}\n`, { mode: 0o600 });
+    taken += lines.length;
+  }
+  return taken;
+}
+
 export interface IngestOptions {
   /** the inbox the bridge reads */
   dir: string;
@@ -51,27 +79,7 @@ export function createIngest(o: IngestOptions): Server {
         body += chunk;
         if (body.length > INGEST_LIMIT) return end(413, "Too much in one request.");
       }
-      // one hook call a line; anything that is not one is left out rather than failing the rest
-      const from = req.socket.remoteAddress ?? "elsewhere";
-      const byProvider = new Map<string, string[]>();
-      for (const text of body.split("\n")) {
-        const line = text.trim() && parseHookLine(text);
-        if (!line || !HOOK_PROVIDERS.includes(line.provider)) continue;
-        // every line taken here says which machine it came from: the bridge must not go looking in its own folders
-        // for a session that runs somewhere else
-        const stamped = { ...line, host: line.host || from };
-        const list = byProvider.get(line.provider);
-        if (list) list.push(JSON.stringify(stamped));
-        else byProvider.set(line.provider, [JSON.stringify(stamped)]);
-      }
-      mkdirSync(o.dir, { recursive: true, mode: 0o700 });
-      const day = new Date().toISOString().slice(0, 10);
-      let taken = 0;
-      for (const [provider, lines] of byProvider) {
-        // one append for the request's lines, so they never interleave with a local hook's
-        appendFileSync(join(o.dir, `${provider}-${day}.jsonl`), `${lines.join("\n")}\n`, { mode: 0o600 });
-        taken += lines.length;
-      }
+      const taken = appendHookLines(o.dir, body.split("\n"), req.socket.remoteAddress ?? "elsewhere");
       return end(taken ? 204 : 400, taken ? "" : "No hook lines in the request.");
     } catch {
       if (!res.headersSent) end(500, "Could not take that.");

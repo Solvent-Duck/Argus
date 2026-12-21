@@ -1,6 +1,6 @@
 # Argus
 
-Visualizer for Claude Code runs. Monorepo (npm workspaces): `packages/core` (pure TS, no DOM), `packages/bridge` (Node server), `apps/web` (React + Vite). Read docs/ARCHITECTURE.md before structural changes; docs/ROADMAP.md tracks planned work.
+Visualizer for Claude Code runs. Monorepo (npm workspaces): `packages/core` (pure TS, no DOM), `packages/bridge` (Node server), `packages/relay` (a small relay deployed on its own, no dependencies), `apps/web` (React + Vite). Read docs/ARCHITECTURE.md before structural changes; docs/ROADMAP.md tracks planned work.
 
 ## Commands
 

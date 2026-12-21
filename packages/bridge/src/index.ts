@@ -9,6 +9,7 @@
 //         --allow-code (python3)  --allow-write  --no-stance  --stance-model claude-haiku-5-5  --runs-dir ./runs  --max-busy 4
 //         --fake  --scenario <recording.jsonl>  --speed 2
 //         --ingest-port 8790  --ingest-host 127.0.0.1   (take reports from agents on other machines; see ingest.ts)
+//         relay: ARGUS_RELAY_URL and ARGUS_RELAY_TOKEN, or {"url", "token"} in ~/.argus/relay.json (see packages/relay)
 // Env:    ANTHROPIC_API_KEY (stance scoring only), ARGUS_CLAUDE_PATH (use your own claude binary), ARGUS_RUNTIME=fake,
 //         ARGUS_MODEL, ARGUS_PERMISSION_MODE, ARGUS_RUNS_DIR, ARGUS_SCENARIO, ARGUS_STANCE_MODEL,
 //         ARGUS_HOME (~/.argus), ARGUS_TOOLKIT (the toolkit /setup saves), ARGUS_PROJECT_TOOLKIT (./argus.toolkit.json)
@@ -20,6 +21,7 @@ import { parseConfig } from "./config.ts";
 import { createIngest, ingestToken } from "./ingest.ts";
 import { fakeRuntime } from "./runtime/fake.ts";
 import { SessionManager } from "./runtime/manager.ts";
+import { RelayPuller, relayTarget } from "./runtime/relay.ts";
 import type { Runtime } from "./runtime/types.ts";
 import { createBridge } from "./server.ts";
 
@@ -49,6 +51,11 @@ const ingest = cfg.ingestPort
   ? createIngest({ dir: cfg.inboxDir, token: ingestToken(cfg.ingestTokenFile) }).listen(cfg.ingestPort, cfg.ingestHost)
   : null;
 
+// ...and the relay, for agents that cannot reach this machine at all: the bridge collects from it
+const relayAt = cfg.runtime === "fake" && !process.env.ARGUS_RELAY_URL ? null : relayTarget(process.env, cfg.argusHome);
+const relay = relayAt ? new RelayPuller(relayAt, cfg.inboxDir) : null;
+relay?.start();
+
 bridge.server.listen(cfg.port, cfg.host, () => {
   console.log(`Argus bridge: http://localhost:${cfg.port}`);
   if (!existsSync(cfg.webDist)) console.log("  web app not built; run `npm run dev` for the dev server on :5173");
@@ -65,6 +72,7 @@ bridge.server.listen(cfg.port, cfg.host, () => {
     console.log(
       `  ingest: http://${cfg.ingestHost}:${cfg.ingestPort}/ingest (other machines; token in ${cfg.ingestTokenFile})`,
     );
+  if (relayAt) console.log(`  relay: collecting from ${relayAt.url}`);
   const tk = sessions.toolkit;
   console.log(`  toolkit: ${tk.entries.length} entries${tk.files.length ? ` from ${tk.files.join(", ")}` : ""}`);
   const ps = sessions.presets;
@@ -77,5 +85,6 @@ for (const sig of ["SIGINT", "SIGTERM"] as const)
     sessions.closeAll();
     bridge.server.close();
     ingest?.close();
+    relay?.stop();
     process.exit(0);
   });
