@@ -11,14 +11,14 @@ const REPO = resolve("../..");
 
 test.afterEach(async ({ request }) => endActiveSession(request));
 
-function hooks(session: string) {
+function hooks(session: string, provider = "claude") {
   mkdirSync(INBOX, { recursive: true });
-  const file = join(INBOX, `claude-${new Date().toISOString().slice(0, 10)}.jsonl`);
+  const file = join(INBOX, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`);
   return (event: string, more: Record<string, unknown> = {}) =>
     appendFileSync(
       file,
       `${JSON.stringify({
-        provider: "claude",
+        provider,
         t: Date.now(),
         task: "checkout",
         payload: { session_id: session, cwd: REPO, hook_event_name: event, ...more },
@@ -63,4 +63,31 @@ test("a session started outside Argus appears on the fleet, updates live and ope
   // Back returns to the fleet, where it has finished its turn
   await page.goBack();
   await expect(tile.locator(".fleet-status")).toContainText("Finished its turn");
+});
+
+test("sessions from different providers share one fleet, and their calls read the same", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const claude = hooks(`mix-a-${stamp}`);
+  claude("UserPromptSubmit", { prompt: `Claude task ${stamp}` });
+  claude("PreToolUse", { tool_name: "Bash", tool_input: { command: "npm test" }, tool_use_id: "a1" });
+  const codex = hooks(`mix-b-${stamp}`, "codex");
+  codex("UserPromptSubmit", { prompt: `Codex task ${stamp}` });
+  codex("PreToolUse", {
+    tool_name: "apply_patch",
+    tool_use_id: "b1",
+    tool_input: { command: "*** Begin Patch\n*** Update File: src/cart.ts\n-a\n+b\n*** End Patch" },
+  });
+
+  await page.goto("/#fleet");
+  const a = page.locator(`.fleet-tile[data-session="claude-mix-a-${stamp}"]`);
+  const b = page.locator(`.fleet-tile[data-session="codex-mix-b-${stamp}"]`);
+  await expect(a).toContainText("Claude Code", { timeout: 10_000 });
+  await expect(b).toContainText("Codex");
+  await expect(b.locator(".fleet-status")).toHaveText("Edit cart.ts");
+  // the same repository and branch: one group holds both
+  await expect(page.locator(".fleet-branch", { has: a })).toContainText(`Codex task ${stamp}`);
+
+  await b.click();
+  await expect(page.locator(".chatmeta")).toContainText("watching");
+  await expect(page.locator(".msg-user").first()).toContainText(`Codex task ${stamp}`);
 });

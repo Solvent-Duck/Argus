@@ -43,8 +43,8 @@ const WORK_VERB: Partial<Record<CallKind, (label: string) => string>> = {
 export function toolVerb(name: string, input: Record<string, unknown>): string {
   const d = describeTool(name, input);
   // a shell call's label is the agent's description of it; on a tile the command itself says more
-  if (typeof input.command === "string" && input.command.trim())
-    return clip(`Running ${input.command.trim().split("\n")[0]}`, 60);
+  if (d.extra?.type === "command" && d.extra.command.trim())
+    return clip(`Running ${d.extra.command.trim().split("\n")[0]}`, 60);
   if (d.role === "search") return clip(`Searching ${d.label}`, 60);
   if (d.role === "read") return clip(`Reading ${d.label}`, 60);
   return clip((WORK_VERB[d.kind] ?? ((l: string) => l))(d.label), 60);

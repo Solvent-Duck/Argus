@@ -72,7 +72,9 @@ Collaborator agents on one shared canvas, each with a cursor; sub-agents as nest
 Every agent from any provider, wherever it was started, on one view: grouped by repo, branch and task, with swarms as trees. Agents Argus starts come through ACP; agents started elsewhere report through hooks. Plan: [plans/fleet.md](plans/fleet.md).
 
 - [x] P1: Claude Code, watched: the hook command and `npm run hooks`, the inbox, identity on sessions, the grouped Fleet view (reached from the Board; not yet home)
-- [ ] P2: Codex, Cursor and Gemini CLI hook mappings; cards resolved by tool `kind`
+- [x] P2: Codex, Cursor and Antigravity (which replaced Gemini CLI) hook mappings and installers; cards resolved by tool `kind`
+  - [x] Codex and Cursor checked against real sessions (Cursor's mapping corrected to what its CLI really sends)
+  - [ ] Check Antigravity against a real session: its fixture is written from the hook reference
 - [ ] P3: ACP runtime, so Argus can start any provider; more than one hosted session live
 - [ ] P4: tasks and parent links; the fleet canvas with swarm trees
 - [ ] P5: HTTP ingest for other machines; cloud sessions

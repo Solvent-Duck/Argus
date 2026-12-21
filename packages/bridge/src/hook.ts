@@ -1,7 +1,11 @@
 #!/usr/bin/env node
-// `argus hook <provider>`: what an agent's hooks run. Reads the hook's JSON from stdin and appends it, untouched,
-// as one line to today's inbox file for the bridge to read. It imports nothing but Node, prints nothing (a hook's
-// output can reach the agent), and always exits 0: watching must never slow, change or fail the agent's work.
+// `argus hook <provider> [reply]`: what an agent's hooks run. Reads the hook's JSON from stdin and appends it,
+// untouched, as one line to today's inbox file for the bridge to read. It imports nothing but Node and always exits
+// 0: watching must never slow, change or fail the agent's work.
+//
+// A hook's output can reach the agent, so it prints nothing, except where a provider reads silence as an answer:
+// `continue` (Cursor's prompt hook, which holds the prompt back without it) and `object` (Antigravity, whose hooks
+// must answer in JSON; an empty object decides nothing). Neither approves or denies anything.
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -48,4 +52,8 @@ try {
 } catch {
   // a hook that cannot report stays silent
 }
-process.exit(0);
+const REPLY: Record<string, string> = { continue: '{"continue":true}', object: "{}" };
+const reply = REPLY[process.argv[3] ?? ""];
+if (reply) process.stdout.write(reply);
+// set, not called: stdout must drain first when it is a pipe
+process.exitCode = 0;

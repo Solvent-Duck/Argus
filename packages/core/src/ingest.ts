@@ -3,9 +3,12 @@
 // into protocol v2 events, so a watched session records and draws like one Argus started. One mapping per provider.
 
 import type { AgentEvent, SessionStatus } from "./events.ts";
+import { antigravityHook, antigravitySession } from "./ingest/antigravity.ts";
 import { claudeHook } from "./ingest/claude.ts";
+import { codexHook } from "./ingest/codex.ts";
+import { cursorHook, cursorSession } from "./ingest/cursor.ts";
 
-export { JOINED_TEXT } from "./ingest/claude.ts";
+export { JOINED_TEXT } from "./ingest/shared.ts";
 
 /** One hook call, as `argus hook` wrote it. */
 export interface HookLine {
@@ -25,6 +28,8 @@ export interface IngestState {
   started: boolean;
   turn: number;
   status: SessionStatus | null;
+  /** the latest turn's prompt, for a provider whose hooks repeat it rather than mark a new turn */
+  prompt: string;
   /** sub-agent calls whose agent has not started yet, oldest first, and each started agent's call */
   agentCalls: string[];
   agents: Record<string, string>;
@@ -35,11 +40,30 @@ export const freshIngest = (id: string): IngestState => ({
   started: false,
   turn: 0,
   status: null,
+  prompt: "",
   agentCalls: [],
   agents: {},
 });
 
-const PROVIDERS: Record<string, (line: HookLine, st: IngestState) => AgentEvent[]> = { claude: claudeHook };
+interface Provider {
+  /** the provider's own id for the session a payload belongs to */
+  session(payload: Record<string, unknown>): string;
+  map(line: HookLine, st: IngestState): AgentEvent[];
+}
+const bySessionId = (p: Record<string, unknown>) => (typeof p.session_id === "string" ? p.session_id : "");
+
+/**
+ * Cursor also runs the hooks in Claude Code's settings file, with its own payload. Those calls arrive from the
+ * Claude hook but are not Claude Code's: Cursor's own hooks report the same session, so these are dropped.
+ */
+const claudeSession = (p: Record<string, unknown>) => ("cursor_version" in p ? "" : bySessionId(p));
+
+const PROVIDERS: Record<string, Provider> = {
+  claude: { session: claudeSession, map: claudeHook },
+  codex: { session: bySessionId, map: codexHook },
+  cursor: { session: cursorSession, map: cursorHook },
+  antigravity: { session: antigravitySession, map: antigravityHook },
+};
 
 export const HOOK_PROVIDERS = Object.keys(PROVIDERS);
 
@@ -62,14 +86,14 @@ export function parseHookLine(text: string): HookLine | null {
 
 /** The Argus session a hook call belongs to (`claude-<the provider's session id>`), or null if it names none. */
 export function hookSession(line: HookLine): string | null {
-  const sid = line.payload.session_id;
-  if (typeof sid !== "string" || !sid || !PROVIDERS[line.provider]) return null;
+  const sid = PROVIDERS[line.provider]?.session(line.payload);
+  if (!sid) return null;
   return `${line.provider}-${sid.replace(/[^\w.-]/g, "_")}`.slice(0, 120);
 }
 
 /** The events one hook call adds to its session. Unknown providers and hook events add none. */
 export function ingestHook(line: HookLine, st: IngestState): AgentEvent[] {
-  return PROVIDERS[line.provider]?.(line, st) ?? [];
+  return PROVIDERS[line.provider]?.map(line, st) ?? [];
 }
 
 /** Rebuilds a session's ingest state from its recording, so a restarted bridge carries on where it stopped. */
@@ -78,8 +102,10 @@ export function resumeIngest(id: string, events: readonly AgentEvent[]): IngestS
   for (const e of events) {
     if (e.type !== "argus") continue;
     if (e.subtype === "header") st.started = true;
-    else if (e.subtype === "turn") st.turn = Math.max(st.turn, (e as { turn: number }).turn);
-    else if (e.subtype === "session") st.status = (e as { state: SessionStatus }).state;
+    else if (e.subtype === "turn") {
+      st.turn = Math.max(st.turn, (e as { turn: number }).turn);
+      st.prompt = (e as { text: string }).text;
+    } else if (e.subtype === "session") st.status = (e as { state: SessionStatus }).state;
   }
   return st;
 }

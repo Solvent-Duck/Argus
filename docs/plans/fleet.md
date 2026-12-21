@@ -75,7 +75,7 @@ All additive; `upgradeEvent` keeps older recordings readable.
 ## Phases
 
 1. **Claude Code, watched.** Done 2026-12-21: `hook.ts` and `npm run hooks -- install|uninstall|show claude`, the inbox (`runtime/inbox.ts`), `ingest/claude.ts`, header and summary fields, the grouped Fleet view, e2e through the inbox. Differences from the plan: the Fleet is reached from the Board rather than replacing it as home; the inbox file is per provider and day, deleted once a finished day is read; the hook fixture is written from Claude Code's hook reference, not recorded, so the first real session is still to be checked against it.
-2. **Codex, Cursor, Gemini CLI.** One ingest module and one hook config each, plus `kind` resolution in the tool registry. Done when all four appear in one fleet with cards that read the same.
+2. **Codex, Cursor, Antigravity.** Done 2026-12-21: `ingest/codex.ts`, `cursor.ts` and `antigravity.ts` over shared helpers, `npm run hooks` for each, the `kind` hint and Codex's `apply_patch` card, e2e with two providers in one fleet. Differences from the plan: Gemini CLI was replaced by Antigravity CLI in June 2026, so the mapping is Antigravity's (app, IDE and CLI share `~/.gemini/config/hooks.json`); Cursor's hooks that run before a tool are not installed, because they decide whether the call runs, so its calls appear when they finish and a wait on a permission is not shown; Antigravity has no hook for a permission prompt, a final answer or a session ending. Checked against real sessions on 2026-12-21: Codex (the 0.167 build in the ChatGPT app; the mapping held as written, and its hooks were trusted in the app's Settings → Hooks) and Cursor (`cursor-agent -p`, which reports only `sessionStart`, `postToolUse` and `sessionEnd`, with a shell's result as `{output, exitCode}` and a read's as `{file_path, content_length}`; the mapping and fixture were corrected to that, and a headless run now ends when its session does). Antigravity is not installed on the development machine, so its mapping still rests on the hook reference alone. Sessions that never took a turn are left off the fleet.
 3. **Start in Argus, any provider.** Neutral `Runtime` types, the ACP runtime, provider on the agent card, more than one hosted session live.
 4. **Tasks and trees.** `ARGUS_TASK` / `ARGUS_PARENT`, parent edges, the fleet canvas.
 5. **Other machines and cloud.** HTTP ingest with a token and a hosted bridge; Cursor's Cloud Agents API. Codex cloud and Claude Code on the web only if they expose sessions.
@@ -108,7 +108,6 @@ Nothing in tests starts a real agent or a real hook.
 
 ## Open questions
 
-- Gemini: the CLI, Antigravity, or both? Only Antigravity is on the development machine, and it is not known to have hooks.
 - What launches the swarms? It decides whether `ARGUS_TASK` / `ARGUS_PARENT` is enough or an orchestrator needs its own ingest.
 - Where does a hosted bridge run for phase 5, and who can see it?
 - Should a task be a first-class thing (a title, a goal, a status) or only a label on sessions?

@@ -50,7 +50,8 @@ const lead = <T>(list: T[]) => list[0] as T;
 export function buildFleet(list: readonly SessionSummary[], now: number): Fleet {
   const shown = list
     .map((session) => ({ session, attention: fleetAttention(session, now) }))
-    .filter((f) => f.attention !== "idle" || now - f.session.updated < FLEET_RECENT_MS);
+    // a finished session that never took a turn (opened and closed, or failed to start) has nothing to show
+    .filter((f) => f.attention !== "idle" || (f.session.turns > 0 && now - f.session.updated < FLEET_RECENT_MS));
 
   const byRepo = new Map<string, Map<string, FleetSession[]>>();
   for (const f of shown) {

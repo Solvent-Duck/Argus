@@ -13,8 +13,8 @@ import { set, setView, useApp } from "../engine/store.ts";
 const PROVIDER: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  gemini: "Gemini CLI",
   cursor: "Cursor",
+  antigravity: "Antigravity",
 };
 
 /** Who runs the session: the provider's product for a watched one, Argus for one started here. */
@@ -89,8 +89,8 @@ export function FleetView() {
         <div className="fleet-empty">
           <h2>No sessions running</h2>
           <p>
-            Sessions you start in Argus appear here. To see Claude Code sessions started in a terminal as well, add
-            Argus's hooks once:
+            Sessions you start in Argus appear here. To see sessions started elsewhere as well, add Argus's hooks once
+            for each agent you use (claude, codex, cursor or antigravity):
           </p>
           <pre>npm run hooks -- install claude</pre>
           <p>Sessions that ended more than 12 hours ago are in Sessions, in the chat panel.</p>

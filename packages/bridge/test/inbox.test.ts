@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AgentEvent, apply, freshState, parseJsonl } from "@argus/core";
 import { describe, expect, it } from "vitest";
-import { CLAUDE_EVENTS, withClaudeHooks, withoutClaudeHooks } from "../src/hooks.ts";
+import { HOOK_PROVIDERS, type HookProvider } from "../src/hooks.ts";
 import { fakeRuntime } from "../src/runtime/fake.ts";
 import { Inbox } from "../src/runtime/inbox.ts";
 import { SessionManager } from "../src/runtime/manager.ts";
@@ -150,6 +150,22 @@ describe("the hook command", () => {
     expect(parsed.payload.big.length).toBeLessThan(17_000);
   });
 
+  it("answers only where a provider reads silence as a decision, and still answers when it cannot report", () => {
+    const t = setup();
+    const env = { ARGUS_INBOX: t.dir };
+    const arg = (provider: string, reply: string, input: string) =>
+      execFileSync(process.execPath, [HOOK, provider, reply], {
+        input,
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+      });
+    expect(arg("cursor", "continue", '{"conversation_id":"c","hook_event_name":"beforeSubmitPrompt"}')).toBe(
+      '{"continue":true}',
+    );
+    expect(arg("antigravity", "object", "not json")).toBe("{}");
+    expect(arg("claude", "anything-else", "{}")).toBe("");
+  });
+
   it("exits quietly on input it cannot read, so it never fails the agent", () => {
     const t = setup();
     expect(run("not json", { ARGUS_INBOX: t.dir })).toBe("");
@@ -158,31 +174,68 @@ describe("the hook command", () => {
   });
 });
 
-describe("installing Claude Code's hooks", () => {
-  const mine = { hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] }, model: "opus" };
+describe("installing hooks", () => {
+  const at = (name: string) => HOOK_PROVIDERS[name] as HookProvider;
+  const HOOK = "/argus/hook.ts";
 
   it("adds one Argus hook per event after the user's own, and only once", () => {
-    const once = withClaudeHooks(mine, "/argus/hook.ts") as { hooks: Record<string, unknown[]>; model: string };
-    expect(Object.keys(once.hooks).sort()).toEqual([...CLAUDE_EVENTS].sort());
+    const mine = { hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] }, model: "opus" };
+    const claude = at("claude");
+    const once = claude.with(mine, HOOK) as { hooks: Record<string, unknown[]>; model: string };
+    expect(Object.keys(once.hooks).sort()).toEqual([...claude.events].sort());
     expect(once.hooks.Stop).toHaveLength(2);
     expect(once.hooks.Stop?.[0]).toEqual(mine.hooks.Stop[0]);
     expect(once.model).toBe("opus");
     expect(JSON.stringify(once.hooks.PreToolUse)).toContain('"async":true');
-    expect(withClaudeHooks(once, "/argus/hook.ts")).toEqual(once);
+    expect(claude.with(once, HOOK)).toEqual(once);
+    expect(claude.without(once, HOOK)).toEqual(mine);
+    expect(claude.without(claude.with({}, HOOK), HOOK)).toEqual({});
   });
 
-  it("uninstalls to exactly what was there before", () => {
-    expect(withoutClaudeHooks(withClaudeHooks(mine, "/argus/hook.ts"), "/argus/hook.ts")).toEqual(mine);
-    expect(withoutClaudeHooks(withClaudeHooks({}, "/argus/hook.ts"), "/argus/hook.ts")).toEqual({});
+  it("gives Codex the events its CLI knows, in Claude Code's shape", () => {
+    const codex = at("codex");
+    const added = codex.with({}, HOOK) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+    expect(Object.keys(added.hooks).sort()).toEqual([...codex.events].sort());
+    expect(added.hooks.PreToolUse?.[0]?.hooks[0]?.command).toBe('node "/argus/hook.ts" codex');
+    expect(codex.file({ CODEX_HOME: "/x" })).toBe("/x/hooks.json");
+    expect(codex.without(added, HOOK)).toEqual({});
+  });
+
+  it("gives Cursor only hooks that report, with the one answer its prompt hook needs", () => {
+    const cursor = at("cursor");
+    const mine = { version: 1, hooks: { stop: [{ command: "./hooks/notify.sh" }] } };
+    const added = cursor.with(mine, HOOK) as { version: number; hooks: Record<string, { command: string }[]> };
+    expect(added.version).toBe(1);
+    // none of the hooks that decide whether a tool call, a shell command or a file read may happen
+    expect(Object.keys(added.hooks).filter((e) => /^(pre|before)(Tool|Shell|MCP|Read|Tab)/.test(e))).toEqual([]);
+    expect(added.hooks.beforeSubmitPrompt?.[0]?.command).toBe('node "/argus/hook.ts" cursor continue');
+    expect(added.hooks.postToolUse?.[0]?.command).toBe('node "/argus/hook.ts" cursor');
+    expect(added.hooks.stop).toHaveLength(2);
+    expect(cursor.with(added, HOOK)).toEqual(added);
+    expect(cursor.without(added, HOOK)).toEqual(mine);
+  });
+
+  it("gives Antigravity one named set of hooks that answer with an empty object", () => {
+    const ag = at("antigravity");
+    const mine = { lint: { PostToolUse: [{ matcher: "edit_file", hooks: [{ command: "eslint" }] }] } };
+    const added = ag.with(mine, HOOK) as Record<string, Record<string, unknown[]>>;
+    expect(Object.keys(added)).toEqual(["lint", "argus"]);
+    expect(Object.keys(added.argus ?? {}).sort()).toEqual([...ag.events].sort());
+    expect(JSON.stringify(added.argus)).toContain("antigravity object");
+    expect(ag.without(added, HOOK)).toEqual(mine);
+    // a set named argus that is not ours stays
+    const theirs = { argus: { Stop: [{ command: "other" }] } };
+    expect(ag.without(theirs, HOOK)).toEqual(theirs);
   });
 
   it("writes a settings file from the command line and takes its hooks out again", () => {
     const t = setup();
+    const mine = { hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } };
     const file = join(t.runs, "settings.json");
     writeFileSync(file, JSON.stringify(mine));
     const cli = fileURLToPath(new URL("../src/hooks.ts", import.meta.url));
     execFileSync(process.execPath, [cli, "install", "claude", "--settings", file]);
-    expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).hooks)).toHaveLength(CLAUDE_EVENTS.length);
+    expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).hooks)).toHaveLength(at("claude").events.length);
     execFileSync(process.execPath, [cli, "uninstall", "claude", "--settings", file]);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(mine);
   });

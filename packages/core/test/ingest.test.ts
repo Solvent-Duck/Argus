@@ -33,6 +33,10 @@ describe("hook lines", () => {
     expect(hookSession({ provider: "claude", t: 0, payload: {} })).toBeNull();
     expect(hookSession({ provider: "nobody", t: 0, payload: { session_id: "x" } })).toBeNull();
     expect(hookSession({ provider: "claude", t: 0, payload: { session_id: "../../etc" } })).toBe("claude-.._.._etc");
+    // Cursor running Claude Code's hooks: not a Claude Code session
+    expect(
+      hookSession({ provider: "claude", t: 0, payload: { session_id: "c1", cursor_version: "2026.08.11" } }),
+    ).toBeNull();
     expect(parseHookLine("not json")).toBeNull();
     expect(parseHookLine('{"provider":"claude"}')).toBeNull();
   });

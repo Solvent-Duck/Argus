@@ -952,7 +952,7 @@ function ensureSource(S: RunState, url: string, title: string | null, fromDot: s
 function onToolUse(S: RunState, b: ToolUseBlock, t: number, scope: string): void {
   const name = b.name || "tool";
   const input = b.input ?? {};
-  const info = describeTool(name, input, S.toolkit);
+  const info = describeTool(name, input, S.toolkit, b.kind);
   // a sub-agent's work stays in the band its frame is in, even when it runs on in the background past that turn
   const root = scope === "main" ? undefined : S.tasks.get(scopeChain(S, scope).at(-1) ?? "");
   const turn = root?.turn ?? curTurn(S);

@@ -52,6 +52,7 @@ describe("fleet", () => {
     const fleet = buildFleet(
       [
         session("done-long-ago", { updated: old, status: "idle" }),
+        session("never-took-a-turn", { turns: 0, status: "closed" }),
         session("still-waiting", { updated: old, status: "requires_action" }),
       ],
       NOW,

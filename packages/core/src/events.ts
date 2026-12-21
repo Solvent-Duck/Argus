@@ -7,7 +7,18 @@
 
 export type TextBlock = { type: "text"; text: string };
 export type ThinkingBlock = { type: "thinking"; thinking: string };
-export type ToolUseBlock = { type: "tool_use"; id: string; name: string; input?: Record<string, unknown> };
+/**
+ * What sort of call a tool the registry does not know is, from whoever translated it (a provider's hook mapping).
+ * The words are the Agent Client Protocol's tool kinds.
+ */
+export type ToolKindHint = "read" | "edit" | "execute" | "search" | "fetch" | "think" | "other";
+export type ToolUseBlock = {
+  type: "tool_use";
+  id: string;
+  name: string;
+  input?: Record<string, unknown>;
+  kind?: ToolKindHint;
+};
 export type ToolResultBlock = { type: "tool_result"; tool_use_id: string; content?: unknown; is_error?: boolean };
 export type ContentBlock =
   | TextBlock
