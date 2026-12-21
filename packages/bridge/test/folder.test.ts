@@ -4,10 +4,11 @@ import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { CODING_INSTRUCTIONS, RESEARCH_INSTRUCTIONS, TASK_INSTRUCTIONS } from "@argus/core";
 import { describe, expect, it } from "vitest";
 import { AttachmentStore, buildContent } from "../src/attachments.ts";
 import { fakeRuntime } from "../src/runtime/fake.ts";
-import { SessionManager } from "../src/runtime/manager.ts";
+import { CODING_TOOLS, SessionManager } from "../src/runtime/manager.ts";
 import type { Runtime, RuntimeInit } from "../src/runtime/types.ts";
 import { createBridge } from "../src/server.ts";
 import { QUESTION_SCENARIO, testConfig, tmpRuns, waitFor } from "./helpers.ts";
@@ -95,6 +96,33 @@ describe("a session in a folder you choose", () => {
     expect(() => later.resume(s.id)).toThrow(/folder this session worked in is gone/);
     expect(() => later.fork(s.id)).toThrow(/is gone/);
     later.closeAll();
+  });
+
+  it("sets its agents up for coding: the coding brief and tools, not the research ones", async () => {
+    const project = repo();
+    const w = watched();
+    const mgr = new SessionManager(testConfig(tmpRuns()), w.runtime);
+    const s = mgr.create("Pick a color", {}, [], { cwd: project });
+    await waitFor(() => s.events.find(isReq));
+    const coding = w.starts[0] as RuntimeInit["options"];
+    expect(coding.appendSystemPrompt).toContain(CODING_INSTRUCTIONS);
+    expect(coding.appendSystemPrompt).toContain(TASK_INSTRUCTIONS);
+    expect(coding.appendSystemPrompt).not.toContain(RESEARCH_INSTRUCTIONS);
+    expect(coding.appendSystemPrompt).not.toContain("declare_claim");
+    // Claude Code's coding tools are back; its scheduling and app tools stay off
+    for (const t of CODING_TOOLS) expect(coding.disallowedTools).not.toContain(t);
+    expect(coding.disallowedTools).toEqual(expect.arrayContaining(["CronCreate", "SendMessage", "Artifact"]));
+    // nothing more runs without asking than in a research session
+    s.close();
+    const research = mgr.create("Pick a color");
+    await waitFor(() => research.events.find(isReq));
+    const plain = w.starts[1] as RuntimeInit["options"];
+    expect(coding.allowedTools).toEqual(plain.allowedTools);
+    expect(coding.permissionMode).toBe(plain.permissionMode);
+    expect(plain.appendSystemPrompt).toContain(RESEARCH_INSTRUCTIONS);
+    expect(plain.appendSystemPrompt).not.toContain(CODING_INSTRUCTIONS);
+    expect(plain.disallowedTools).toEqual(expect.arrayContaining(CODING_TOOLS));
+    mgr.closeAll();
   });
 
   it("without a folder, works in its own as before", async () => {

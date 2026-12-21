@@ -122,6 +122,17 @@ export const RESEARCH_INSTRUCTIONS = [
 ].join(" ");
 
 /**
+ * The brief for a session that works in a folder of the user's: a project, not a research question. Claude Code's
+ * own prompt already says how to code, and the project's own instructions (its CLAUDE.md) load with the folder, so
+ * this only says where it is and how to report.
+ */
+export const CODING_INSTRUCTIONS = [
+  "You are working in the user's own project folder, and they are watching your work on a canvas. Follow the project's own instructions and conventions where it has them.",
+  "Read the code a change touches before you make it, make the smallest change that does the job, and run the project's own checks when it has them and the change calls for it.",
+  "Write the final answer in this order. First, one paragraph with no heading above it: what is now true, in 2 or 3 sentences, about 60 words at most, saying what you changed or found and what you did or did not verify. It is shown on its own as the headline, so it must stand alone. Then any detail the reader needs, briefly.",
+].join(" ");
+
+/**
  * The research lens: claims and key figures are calls on the argus server, so they arrive structured.
  * Older recordings used `[[axis:]]` and `[[fig:]]` text markers instead; the adapter still reads those.
  */

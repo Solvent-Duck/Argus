@@ -79,6 +79,7 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [x] ACP runtime and translator, providers (`~/.argus/acp.json`), "Runs on" on the agent card; checked with a real Cursor agent
   - [x] More than one hosted session live: a busy session works on in the background when another starts, and is reopened from the Fleet
   - [x] A session that works in a folder you choose: `cwd` on session start, recorded with repository and branch, picked in the composer; checked with a real Cursor agent in this repository
+  - [x] A coding setup for sessions in a chosen folder: a coding brief and Claude Code's coding tools in place of the research ones; checked with a real Claude agent in this repository
   - [ ] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, resume
 - [x] P4: tasks and parent links; the fleet canvas with swarm trees (checked with a real Claude Code session that launched another)
   - [ ] Open a session's full canvas inside the fleet canvas, instead of leaving it

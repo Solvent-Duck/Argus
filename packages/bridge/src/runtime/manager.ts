@@ -9,6 +9,7 @@ import {
   type AgentProfile,
   type ArgusSessionState,
   CLAIM_INSTRUCTIONS,
+  CODING_INSTRUCTIONS,
   DEFAULT_PROFILE,
   OBJECT_INSTRUCTIONS,
   PRESET_IDS,
@@ -66,6 +67,9 @@ export const OFF_TASK_TOOLS = [
   "ShareOnboardingGuide",
   "Workflow",
 ];
+
+/** The ones of those that are for working on code: back on in a session that works in a folder of the user's. */
+export const CODING_TOOLS = ["EnterWorktree", "ExitWorktree", "LSP", "Monitor", "NotebookEdit"];
 
 /** Which agents a new session starts with, and which one gets the first message. */
 export interface StartOptions {
@@ -317,15 +321,21 @@ export class SessionManager {
         model: this.cfg.model,
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,
-        disallowedTools: OFF_TASK_TOOLS,
-        appendSystemPrompt: [
-          RESEARCH_INSTRUCTIONS,
-          CLAIM_INSTRUCTIONS,
-          VISUAL_INSTRUCTIONS,
-          OBJECT_INSTRUCTIONS,
-          TASK_INSTRUCTIONS,
-          teamPresets(this.presets.presets),
-        ]
+        // a session in a folder of the user's is work on a project: Claude Code's coding tools come back, and the
+        // research brief, with its claims and charts, gives way to a short coding one. The task tools stay, so
+        // the Board still shows what it is doing. Edits and commands still ask first, as the permission mode says.
+        disallowedTools: folder ? OFF_TASK_TOOLS.filter((t) => !CODING_TOOLS.includes(t)) : OFF_TASK_TOOLS,
+        appendSystemPrompt: (folder
+          ? [CODING_INSTRUCTIONS, TASK_INSTRUCTIONS, teamPresets(this.presets.presets)]
+          : [
+              RESEARCH_INSTRUCTIONS,
+              CLAIM_INSTRUCTIONS,
+              VISUAL_INSTRUCTIONS,
+              OBJECT_INSTRUCTIONS,
+              TASK_INSTRUCTIONS,
+              teamPresets(this.presets.presets),
+            ]
+        )
           .filter(Boolean)
           .join("\n\n"),
         // each agent gets its own argus server, wired to its own capabilities
