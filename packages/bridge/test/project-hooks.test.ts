@@ -81,6 +81,15 @@ describe("a project's own hooks", () => {
   });
 });
 
+describe("this repository's own copy", () => {
+  it("is the hook as it is now: after changing hook.ts, run `npm run hooks -- install claude --project .`", () => {
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    expect(readFileSync(join(root, PROJECT_HOOK), "utf8")).toBe(projectHookSource());
+    const settings = json(join(root, ".claude/settings.json"));
+    expect(settings.hooks.Stop[0].hooks[0].command).toBe('node "$CLAUDE_PROJECT_DIR/.argus/hook.mjs" claude');
+  });
+});
+
 describe("the project's copy of the hook", () => {
   /** Writes the copy into a fresh project and runs it as a provider's hook would. */
   async function fire(env: Record<string, string>, home: string) {
