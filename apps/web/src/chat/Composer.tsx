@@ -52,11 +52,22 @@ const MODE_SHORT: Record<string, string> = {
   auto: "Auto",
 };
 
+/** The picker's entry for typing a path. */
+const OTHER_FOLDER = "\u0000other";
+const storedFolder = (): string => {
+  try {
+    return localStorage.getItem("argus.folder") ?? "";
+  } catch {
+    return "";
+  }
+};
+
 export function Composer() {
   useApp((s) => s.rev);
   const mode = useApp((s) => s.mode);
   const bridge = useApp((s) => s.bridge);
   const session = useApp((s) => s.session);
+  const watching = useApp((s) => s.watching && s.mode === "live");
   const [q, setQ] = useState("");
   const [sending, setSending] = useState(false);
   const agent = useApp((s) => s.agent);
@@ -69,6 +80,32 @@ export function Composer() {
   const fileInput = useRef<HTMLInputElement>(null);
   const incoming = useApp((s) => s.incomingFiles);
   const [listening, setListening] = useState(false);
+  // where the next session's agents work: a folder of yours, or (empty) a scratch folder of the session's own
+  const [folder, setFolder] = useState(storedFolder);
+  const [folders, setFolders] = useState<string[]>([]);
+  useEffect(() => {
+    if (!bridge) return;
+    // folders agents have worked in before, most recent first: the repositories on the fleet
+    void api
+      .sessions()
+      .then((list) => setFolders([...new Set(list.map((s) => s.repo ?? s.cwd ?? "").filter(Boolean))].slice(0, 12)));
+  }, [bridge]);
+  const pickFolder = (value: string) => {
+    let next = value;
+    if (value === OTHER_FOLDER) {
+      // a web page cannot browse folders by path, so it is typed
+      const typed = window.prompt("Full path of the folder to work in (for example ~/code/my-project)", folder || "~/");
+      if (typed === null) return;
+      next = typed.trim();
+    }
+    setFolder(next);
+    try {
+      if (next) localStorage.setItem("argus.folder", next);
+      else localStorage.removeItem("argus.folder");
+    } catch {
+      /* still applies for this visit */
+    }
+  };
   const voice = useRef<Transcriber | null>(null);
   const canDictate = useRef(webSpeechTranscriber() !== null).current;
 
@@ -200,7 +237,7 @@ export function Composer() {
     const ids = files.map((f) => f.ref.id);
     try {
       if (live && session) await api.send(session.id, text, now ? "now" : "next", ids, agent);
-      else await api.startSession(text, {}, ids, team, agent);
+      else await api.startSession(text, {}, ids, team, agent, folder || undefined);
       setQ("");
       setSlash(null);
       setFiles([]);
@@ -323,13 +360,15 @@ export function Composer() {
           placeholder={
             !bridge
               ? "Start the local bridge to ask your own question"
-              : busy
-                ? `Queue a follow-up for ${me?.name ?? "Claude"}, or ⌘↵ to send it now`
-                : roster.length > 1
-                  ? `Message ${me?.name ?? "Claude"}, or @ to pick another agent`
-                  : live
-                    ? `Reply to ${me?.name ?? "Claude"}`
-                    : `Ask ${me?.name ?? "Claude"} anything`
+              : watching
+                ? "This session can only be watched. A message here starts a new one in Argus"
+                : busy
+                  ? `Queue a follow-up for ${me?.name ?? "Claude"}, or ⌘↵ to send it now`
+                  : roster.length > 1
+                    ? `Message ${me?.name ?? "Claude"}, or @ to pick another agent`
+                    : live
+                      ? `Reply to ${me?.name ?? "Claude"}`
+                      : `Ask ${me?.name ?? "Claude"} anything`
           }
           disabled={!canType}
           aria-label="Question"
@@ -358,6 +397,27 @@ export function Composer() {
                   e.target.value = "";
                 }}
               />
+              {!live && (
+                <Pick
+                  className="composer-opts folder"
+                  label={folder ? (folder.split(/[\\/]/).filter(Boolean).pop() ?? folder) : "Scratch folder"}
+                  hint={
+                    folder
+                      ? `The next session's agents work in ${folder}`
+                      : "The next session's agents work in a scratch folder of their own. Pick a folder to work on a project."
+                  }
+                >
+                  <select aria-label="Folder to work in" value={folder} onChange={(e) => pickFolder(e.target.value)}>
+                    <option value="">Scratch folder</option>
+                    {[...new Set([folder, ...folders].filter(Boolean))].map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                    <option value={OTHER_FOLDER}>Another folder…</option>
+                  </select>
+                </Pick>
+              )}
               <Pick className="composer-opts mode" hint={modeHint} label={MODE_SHORT[shownMode] ?? shownMode}>
                 <select
                   aria-label="Permission mode"

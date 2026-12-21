@@ -10,6 +10,7 @@ import "./styles/integrations.css";
 import "./styles/frames.css";
 import "./styles/sessions.css";
 import "./styles/team.css";
+import "./styles/fleet.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing from index.html");

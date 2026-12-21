@@ -1,12 +1,13 @@
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
 
-/** Ends whatever session the bridge has active, so it cannot steer the next test's page. */
+/** Ends every session the bridge has open, active or in the background, so none carries into the next test. */
 export async function endActiveSession(request: APIRequestContext): Promise<void> {
   const health = await (await request.get("/api/health")).json();
-  if (!health.active || health.active.state === "closed") return;
+  const open: string[] = Array.isArray(health.open) ? health.open : [];
+  if (!open.length) return;
   const { token } = await (await request.get("/api/token")).json();
   const headers = { "content-type": "application/json", "x-argus-token": token };
-  await request.post(`/api/sessions/${health.active.id}/close`, { headers, data: {} });
+  for (const id of open) await request.post(`/api/sessions/${id}/close`, { headers, data: {} });
 }
 
 /**

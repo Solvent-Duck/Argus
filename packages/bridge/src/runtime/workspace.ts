@@ -30,6 +30,7 @@ import type { PresetStore } from "../presets.ts";
 import type { ToolkitStore } from "../toolkit.ts";
 import { AgentRunner, type RunnerHistory } from "./agent.ts";
 import { FileRegistry } from "./files.ts";
+import { gitIdentity } from "./inbox.ts";
 import { slugId } from "./library.ts";
 import type { ResumeInfo, Runtime, SessionOptions } from "./types.ts";
 
@@ -43,6 +44,10 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
   appendSystemPrompt: string;
   /** in-process servers for one agent, given what they can reach in this session (a fresh argus server each) */
   serversFor?: (hooks: ArgusHooks) => Record<string, McpServerConfig>;
+  /** set when the session works in a folder the user chose (it is `cwd`), rather than in its own work folder */
+  folder?: string;
+  /** the runtime for an agent that is not Claude (an ACP provider); undefined runs it on the workspace's own */
+  runtimeFor?: (profile: AgentProfile) => Runtime | undefined;
   /** the toolkit every agent's calls are drawn with; streamed as `argus/toolkit` */
   toolkit?: ToolkitStore;
   /** the team's task presets; streamed as `argus/presets` */
@@ -154,6 +159,8 @@ export class Workspace {
   private statusListeners = new Set<(s: SessionStatus) => void>();
   private runtime: Runtime;
   private base: BaseOptions;
+  /** the branch the chosen folder was last seen on */
+  private branch = "";
   private agentListeners = new Set<(agent: string, runner: AgentRunner) => void>();
   /** the recording this workspace continues, when it was resumed or forked */
   private history: History | undefined;
@@ -220,6 +227,8 @@ export class Workspace {
         session: id,
         created: new Date().toISOString(),
         runtime: runtime.name,
+        // a session working in a folder of the user's says where, so the fleet groups it with that repository
+        ...(base.folder ? { cwd: base.folder, ...this.at(base.folder) } : {}),
       });
     }
     this.emitRoster();
@@ -337,7 +346,7 @@ export class Workspace {
       if (patch.model && patch.model !== cur.model) await runner.setModel(patch.model);
       if (patch.permissionMode && patch.permissionMode !== cur.permissionMode)
         await runner.setPermissionMode(patch.permissionMode);
-      restartNeeded = ["name", "role", "instructions", "effort"].some(
+      restartNeeded = ["name", "role", "instructions", "effort", "provider"].some(
         (k) => k in patch && patch[k as keyof typeof patch] !== cur[k as keyof AgentProfile],
       );
     }
@@ -437,6 +446,14 @@ export class Workspace {
   /** An agent's turn ended: count what it spent, and stop it taking new work if that used up its budget. */
   private afterTurn(agent: string, result: AgentEvent): void {
     this.charge(agent, result);
+    // a branch switched during the turn shows on the fleet once the turn ends
+    if (this.base.folder) {
+      const branch = gitIdentity(this.base.folder).branch ?? "";
+      if (branch !== this.branch) {
+        this.branch = branch;
+        this.emit({ type: "argus", subtype: "meta", branch }, this.lead);
+      }
+    }
     if (this.isOverBudget(agent) && !this.overBudget.has(agent)) {
       this.overBudget.add(agent);
       this.runners.get(agent)?.cancelAllQueued();
@@ -652,6 +669,13 @@ export class Workspace {
     else c.finish(text || "(They finished without saying anything.)", "replied");
   }
 
+  /** The repository and branch of the folder the session works in, remembering the branch. */
+  private at(folder: string): { repo?: string; branch?: string } {
+    const id = gitIdentity(folder);
+    this.branch = id.branch ?? "";
+    return id;
+  }
+
   private owner(prefixedId: string): AgentRunner | undefined {
     return this.runners.get(prefixedId.split(".")[0] ?? "");
   }
@@ -670,6 +694,7 @@ export class Workspace {
     };
     const hooks = this.hooksFor(id, () => this.runners.get(id));
     options.argus = hooks;
+    options.argusSession = this.id;
     // a write over a teammate's newer change is refused, whatever the permission mode
     options.preToolUse = (tool, input) => {
       const stale = this.files.check(id, tool, input, (a) => this.agent(a)?.name ?? a);
@@ -696,7 +721,7 @@ export class Workspace {
     }
     r = new AgentRunner(
       id,
-      this.runtime,
+      this.base.runtimeFor?.(profile) ?? this.runtime,
       options,
       (ev) => this.emit(ev, id),
       past,

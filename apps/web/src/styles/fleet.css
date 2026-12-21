@@ -1,0 +1,354 @@
+/* ---------- fleet: every session at once, by repository and branch ---------- */
+#fleet {
+  grid-area: canvas;
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ground);
+  padding-bottom: 24px;
+}
+.fleet-lead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.fleet-note {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.fleet-empty {
+  max-width: 520px;
+  margin: 8vh auto 0;
+  padding: 0 20px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.fleet-empty h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.fleet-empty pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  overflow-x: auto;
+}
+
+.fleet-repo {
+  padding: 6px 16px 14px;
+}
+.fleet-repo-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.fleet-repo-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.fleet-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.fleet-branch {
+  margin-top: 12px;
+}
+.fleet-branch h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.fleet-n {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.fleet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.fleet-tile {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.fleet-tile:hover {
+  border-color: color-mix(in srgb, var(--agent) 55%, var(--line));
+}
+.fleet-tile:focus-visible {
+  outline: 2px solid var(--agent);
+  outline-offset: 2px;
+}
+.fleet-tile:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.fleet-tile.input {
+  border-color: var(--gate);
+  box-shadow:
+    0 0 0 1px var(--gate),
+    var(--shadow);
+}
+.fleet-tile.idle {
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+  box-shadow: none;
+}
+.fleet-tile-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fleet-by {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--agent);
+}
+.fleet-by.external {
+  color: var(--integration);
+}
+.fleet-task {
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.fleet-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.fleet-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fleet-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.fleet-tile.active .fleet-dot {
+  background: var(--yes);
+  animation: fleet-pulse 1.6s ease-in-out infinite;
+}
+.fleet-tile.active .fleet-status {
+  color: var(--ink);
+}
+.fleet-tile.input .fleet-dot {
+  background: var(--gate);
+}
+.fleet-tile.input .fleet-status {
+  color: var(--gate);
+  font-weight: 600;
+}
+.fleet-facts {
+  font-size: 11.5px;
+  color: var(--faint);
+}
+@keyframes fleet-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fleet-tile.active .fleet-dot {
+    animation: none;
+  }
+}
+
+/* ---------- a session and the ones it started, on the list ---------- */
+.fleet-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fleet-children {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-left: 14px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+/* ---------- the fleet on a canvas ---------- */
+#fleet[data-look="canvas"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+#fleet[data-look="canvas"] .board-top {
+  position: relative;
+  flex: none;
+  background: var(--ground);
+}
+.fleet-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.fleet-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  background-color: var(--ground);
+  background-image: radial-gradient(var(--dot) 1px, transparent 1.2px);
+  background-size: 20px 20px;
+}
+.fleet-viewport.grabbing {
+  cursor: grabbing;
+}
+.fleet-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.fleet-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+.fleet-frame.level-1 {
+  border-radius: 12px;
+  border-style: dashed;
+  background: transparent;
+}
+.fleet-frame-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 24px 0;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.fleet-frame.level-0 .fleet-frame-name {
+  font-size: 20px;
+  font-weight: 600;
+}
+.fleet-frame.level-1 .fleet-frame-head {
+  align-items: center;
+  padding: 9px 18px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.fleet-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.fleet-edges path {
+  fill: none;
+  stroke: var(--faint);
+  stroke-width: 1.6;
+}
+.fleet-slot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+}
+.fleet-slot .fleet-tile {
+  width: 100%;
+  height: 100%;
+}
+.fleet-canvas-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  gap: 6px;
+}
+/* far out, a tile is its title and its state; further, just its state */
+.fleet-viewport[data-lod="block"] .fleet-facts,
+.fleet-viewport[data-lod="block"] .fleet-tile-top,
+.fleet-viewport[data-lod="pill"] .fleet-facts,
+.fleet-viewport[data-lod="pill"] .fleet-tile-top,
+.fleet-viewport[data-lod="pill"] .fleet-status {
+  display: none;
+}
+.fleet-viewport[data-lod="block"] .fleet-title,
+.fleet-viewport[data-lod="pill"] .fleet-title {
+  font-size: 20px;
+  -webkit-line-clamp: 3;
+}
+.fleet-viewport[data-lod="pill"] .fleet-tile.active {
+  background: color-mix(in srgb, var(--yes) 28%, var(--card));
+}
+.fleet-viewport[data-lod="pill"] .fleet-tile.input {
+  background: color-mix(in srgb, var(--gate) 30%, var(--card));
+}

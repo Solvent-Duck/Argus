@@ -13,6 +13,17 @@ const COLORS = ["#2f56e0", "#0b7a83", "#6e4bd8", "#c2410c", "#1e8556", "#b5761a"
 const EFFORTS: (EffortName | "")[] = ["", "low", "medium", "high", "xhigh", "max"];
 const MODELS = ["", "opus", "sonnet", "haiku", "fable"];
 
+/** Who an agent can run as, asked of the bridge once. */
+let providerList: Promise<{ id: string; name: string }[]> | null = null;
+function useProviders(): { id: string; name: string }[] {
+  const [list, setList] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    providerList ??= api.providers();
+    void providerList.then(setList);
+  }, []);
+  return list;
+}
+
 export function Avatar({ agent, size = 24 }: { agent: Pick<AgentProfile, "name" | "color">; size?: number }) {
   return (
     <span
@@ -188,6 +199,9 @@ function AgentCard({
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const readOnly = mode === "replay";
+  const providers = useProviders();
+  /** an agent on another provider keeps that provider's own model and modes */
+  const elsewhere = !!form.provider && form.provider !== "claude";
   const dirty = JSON.stringify(form) !== JSON.stringify(agent);
   const field = <K extends keyof AgentProfile>(k: K, v: AgentProfile[K]) => setForm((f) => ({ ...f, [k]: v }));
   const fields = (): AgentFields => {
@@ -272,6 +286,12 @@ function AgentCard({
             <dt>Model</dt>
             <dd>{agent.model || "default"}</dd>
           </div>
+          {agent.provider && agent.provider !== "claude" && (
+            <div>
+              <dt>Runs on</dt>
+              <dd>{providers.find((p) => p.id === agent.provider)?.name ?? agent.provider}</dd>
+            </div>
+          )}
         </dl>
       ) : (
         <form
@@ -305,9 +325,31 @@ function AgentCard({
             />
           </label>
           <div className="agent-form-row">
+            {(providers.length > 1 || elsewhere) && (
+              <label title="Which agent does the work. Others than Claude run their own program over the Agent Client Protocol, with their own model, tools and modes; it takes effect when the agent next starts.">
+                Runs on
+                <select
+                  value={form.provider ?? "claude"}
+                  onChange={(e) => field("provider", e.target.value === "claude" ? undefined : e.target.value)}
+                >
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                  {elsewhere && !providers.some((p) => p.id === form.provider) && (
+                    <option value={form.provider}>{form.provider}</option>
+                  )}
+                </select>
+              </label>
+            )}
             <label>
               Model
-              <select value={form.model ?? ""} onChange={(e) => field("model", e.target.value || undefined)}>
+              <select
+                value={form.model ?? ""}
+                disabled={elsewhere}
+                onChange={(e) => field("model", e.target.value || undefined)}
+              >
                 {MODELS.map((m) => (
                   <option key={m} value={m}>
                     {m ? m[0]?.toUpperCase() + m.slice(1) : "Default"}
@@ -320,6 +362,7 @@ function AgentCard({
               Asks before
               <select
                 value={form.permissionMode ?? ""}
+                disabled={elsewhere}
                 onChange={(e) =>
                   field("permissionMode", (e.target.value || undefined) as PermissionModeName | undefined)
                 }
@@ -336,6 +379,7 @@ function AgentCard({
               Effort
               <select
                 value={form.effort ?? ""}
+                disabled={elsewhere}
                 onChange={(e) => field("effort", (e.target.value || undefined) as EffortName | undefined)}
               >
                 {EFFORTS.map((x) => (

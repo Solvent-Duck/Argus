@@ -26,6 +26,15 @@ export interface Config {
   /** use this Claude Code binary instead of the one bundled with the SDK */
   claudePath: string | undefined;
   runsDir: string;
+  /** where agents started outside Argus report through their hooks (~/.argus/inbox, or one beside the recordings under --fake) */
+  inboxDir: string;
+  /**
+   * The port agents on other machines report to (`ingest.ts`), and the address it listens on; 0 leaves it off.
+   * The token they must send is kept in `ingestTokenFile`.
+   */
+  ingestPort: number;
+  ingestHost: string;
+  ingestTokenFile: string;
   /** where the agent library and the user toolkit live (~/.argus by default) */
   argusHome: string;
   /** the user toolkit `/setup` saves to: ~/.argus/toolkit.json, or one beside the recordings under --fake */
@@ -53,6 +62,8 @@ const VALUE_FLAGS = new Set([
   "--scenario",
   "--speed",
   "--max-busy",
+  "--ingest-port",
+  "--ingest-host",
 ]);
 const BOOL_FLAGS = ["--fake", "--allow-code", "--allow-write", "--no-stance", "--no-distill"];
 const MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk"];
@@ -101,6 +112,12 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     distillOn: !fake && !flag("--no-distill") && env.ARGUS_DISTILL !== "0",
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
     runsDir,
+    // a fake bridge must not consume what real sessions report
+    inboxDir: resolve(env.ARGUS_INBOX || (fake ? join(runsDir, "inbox") : join(argusHome, "inbox"))),
+    ingestPort: Number(opt("--ingest-port", env.ARGUS_INGEST_PORT || "0")) || 0,
+    // this machine only unless told otherwise: another machine reaches it through a tunnel, or with --ingest-host
+    ingestHost: opt("--ingest-host", env.ARGUS_INGEST_HOST || "127.0.0.1"),
+    ingestTokenFile: fake ? join(runsDir, "ingest-token") : join(argusHome, "ingest-token"),
     argusHome,
     // a replayed /setup must not overwrite the toolkit real sessions use
     toolkitFile: resolve(

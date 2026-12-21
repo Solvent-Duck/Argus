@@ -6,6 +6,8 @@ export * from "./degrade.ts";
 export * from "./deliverable.ts";
 export * from "./distill.ts";
 export * from "./events.ts";
+export * from "./fleet.ts";
+export * from "./ingest.ts";
 export * from "./jsonl.ts";
 export * from "./objects.ts";
 export * from "./presets.ts";

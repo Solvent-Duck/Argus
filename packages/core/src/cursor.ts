@@ -3,7 +3,7 @@
 
 import type { RunState } from "./state.ts";
 import { clip } from "./text.ts";
-import type { CallKind } from "./tools.ts";
+import { type CallKind, describeTool } from "./tools.ts";
 
 /**
  * `working`: the agent is producing events. `idle`: still working, but nothing for `CURSOR_IDLE_MS`.
@@ -38,6 +38,17 @@ const WORK_VERB: Partial<Record<CallKind, (label: string) => string>> = {
   question: () => "Reading your answer",
   plan: () => "Reading your answer",
 };
+
+/** What a tool call is, as the cursor would say it, without a run state: for a session known only by its summary. */
+export function toolVerb(name: string, input: Record<string, unknown>): string {
+  const d = describeTool(name, input);
+  // a shell call's label is the agent's description of it; on a tile the command itself says more
+  if (d.extra?.type === "command" && d.extra.command.trim())
+    return clip(`Running ${d.extra.command.trim().split("\n")[0]}`, 60);
+  if (d.role === "search") return clip(`Searching ${d.label}`, 60);
+  if (d.role === "read") return clip(`Reading ${d.label}`, 60);
+  return clip((WORK_VERB[d.kind] ?? ((l: string) => l))(d.label), 60);
+}
 
 /** What the agent is doing on the node its cursor sits on. */
 export function cursorVerb(S: RunState, status: CursorStatus = "working"): string {

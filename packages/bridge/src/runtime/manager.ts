@@ -1,4 +1,5 @@
-// Owns live sessions (workspaces of agents) and the agent library. One session is "active": the one the UI follows.
+// Owns live sessions (workspaces of agents) and the agent library. Any number can be working at once. One is
+// "active": the one last started or reopened, which a page with no session of its own follows.
 
 import { appendFileSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import {
   type AgentProfile,
   type ArgusSessionState,
   CLAIM_INSTRUCTIONS,
+  CODING_INSTRUCTIONS,
   DEFAULT_PROFILE,
   OBJECT_INSTRUCTIONS,
   PRESET_IDS,
@@ -26,7 +28,9 @@ import { ARGUS_READ_ONLY, ARGUS_SERVER, createArgusServer } from "../mcp/argus-s
 import { PresetStore } from "../presets.ts";
 import { StanceScorer } from "../stance.ts";
 import { ToolkitStore } from "../toolkit.ts";
+import { Inbox, isWatched } from "./inbox.ts";
 import { AgentLibrary, slugId } from "./library.ts";
+import { Providers } from "./providers.ts";
 import { listRecordings, type SessionSummary } from "./sessions.ts";
 import type { Runtime } from "./types.ts";
 import { type History, rosterOf, Workspace } from "./workspace.ts";
@@ -64,6 +68,9 @@ export const OFF_TASK_TOOLS = [
   "Workflow",
 ];
 
+/** The ones of those that are for working on code: back on in a session that works in a folder of the user's. */
+export const CODING_TOOLS = ["EnterWorktree", "ExitWorktree", "LSP", "Monitor", "NotebookEdit"];
+
 /** Which agents a new session starts with, and which one gets the first message. */
 export interface StartOptions {
   /** library agent ids; the first is the lead. Omitted: one general agent */
@@ -72,12 +79,19 @@ export interface StartOptions {
   roster?: (Omit<AgentProfile, "id"> & { id?: string })[];
   /** which agent gets the first message (by its id in the roster); the first agent by default */
   to?: string;
+  /** a folder for the agents to work in (an existing one, by full path); omitted: the session's own work folder */
+  cwd?: string;
 }
 
 export class SessionManager {
   private sessions = new Map<string, Workspace>();
   private lifecycle = new Set<(ev: ArgusSessionState) => void>();
+  private fleet = new Set<() => void>();
   active: Workspace | null = null;
+  /** sessions started outside Argus, reported by their hooks; watched, never run from here */
+  readonly inbox: Inbox;
+  /** who an agent can run as: Claude, and the ACP providers */
+  readonly providers: Providers;
   readonly library: AgentLibrary;
   /** how integration calls are drawn; shared by every session */
   readonly toolkit: ToolkitStore;
@@ -91,6 +105,8 @@ export class SessionManager {
     this.library = new AgentLibrary(join(cfg.argusHome, "agents.json"));
     this.toolkit = new ToolkitStore(cfg.toolkitFile, cfg.projectToolkit);
     this.presets = new PresetStore(cfg.presetsFile, cfg.projectPresets);
+    this.providers = new Providers(cfg.runtime === "fake" ? null : join(cfg.argusHome, "acp.json"));
+    this.inbox = new Inbox({ dir: cfg.inboxDir, runsDir: cfg.runsDir, onChange: () => this.fleetChanged() });
   }
 
   get runtimeName(): string {
@@ -101,12 +117,27 @@ export class SessionManager {
     return this.sessions.get(id);
   }
 
+  /** The ids of every session open now: the active one and those working in the background. */
+  openIds(): string[] {
+    return [...this.sessions.values()].filter((s) => !s.closed).map((s) => s.id);
+  }
+
   onLifecycle(fn: (ev: ArgusSessionState) => void): () => void {
     this.lifecycle.add(fn);
     return () => this.lifecycle.delete(fn);
   }
 
-  /** Starts a session with its roster and first message. An idle active session is closed; a busy one blocks. */
+  /** Called when any session's summary may have changed: a watched one reported, or one here changed status. */
+  onFleet(fn: () => void): () => void {
+    this.fleet.add(fn);
+    return () => this.fleet.delete(fn);
+  }
+
+  private fleetChanged(): void {
+    for (const fn of this.fleet) fn();
+  }
+
+  /** Starts a session with its roster and first message. An idle active session is closed; a busy one works on. */
   create(
     prompt: string,
     settings: SessionSettings = {},
@@ -124,7 +155,7 @@ export class SessionManager {
     });
 
     const id = this.uniqueId();
-    const ws = this.open(id, roster);
+    const ws = this.open(id, roster, undefined, id, start.cwd);
     const to = start.to && ws.agent(start.to) ? start.to : ws.lead;
     ws.send(prompt, "next", attachments, to);
     console.log(`session ${id} (${roster.map((a) => a.name).join(", ")}): ${prompt}`);
@@ -135,7 +166,7 @@ export class SessionManager {
 
   /** Every recorded session, newest first, with whether it is open now. */
   list(): SessionSummary[] {
-    return listRecordings(this.cfg.runsDir).map((s) => {
+    return listRecordings(this.cfg.runsDir, this.inbox.summaries()).map((s) => {
       const open = this.sessions.get(s.id);
       return open && !open.closed ? { ...s, open: true, status: open.status } : s;
     });
@@ -155,9 +186,9 @@ export class SessionManager {
       }
       return open;
     }
-    const events = this.recording(id);
+    const events = this.ours(id);
     this.takeOver();
-    const ws = this.open(id, rosterOf(events), { events, from: id, fork: false });
+    const ws = this.open(id, rosterOf(events), { events, from: id, fork: false }, id, this.folderOf(events));
     console.log(`session ${id} resumed`);
     return ws;
   }
@@ -167,12 +198,12 @@ export class SessionManager {
     const live = this.sessions.get(id);
     if (live && (live.status === "running" || live.status === "requires_action"))
       throw Object.assign(new Error("That session is still working. Stop it first."), { status: 409 });
-    const events = live ? [...live.events] : this.recording(id);
+    const events = live ? [...live.events] : this.ours(id);
     // a fork runs in its original's work folder: the SDK finds the sessions it forks by folder
     const work = this.list().find((s) => s.id === id)?.work ?? id;
     this.takeOver();
     const next = this.uniqueId();
-    const ws = this.open(next, rosterOf(events), { events, from: id, fork: true, work }, work);
+    const ws = this.open(next, rosterOf(events), { events, from: id, fork: true, work }, work, this.folderOf(events));
     console.log(`session ${next} forked from ${id}`);
     return ws;
   }
@@ -204,6 +235,7 @@ export class SessionManager {
     const folder = all.find((s) => s.id === id)?.work ?? id;
     live?.close();
     this.sessions.delete(id);
+    this.inbox.forget(id);
     if (this.active === live) this.active = null;
     rmSync(file, { force: true });
     // the work folder goes too, unless another session (a fork, or its original) still runs in it
@@ -226,16 +258,53 @@ export class SessionManager {
     return events;
   }
 
-  /** Makes room for a session to become active: an idle one is closed, a busy one refuses. */
+  /** A recording of a session Argus ran. One that was only watched has no agent here to pick up. */
+  private ours(id: string): AgentEvent[] {
+    const events = this.recording(id);
+    if (isWatched(events))
+      throw Object.assign(new Error("That session was started outside Argus, so it can only be watched."), {
+        status: 400,
+      });
+    return events;
+  }
+
+  /** The runtime for an agent that is not Claude. Under the fake runtime every agent replays, whatever it names. */
+  private runtimeFor(profile: AgentProfile): Runtime | undefined {
+    const id = profile.provider;
+    if (!id || id === "claude" || this.cfg.runtime === "fake") return undefined;
+    const runtime = this.providers.runtime(id);
+    if (!runtime)
+      throw Object.assign(
+        new Error(`Argus does not know the provider "${id}". Add its ACP command to ~/.argus/acp.json.`),
+        { status: 400 },
+      );
+    return runtime;
+  }
+
+  /**
+   * Makes room for another session to become the active one. A session that is working, or waiting on an answer,
+   * carries on in the background (the fleet shows it, and it can be reopened); an idle one is closed, since its
+   * agents would only sit there and it can be resumed from its recording.
+   */
   private takeOver(): void {
     const prev = this.active;
-    if (prev && (prev.status === "running" || prev.status === "requires_action"))
-      throw Object.assign(new Error("The current session is still working. Stop it first."), { status: 409 });
-    prev?.close();
+    if (prev && prev.status !== "running" && prev.status !== "requires_action") prev.close();
   }
 
   /** Opens a workspace (new, resumed or forked) with the bridge's options, and makes it active. */
-  private open(id: string, roster: AgentProfile[], history?: History, workOf = id): Workspace {
+  /**
+   * The folder a recorded session worked in, if the user chose one for it. Picking the session up again needs the
+   * folder to still be there.
+   */
+  private folderOf(events: AgentEvent[]): string | undefined {
+    const header = events.find((e) => e.type === "argus" && e.subtype === "header") as { cwd?: string } | undefined;
+    if (!header?.cwd) return undefined;
+    if (!existsSync(header.cwd) || !statSync(header.cwd).isDirectory())
+      throw Object.assign(new Error(`The folder this session worked in is gone: ${header.cwd}`), { status: 409 });
+    return header.cwd;
+  }
+
+  private open(id: string, roster: AgentProfile[], history?: History, workOf = id, folder?: string): Workspace {
     const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName), ...ARGUS_READ_ONLY];
     if (this.cfg.allowCode) allowed.push("Bash(python3:*)");
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
@@ -246,19 +315,27 @@ export class SessionManager {
       {
         // agents share one work folder, so files one makes are there for the others; a fork keeps its original's
         // folder, since its SDK sessions (and the files they refer to) live there
-        cwd: join(this.cfg.runsDir, "work", workOf),
+        // ...unless the user chose a folder of their own; attachments then stay in the session's folder
+        cwd: folder ?? join(this.cfg.runsDir, "work", workOf),
+        ...(folder ? { folder, attachmentsDir: join(this.cfg.runsDir, "work", workOf) } : {}),
         model: this.cfg.model,
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,
-        disallowedTools: OFF_TASK_TOOLS,
-        appendSystemPrompt: [
-          RESEARCH_INSTRUCTIONS,
-          CLAIM_INSTRUCTIONS,
-          VISUAL_INSTRUCTIONS,
-          OBJECT_INSTRUCTIONS,
-          TASK_INSTRUCTIONS,
-          teamPresets(this.presets.presets),
-        ]
+        // a session in a folder of the user's is work on a project: Claude Code's coding tools come back, and the
+        // research brief, with its claims and charts, gives way to a short coding one. The task tools stay, so
+        // the Board still shows what it is doing. Edits and commands still ask first, as the permission mode says.
+        disallowedTools: folder ? OFF_TASK_TOOLS.filter((t) => !CODING_TOOLS.includes(t)) : OFF_TASK_TOOLS,
+        appendSystemPrompt: (folder
+          ? [CODING_INSTRUCTIONS, TASK_INSTRUCTIONS, teamPresets(this.presets.presets)]
+          : [
+              RESEARCH_INSTRUCTIONS,
+              CLAIM_INSTRUCTIONS,
+              VISUAL_INSTRUCTIONS,
+              OBJECT_INSTRUCTIONS,
+              TASK_INSTRUCTIONS,
+              teamPresets(this.presets.presets),
+            ]
+        )
           .filter(Boolean)
           .join("\n\n"),
         // each agent gets its own argus server, wired to its own capabilities
@@ -266,6 +343,7 @@ export class SessionManager {
         toolkit: this.toolkit,
         presets: this.presets,
         maxBusy: this.cfg.maxBusy,
+        runtimeFor: (profile) => this.runtimeFor(profile),
         plugins: [this.cfg.pluginDir],
         claudePath: this.cfg.claudePath,
       },
@@ -299,6 +377,7 @@ export class SessionManager {
   }
 
   closeAll(): void {
+    this.inbox.stop();
     for (const s of this.sessions.values()) s.close();
     this.toolkit.close();
     this.presets.close();
@@ -331,7 +410,9 @@ export class SessionManager {
   }
 
   private announce(ev: ArgusSessionState): void {
-    for (const fn of this.lifecycle) fn(ev);
+    const out = ev.id === this.active?.id ? { ...ev, active: true } : ev;
+    for (const fn of this.lifecycle) fn(out);
+    this.fleetChanged();
   }
 
   /** Second resolution, with a suffix if two sessions start in the same second. */

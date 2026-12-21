@@ -67,6 +67,31 @@ Collaborator agents on one shared canvas, each with a cursor; sub-agents as nest
 - [x] Live consults (`consult_agent`) with deadlock, depth, per-turn, timeout and cancel guards; consult edges on the team canvas
 - [x] Shared notes, file registry with stale-write denial, concurrency cap, per-agent budgets
 
+## Fleet
+
+Every agent from any provider, wherever it was started, on one view: grouped by repo, branch and task, with swarms as trees. Agents Argus starts come through ACP; agents started elsewhere report through hooks. Plan: [plans/fleet.md](plans/fleet.md).
+
+- [x] P1: Claude Code, watched: the hook command and `npm run hooks`, the inbox, identity on sessions, the grouped Fleet view (reached from the Board; not yet home)
+- [x] P2: Codex, Cursor and Antigravity (which replaced Gemini CLI) hook mappings and installers; cards resolved by tool `kind`
+  - [x] Codex and Cursor checked against real sessions (Cursor's mapping corrected to what its CLI really sends)
+  - [ ] Check Antigravity against a real session: its fixture is written from the hook reference
+- [~] P3: start in Argus, any provider
+  - [x] ACP runtime and translator, providers (`~/.argus/acp.json`), "Runs on" on the agent card; checked with a real Cursor agent
+  - [x] More than one hosted session live: a busy session works on in the background when another starts, and is reopened from the Fleet
+  - [x] A session that works in a folder you choose: `cwd` on session start, recorded with repository and branch, picked in the composer; checked with a real Cursor agent in this repository
+  - [x] A coding setup for sessions in a chosen folder: a coding brief and Claude Code's coding tools in place of the research ones; checked with a real Claude agent in this repository
+  - [ ] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, resume
+- [x] P4: tasks and parent links; the fleet canvas with swarm trees (checked with a real Claude Code session that launched another)
+  - [ ] Open a session's full canvas inside the fleet canvas, instead of leaving it
+  - [ ] Parent links for children of Codex and Antigravity sessions
+- [~] P5: other machines and cloud
+  - [x] HTTP ingest: a token-protected listener (`--ingest-port`) and the hook's HTTP mode, with the machine, repository and branch on each line
+  - [ ] Encryption in transit (today: a tunnel or proxy in front), and resending reports that did not get through
+  - [x] A relay the cloud can reach (`packages/relay`, deployed on Railway) that the bridge collects from; checked end to end from this machine
+  - [x] Hooks a cloud sandbox can run: `npm run hooks -- install claude|cursor --project <folder>` writes a plain-JavaScript copy of the hook and the project's hook settings; checked as a sandbox would run it, through the relay
+  - [ ] Check with a real cloud session (needs the relay's address and write token in the cloud environment)
+  - [ ] Cursor's Cloud Agents API, for sessions whose hooks cannot report
+
 ## Deliverables
 
 Every task gets a work product with a visual shape that fills in as the agent works, so the Board reads at a glance instead of as text. The agent composes views in a small grammar (data + intent; core rules pick or check the encoding) plus fixed-look objects; Argus owns every pixel. Plan: [plans/deliverables.md](plans/deliverables.md).

@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!docs/reference", "!fixtures", "!**/dist", "!**/public"]
+    "includes": ["**", "!docs/reference", "!fixtures", "!**/dist", "!**/public", "!.argus"]
   },
   "formatter": {
     "indentStyle": "space",

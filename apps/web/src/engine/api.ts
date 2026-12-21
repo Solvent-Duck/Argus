@@ -7,6 +7,7 @@ import type {
   EffortName,
   PermissionModeName,
   Priority,
+  SessionStatus,
   SessionSummary,
 } from "@argus/core";
 
@@ -56,6 +57,8 @@ export const api = {
     attachments: string[] = [],
     roster?: AgentProfile[],
     agent?: string,
+    /** a folder for the agents to work in, by full path; omitted: the session's own scratch folder */
+    cwd?: string,
   ) =>
     post<{ id: string }>("/api/sessions", {
       prompt,
@@ -63,6 +66,7 @@ export const api = {
       ...(attachments.length ? { attachments } : {}),
       ...(roster?.length ? { roster } : {}),
       ...(agent ? { agent } : {}),
+      ...(cwd ? { cwd } : {}),
     }),
   send: (id: string, text: string, priority: Priority = "next", attachments: string[] = [], agent?: string) =>
     post<{ agent: string } & ({ turn: number } | { queued: string })>(`/api/sessions/${id}/messages`, {
@@ -72,6 +76,15 @@ export const api = {
       ...(agent ? { agent } : {}),
     }),
   // ---------- agents ----------
+  /** Who an agent can run as: Claude, and the ACP agents the bridge knows. */
+  providers: async (): Promise<{ id: string; name: string }[]> => {
+    try {
+      const r = await fetch("/api/providers");
+      return r.ok ? r.json() : [];
+    } catch {
+      return [];
+    }
+  },
   library: async (): Promise<AgentProfile[]> => {
     const r = await fetch("/api/agents");
     return r.ok ? r.json() : [];
@@ -111,8 +124,9 @@ export const api = {
     const r = await fetch("/api/sessions");
     return r.ok ? r.json() : [];
   },
-  resume: (id: string) => post<{ id: string }>(`/api/sessions/${encodeURIComponent(id)}/resume`),
-  fork: (id: string) => post<{ id: string }>(`/api/sessions/${encodeURIComponent(id)}/fork`),
+  resume: (id: string) =>
+    post<{ id: string; status?: SessionStatus }>(`/api/sessions/${encodeURIComponent(id)}/resume`),
+  fork: (id: string) => post<{ id: string; status?: SessionStatus }>(`/api/sessions/${encodeURIComponent(id)}/fork`),
   setMeta: (id: string, meta: { title?: string; tags?: string[] }) =>
     post(`/api/sessions/${encodeURIComponent(id)}/meta`, meta),
   deleteSession: (id: string) => send("DELETE", `/api/sessions/${encodeURIComponent(id)}`),

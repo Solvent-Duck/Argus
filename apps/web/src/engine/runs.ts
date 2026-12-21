@@ -6,13 +6,14 @@ import {
   type ArgusSessionState,
   DEFAULT_AGENT,
   parseJsonl,
+  type SessionSummary,
   syntheticSession,
   upgradeEvent,
 } from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
 import { api } from "./api.ts";
 import { appendLive, goLive, goReplay, load } from "./player.ts";
-import { addRun, type BridgeInfo, get, set } from "./store.ts";
+import { addRun, type BridgeInfo, get, preferredAgentView, set, setView } from "./store.ts";
 
 const local = new Map<string, () => AgentEvent[]>([
   ["new", () => []],
@@ -22,6 +23,8 @@ const local = new Map<string, () => AgentEvent[]>([
 ]);
 
 let started = false;
+/** sessions this page left while they were working: it does not follow them again until they are reopened */
+const left = new Set<string>();
 
 export function initRuns(): void {
   if (started) return; // StrictMode mounts effects twice in development
@@ -49,10 +52,18 @@ export async function selectRun(value: string): Promise<void> {
   }
 }
 
-/** Clears the canvas and chat for a new conversation, ending the open session if it is idle. */
+/**
+ * Clears the canvas and chat for a new conversation. An idle session is ended; one that is working is left to
+ * carry on in the background, where the Fleet shows it and reopens it.
+ */
 export async function newChat(): Promise<void> {
   const s = get().session;
-  if (s && s.status !== "closed") {
+  if (s && (s.status === "running" || s.status === "requires_action")) {
+    left.add(s.id);
+    stream?.close();
+    stream = null;
+    set({ session: null, partial: null });
+  } else if (s && s.status !== "closed") {
     try {
       await api.close(s.id);
     } catch (err) {
@@ -98,7 +109,8 @@ async function connectBridge(): Promise<void> {
     if (!s || s.status === "closed") return;
     try {
       const h = await (await fetch("/api/health")).json();
-      if (h.active?.id === s.id) return;
+      // still open on the bridge, in front or in the background
+      if (h.active?.id === s.id || (Array.isArray(h.open) && h.open.includes(s.id))) return;
       set({ session: { id: s.id, status: "closed" }, partial: null });
       if (!h.active)
         set({ notice: "The bridge restarted. Open Sessions to resume this conversation where it left off." });
@@ -107,15 +119,21 @@ async function connectBridge(): Promise<void> {
     }
   };
   life.onmessage = (m) => {
-    const ev = parse(m.data) as ArgusSessionState | null;
+    const tick = parse(m.data);
+    // some session's summary changed: the fleet reads the list again
+    if (tick?.type === "argus" && tick.subtype === "fleet") return set({ fleetRev: get().fleetRev + 1 });
+    const ev = tick as ArgusSessionState | null;
     if (ev?.type !== "argus" || ev.subtype !== "session") return;
-    if (get().session?.id === ev.id) {
+    const mine = get().session;
+    if (mine?.id === ev.id) {
       set({ session: { id: ev.id, status: ev.state } });
       if (ev.state === "closed") {
         set({ partial: null });
         void refreshRecordings();
       }
-    } else if (ev.state !== "closed") {
+    } else if (ev.active && ev.state !== "closed" && !left.has(ev.id) && (!mine || mine.status === "closed")) {
+      // a page with no session of its own follows the one the bridge last started; one that is on a session
+      // stays there while others work in the background
       set({ session: { id: ev.id, status: ev.state } });
       attach(ev.id);
     }
@@ -124,9 +142,14 @@ async function connectBridge(): Promise<void> {
 
 let stream: EventSource | null = null;
 
-/** Shows a live session on the canvas, replaying what already happened, then following along. */
-function attach(id: string): void {
+/**
+ * Shows a live session on the canvas, replaying what already happened, then following along. `watching` is a
+ * session started outside Argus: followed the same way, but with no session here to send messages to.
+ */
+function attach(id: string, watching = false): void {
   stream?.close();
+  left.delete(id);
+  set(watching ? { watching: id, session: null, partial: null } : { watching: null });
   addRun({ value: "live", label: "Live session" });
   goLive();
   // EventSource resends Last-Event-ID on reconnect, so drops resume without gaps.
@@ -168,6 +191,14 @@ async function refreshRecordings(): Promise<void> {
 
 const isMain = (ev: AgentEvent) => !(ev as { parent_tool_use_id?: unknown }).parent_tool_use_id;
 
+/** Opens a session from the fleet: followed live if it is running somewhere, replayed if it is over. */
+export async function openFleetSession(s: SessionSummary): Promise<void> {
+  if (s.origin === "external") attach(s.id, true);
+  else if (s.open) await reopen(s.id, "resume");
+  else await openRecording(s.id);
+  setView(preferredAgentView());
+}
+
 /** Opens a recorded session read-only, as a replay. */
 export async function openRecording(id: string): Promise<void> {
   const value = `rec:${id}.jsonl`;
@@ -180,7 +211,7 @@ export async function openRecording(id: string): Promise<void> {
 export async function reopen(id: string, how: "resume" | "fork"): Promise<void> {
   try {
     const r = how === "resume" ? await api.resume(id) : await api.fork(id);
-    set({ session: { id: r.id, status: "idle" }, sessionsOpen: false });
+    set({ session: { id: r.id, status: r.status ?? "idle" }, sessionsOpen: false });
     attach(r.id);
   } catch (err) {
     set({ notice: `Could not ${how} that session: ${(err as Error).message}` });

@@ -1,9 +1,9 @@
 // HTTP surface.
 //   GET  /api/health                         runtime info, active session
 //   GET  /api/token                          per-process token required on every POST (same-origin pages only)
-//   GET  /api/events                         SSE: session lifecycle (which session is active, its status)
-//   GET  /api/sessions/:id/events            SSE: one session's events; resumes after Last-Event-ID
-//   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?}   start a session
+//   GET  /api/events                         SSE: session lifecycle (which session is active, its status), fleet ticks
+//   GET  /api/sessions/:id/events            SSE: one session's events (open here, or watched); resumes after Last-Event-ID
+//   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?, cwd?}   start a session
 //   POST /api/sessions/:id/messages          {text, priority?, attachments?}   send a turn
 //   POST /api/sessions/:id/interrupt                             stop the current turn
 //   POST /api/sessions/:id/tasks/:taskId/stop {agent?}           stop a sub-agent or background task
@@ -22,12 +22,14 @@
 //   GET/POST /api/sessions/:id/agents        the roster; add {libraryId} or {profile}
 //   PUT/DELETE /api/sessions/:id/agents/:a   edit or remove an agent; POST …/:a/save saves it to the library
 //   GET/POST /api/agents, PUT/DELETE /api/agents/:id             the agent library
+//   GET  /api/providers                                          who an agent can run as (Claude, and ACP agents)
 //   GET  /*                                                      the built web app
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { extname, join, normalize, sep } from "node:path";
+import { homedir } from "node:os";
+import { extname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, AgentProfile } from "@argus/core";
 import { AttachmentStore } from "./attachments.ts";
@@ -114,6 +116,15 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
   const lifecycleClients = new Set<ServerResponse>();
   sessions.onLifecycle((ev) => {
     for (const c of lifecycleClients) sse(c, ev);
+  });
+  // many sessions reporting at once still mean one reason to read the fleet again: at most one tick a second
+  let fleetTick: ReturnType<typeof setTimeout> | null = null;
+  sessions.onFleet(() => {
+    fleetTick ??= setTimeout(() => {
+      fleetTick = null;
+      for (const c of lifecycleClients) sse(c, { type: "argus", subtype: "fleet" });
+    }, 1000);
+    fleetTick.unref?.();
   });
 
   const sse = (res: ServerResponse, ev: AgentEvent) =>
@@ -211,6 +222,15 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     return out;
   }
 
+  /** A folder for a session to work in: a full path (or one under `~`) to a directory that exists. */
+  function folderFrom(v: unknown): string {
+    if (typeof v !== "string" || !v.trim() || v.length > 1000) throw new HttpError(400, "Give the folder's full path.");
+    const path = normalize(v.trim().replace(/^~(?=$|[/\\])/, homedir()));
+    if (!isAbsolute(path)) throw new HttpError(400, "Give the folder's full path, starting from / or ~.");
+    if (!existsSync(path) || !statSync(path).isDirectory()) throw new HttpError(400, `There is no folder at ${path}.`);
+    return path.length > 1 ? path.replace(/[/\\]+$/, "") : path;
+  }
+
   /** An agent id from a request, or undefined when absent. */
   function agentParam(v: unknown): string | undefined {
     if (v === undefined || v === null || v === "") return undefined;
@@ -277,6 +297,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           stanceModel: cfg.stanceModel,
           permissionMode: cfg.permissionMode,
           active: a ? { id: a.id, state: a.status } : null,
+          open: sessions.openIds(),
         });
       }
       if (req.method === "GET" && path === "/api/token") {
@@ -286,10 +307,11 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
       if (req.method === "GET" && path === "/api/events") {
         openSse(req, res, () => lifecycleClients.delete(res));
         const a = sessions.active;
-        if (a) sse(res, { type: "argus", subtype: "session", id: a.id, state: a.status });
+        if (a) sse(res, { type: "argus", subtype: "session", id: a.id, state: a.status, active: true });
         lifecycleClients.add(res);
         return;
       }
+      if (req.method === "GET" && path === "/api/providers") return json(res, 200, sessions.providers.list());
       if (req.method === "GET" && path === "/api/sessions") return json(res, 200, sessions.list());
       if (req.method === "POST" && path === "/api/sessions") {
         checkWrite(req);
@@ -304,6 +326,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
             ...(agents ? { agents } : {}),
             ...(roster ? { roster } : {}),
             ...(agentParam(body.agent) ? { to: agentParam(body.agent) } : {}),
+            ...(body.cwd === undefined ? {} : { cwd: folderFrom(body.cwd) }),
           },
         );
         return json(res, 200, { id: s.id });
@@ -314,7 +337,9 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           return json(res, 200, await session(id).supportedModels(agentParam(url.searchParams.get("agent"))));
         if (req.method === "GET" && action === "agents") return json(res, 200, session(id).agents());
         if (req.method === "GET" && action === "events") {
-          const s = session(id);
+          // a session open here, or one started elsewhere that is only watched
+          const s = sessions.get(id) ?? sessions.inbox.get(id);
+          if (!s) throw new HttpError(404, "No such session.");
           const after = Number(req.headers["last-event-id"] ?? url.searchParams.get("after") ?? 0) || 0;
           openSse(req, res, () => off());
           for (const ev of s.events) if ((ev.seq ?? 0) > after) sse(res, ev);
@@ -334,7 +359,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
             return json(res, 200, { ok: true });
           }
           const ws = action === "resume" ? sessions.resume(id) : sessions.fork(id);
-          return json(res, 200, { id: ws.id });
+          return json(res, 200, { id: ws.id, status: ws.status });
         }
         if (req.method === "POST") {
           checkWrite(req);

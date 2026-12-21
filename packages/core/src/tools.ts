@@ -5,7 +5,7 @@
 // Resolution order: built-ins, then toolkit entries (written by `/setup`), then the default integration card for MCP
 // tools (including claude.ai connectors), then a plain call card. Nothing is dropped.
 
-import type { Question } from "./events.ts";
+import type { Question, ToolKindHint } from "./events.ts";
 import { basename, clip, domainOf, type Link, parseLinks } from "./text.ts";
 import { entryLinks, findEntry, matchName, renderTemplate, type ToolkitEntry } from "./toolkit.ts";
 
@@ -128,6 +128,10 @@ interface Descriptor {
 
 const todoItems = (v: unknown): TodoItem[] =>
   arr(v).map((x) => ({ text: str(obj(x).content) || str(obj(x).subject), status: str(obj(x).status) }));
+
+const patchText = (i: Input): string => str(i.command) || str(i.patch) || str(i.input);
+const patchFiles = (text: string): string[] =>
+  [...text.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)].map((m) => (m[1] ?? "").trim());
 
 const fileSearch = (r: { text: string; structured: unknown }): ResultInfo => {
   const s = obj(r.structured);
@@ -400,6 +404,26 @@ BUILTINS[SAVE_PRESETS_TOOL] = {
   },
   result: (r) => ({ summary: clip(firstLine(r.text), 90) }),
 };
+// Codex's file edits: one patch in its own format (`*** Update File: path`, then `+` and `-` lines), in `command`
+BUILTINS.apply_patch = {
+  role: "call",
+  kind: "effect",
+  label: (i) => {
+    const files = patchFiles(patchText(i));
+    return files.length === 1 ? `Edit ${basename(files[0])}` : files.length ? `Edit ${files.length} files` : "Patch";
+  },
+  detail: (i) => patchFiles(patchText(i)).join(", "),
+  extra: (i) => {
+    const text = patchText(i);
+    const lines = text.split("\n").filter((l) => !l.startsWith("***"));
+    return {
+      type: "diff",
+      file: patchFiles(text)[0] ?? "",
+      added: lines.filter((l) => l.startsWith("+")).length,
+      removed: lines.filter((l) => l.startsWith("-")).length,
+    };
+  },
+};
 BUILTINS.Task = BUILTINS.Agent as Descriptor;
 BUILTINS.MultiEdit = BUILTINS.Edit as Descriptor;
 BUILTINS.ReadMcpResource = BUILTINS.ReadMcpResourceTool as Descriptor;
@@ -437,7 +461,23 @@ function fromEntry(e: ToolkitEntry, name: string, input: Input): ToolInfo {
   };
 }
 
-export function describeTool(name: string, input: Input, toolkit?: readonly ToolkitEntry[]): ToolInfo {
+/** The card a call the registry does not know gets when its translator said what sort of call it is. */
+const HINT_KIND: Record<ToolKindHint, CallKind> = {
+  read: "compute",
+  search: "compute",
+  fetch: "compute",
+  execute: "compute",
+  edit: "effect",
+  think: "meta",
+  other: "compute",
+};
+
+export function describeTool(
+  name: string,
+  input: Input,
+  toolkit?: readonly ToolkitEntry[],
+  hint?: ToolKindHint,
+): ToolInfo {
   const entry = toolkitEntryFor(name, input, toolkit);
   if (entry) return fromEntry(entry, name, input);
   const d = BUILTINS[name];
@@ -460,7 +500,12 @@ export function describeTool(name: string, input: Input, toolkit?: readonly Tool
       detail: summarizeInput(input),
       server: mcp.server,
     };
-  return { role: "call", kind: "compute", label: humanize(name), detail: summarizeInput(input) };
+  return {
+    role: "call",
+    kind: hint ? HINT_KIND[hint] : "compute",
+    label: humanize(name),
+    detail: summarizeInput(input),
+  };
 }
 
 export function describeResult(

@@ -175,6 +175,8 @@ export function buildContent(
   text: string,
   attachments: StoredAttachment[],
   workDir: string,
+  /** the files are saved outside the agent's working folder, so it is told where by full path */
+  elsewhere = false,
 ): { content: string | Record<string, unknown>[]; refs: AttachmentRef[] } {
   if (!attachments.length) return { content: text, refs: [] };
   const dir = join(workDir, "attachments");
@@ -211,8 +213,10 @@ export function buildContent(
         source: { type: "base64", media_type: "application/pdf", data: readFileSync(a.file).toString("base64") },
       });
   }
-  const list = refs.map((r) => `- ./${r.path} (${r.kind}, ${formatBytes(r.bytes)})`).join("\n");
-  const note = `\n\nThe user attached ${refs.length === 1 ? "a file" : `${refs.length} files`}, saved in your working folder:\n${list}`;
+  const list = refs
+    .map((r) => `- ${elsewhere ? join(workDir, r.path ?? "") : `./${r.path}`} (${r.kind}, ${formatBytes(r.bytes)})`)
+    .join("\n");
+  const note = `\n\nThe user attached ${refs.length === 1 ? "a file" : `${refs.length} files`}, saved ${elsewhere ? "outside your working folder, at" : "in your working folder"}:\n${list}`;
   return { content: [...blocks, { type: "text", text: `${text}${note}` }], refs };
 }
 

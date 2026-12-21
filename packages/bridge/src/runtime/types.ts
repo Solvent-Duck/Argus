@@ -13,6 +13,13 @@ import type { ArgusHooks } from "../mcp/argus-server.ts";
 
 export interface SessionOptions {
   cwd: string;
+  /**
+   * Where files the user attaches are put when that is not `cwd`: a session working in a folder the user chose
+   * keeps them in its own folder, so nothing is added to the user's.
+   */
+  attachmentsDir?: string;
+  /** the Argus session this agent belongs to, so agents it launches can name it as their parent */
+  argusSession?: string;
   model?: string;
   permissionMode: PermissionMode;
   allowedTools: string[];
@@ -85,6 +92,6 @@ export interface ModelChoice {
 }
 
 export interface Runtime {
-  name: "sdk" | "fake";
+  name: "sdk" | "fake" | "acp";
   start(init: RuntimeInit): RuntimeHandle;
 }

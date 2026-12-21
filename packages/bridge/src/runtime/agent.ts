@@ -33,6 +33,8 @@ export class AgentRunner {
   private thread: string | null = null;
   private resultListeners = new Set<(thread: string | null, result: AgentEvent) => void>();
   private cwd: string;
+  /** where attached files go, when not the working folder */
+  private filesDir: string | undefined;
   private queued = 0;
 
   /** sends an event to open pages without recording it (the answer as it types) */
@@ -50,6 +52,7 @@ export class AgentRunner {
     this.sink = sink;
     this.live = live;
     this.cwd = options.cwd;
+    this.filesDir = options.attachmentsDir;
     // a resumed agent carries on numbering its turns, controls and queued messages
     this.turns = history.turns;
     this.queued = history.queued;
@@ -164,7 +167,7 @@ export class AgentRunner {
   ): number {
     const turn = ++this.turns;
     this.thread = thread ?? null;
-    const { content, refs } = buildContent(text, attachments, this.cwd);
+    const { content, refs } = buildContent(text, attachments, this.filesDir ?? this.cwd, !!this.filesDir);
     this.emit({
       type: "argus",
       subtype: "turn",

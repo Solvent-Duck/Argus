@@ -54,7 +54,9 @@ export function SessionList() {
           Close
         </button>
       </div>
-      {busy && <p className="sessions-note">The current session is working. Stop it to resume or fork another.</p>}
+      {busy && (
+        <p className="sessions-note">The current session keeps working in the background if you open another.</p>
+      )}
       {list === null ? (
         <p className="sessions-note">Loading…</p>
       ) : !shown.length ? (
@@ -166,7 +168,7 @@ function SessionRow({
             <button
               type="button"
               className="primary"
-              disabled={working || busy || (current && s.open)}
+              disabled={working || (current && s.open)}
               onClick={() => void act(() => reopen(s.id, "resume"), "resume it")}
               title={
                 s.resumable ? "Pick it up where it left off" : "Start its agents again with the conversation so far"
@@ -176,7 +178,7 @@ function SessionRow({
             </button>
             <button
               type="button"
-              disabled={working || busy}
+              disabled={working}
               onClick={() => void act(() => reopen(s.id, "fork"), "fork it")}
               title="Start a new session from this one, leaving it as it is"
             >
