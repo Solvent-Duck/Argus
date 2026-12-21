@@ -69,17 +69,43 @@ describe("AgentSession on the fake runtime", () => {
     s.close();
   });
 
-  it("refuses a second session while the first is busy", async () => {
+  it("starts a second session while the first is busy, and leaves the first working", async () => {
     const mgr = new SessionManager(testConfig(tmpRuns()), fakeRuntime(QUESTION_SCENARIO, { speed: 1000 }));
+    const life: { id: string; state: string; active?: boolean }[] = [];
+    mgr.onLifecycle((ev) => life.push(ev));
     const a = mgr.create("one");
     await waitFor(() => a.status === "requires_action");
-    expect(() => mgr.create("two")).toThrow(/still working/);
-    await a.interrupt();
-    await waitFor(() => a.status === "idle");
     const b = mgr.create("two");
-    expect(a.status).toBe("closed");
+    await waitFor(() => b.status === "requires_action");
+    // both are live; the newer one is the one a page with no session follows
+    expect(a.status).toBe("requires_action");
     expect(mgr.active).toBe(b);
-    b.close();
+    expect(
+      mgr
+        .list()
+        .filter((s) => s.open)
+        .map((s) => s.status),
+    ).toEqual(["requires_action", "requires_action"]);
+    expect(life.filter((e) => e.id === a.id && e.state === "requires_action").at(-1)?.active).toBe(true);
+    expect(life.filter((e) => e.id === b.id).every((e) => e.active)).toBe(true);
+
+    // the first carries on in the background: answering it ends its turn, reported without the active mark
+    const req = a.events.find((e) => e.type === "argus" && e.subtype === "control_request") as { id: string };
+    a.respond(req.id, { kind: "question", answers: { "Which color?": "Blue" } });
+    await waitFor(() => a.status === "idle");
+    expect(life.filter((e) => e.id === a.id).at(-1)).toMatchObject({ state: "idle" });
+    expect(life.filter((e) => e.id === a.id).at(-1)?.active).toBeUndefined();
+
+    // reopening it makes it the active one again, and the other, still waiting, is left alone
+    expect(mgr.resume(a.id)).toBe(a);
+    expect(mgr.active).toBe(a);
+    expect(b.status).toBe("requires_action");
+
+    // an idle active session still makes way for a new one
+    const c = mgr.create("three");
+    expect(a.status).toBe("closed");
+    expect(mgr.active).toBe(c);
+    mgr.closeAll();
   });
 });
 

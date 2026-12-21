@@ -287,6 +287,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           stanceModel: cfg.stanceModel,
           permissionMode: cfg.permissionMode,
           active: a ? { id: a.id, state: a.status } : null,
+          open: sessions.openIds(),
         });
       }
       if (req.method === "GET" && path === "/api/token") {
@@ -296,7 +297,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
       if (req.method === "GET" && path === "/api/events") {
         openSse(req, res, () => lifecycleClients.delete(res));
         const a = sessions.active;
-        if (a) sse(res, { type: "argus", subtype: "session", id: a.id, state: a.status });
+        if (a) sse(res, { type: "argus", subtype: "session", id: a.id, state: a.status, active: true });
         lifecycleClients.add(res);
         return;
       }
@@ -347,7 +348,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
             return json(res, 200, { ok: true });
           }
           const ws = action === "resume" ? sessions.resume(id) : sessions.fork(id);
-          return json(res, 200, { id: ws.id });
+          return json(res, 200, { id: ws.id, status: ws.status });
         }
         if (req.method === "POST") {
           checkWrite(req);

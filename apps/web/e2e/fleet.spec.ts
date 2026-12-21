@@ -91,3 +91,37 @@ test("sessions from different providers share one fleet, and their calls read th
   await expect(page.locator(".chatmeta")).toContainText("watching");
   await expect(page.locator(".msg-user").first()).toContainText(`Codex task ${stamp}`);
 });
+
+test("a second session starts while the first waits on you, and the first is reopened from the fleet", async ({
+  page,
+}) => {
+  const stamp = Date.now().toString(36);
+  const ask = async (text: string) => {
+    await page.getByLabel("Question").fill(text);
+    await page.getByRole("button", { name: "Ask" }).click();
+    await expect(page.locator(".msg-user").first()).toContainText(text);
+    await expect(page.locator(".control.question.pending")).toBeVisible({ timeout: 15_000 });
+  };
+  await page.goto("/#canvas");
+  await ask(`First forecast ${stamp}?`);
+
+  // leave it waiting and start another: the first is not closed, and no longer blocks
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.locator(".control.question.pending")).toHaveCount(0);
+  await ask(`Second forecast ${stamp}?`);
+
+  // both are on the fleet, each waiting on an answer
+  await page.getByRole("button", { name: /Board/ }).click();
+  await page.getByRole("button", { name: "Fleet" }).click();
+  const first = page.locator(".fleet-tile", { hasText: `First forecast ${stamp}` });
+  await expect(first).toHaveClass(/input/, { timeout: 10_000 });
+  await expect(page.locator(".fleet-tile", { hasText: `Second forecast ${stamp}` })).toHaveClass(/input/);
+
+  // reopening the first brings back its question, and answering it lets it finish
+  await first.click();
+  await expect(page.locator(".msg-user").first()).toContainText(`First forecast ${stamp}`);
+  const card = page.locator(".control.question.pending");
+  await card.getByRole("button", { name: /Bear/ }).click();
+  await card.getByRole("button", { name: "Answer" }).click();
+  await expect(page.locator(".msg-answer").first()).toContainText("2027", { timeout: 15_000 });
+});

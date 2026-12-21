@@ -1,4 +1,5 @@
-// Owns live sessions (workspaces of agents) and the agent library. One session is "active": the one the UI follows.
+// Owns live sessions (workspaces of agents) and the agent library. Any number can be working at once. One is
+// "active": the one last started or reopened, which a page with no session of its own follows.
 
 import { appendFileSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -110,6 +111,11 @@ export class SessionManager {
     return this.sessions.get(id);
   }
 
+  /** The ids of every session open now: the active one and those working in the background. */
+  openIds(): string[] {
+    return [...this.sessions.values()].filter((s) => !s.closed).map((s) => s.id);
+  }
+
   onLifecycle(fn: (ev: ArgusSessionState) => void): () => void {
     this.lifecycle.add(fn);
     return () => this.lifecycle.delete(fn);
@@ -125,7 +131,7 @@ export class SessionManager {
     for (const fn of this.fleet) fn();
   }
 
-  /** Starts a session with its roster and first message. An idle active session is closed; a busy one blocks. */
+  /** Starts a session with its roster and first message. An idle active session is closed; a busy one works on. */
   create(
     prompt: string,
     settings: SessionSettings = {},
@@ -269,12 +275,14 @@ export class SessionManager {
     return runtime;
   }
 
-  /** Makes room for a session to become active: an idle one is closed, a busy one refuses. */
+  /**
+   * Makes room for another session to become the active one. A session that is working, or waiting on an answer,
+   * carries on in the background (the fleet shows it, and it can be reopened); an idle one is closed, since its
+   * agents would only sit there and it can be resumed from its recording.
+   */
   private takeOver(): void {
     const prev = this.active;
-    if (prev && (prev.status === "running" || prev.status === "requires_action"))
-      throw Object.assign(new Error("The current session is still working. Stop it first."), { status: 409 });
-    prev?.close();
+    if (prev && prev.status !== "running" && prev.status !== "requires_action") prev.close();
   }
 
   /** Opens a workspace (new, resumed or forked) with the bridge's options, and makes it active. */
@@ -376,7 +384,8 @@ export class SessionManager {
   }
 
   private announce(ev: ArgusSessionState): void {
-    for (const fn of this.lifecycle) fn(ev);
+    const out = ev.id === this.active?.id ? { ...ev, active: true } : ev;
+    for (const fn of this.lifecycle) fn(out);
     this.fleetChanged();
   }
 

@@ -7,6 +7,7 @@ import type {
   EffortName,
   PermissionModeName,
   Priority,
+  SessionStatus,
   SessionSummary,
 } from "@argus/core";
 
@@ -120,8 +121,9 @@ export const api = {
     const r = await fetch("/api/sessions");
     return r.ok ? r.json() : [];
   },
-  resume: (id: string) => post<{ id: string }>(`/api/sessions/${encodeURIComponent(id)}/resume`),
-  fork: (id: string) => post<{ id: string }>(`/api/sessions/${encodeURIComponent(id)}/fork`),
+  resume: (id: string) =>
+    post<{ id: string; status?: SessionStatus }>(`/api/sessions/${encodeURIComponent(id)}/resume`),
+  fork: (id: string) => post<{ id: string; status?: SessionStatus }>(`/api/sessions/${encodeURIComponent(id)}/fork`),
   setMeta: (id: string, meta: { title?: string; tags?: string[] }) =>
     post(`/api/sessions/${encodeURIComponent(id)}/meta`, meta),
   deleteSession: (id: string) => send("DELETE", `/api/sessions/${encodeURIComponent(id)}`),

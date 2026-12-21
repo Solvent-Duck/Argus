@@ -126,6 +126,11 @@ export interface ArgusSessionState extends Stamped {
   id: string;
   state: SessionStatus;
   error?: string;
+  /**
+   * On the bridge's lifecycle stream only: this is the session the bridge last started or reopened, the one a page
+   * with no session of its own should follow. Other sessions keep running in the background and report without it.
+   */
+  active?: boolean;
 }
 
 /** Things the agent is blocked on until the user answers. */

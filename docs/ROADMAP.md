@@ -77,7 +77,7 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [ ] Check Antigravity against a real session: its fixture is written from the hook reference
 - [~] P3: start in Argus, any provider
   - [x] ACP runtime and translator, providers (`~/.argus/acp.json`), "Runs on" on the agent card; checked with a real Cursor agent
-  - [ ] More than one hosted session live
+  - [x] More than one hosted session live: a busy session works on in the background when another starts, and is reopened from the Fleet
   - [ ] A session that works in a folder you choose (ACP agents start in the session's own work folder)
   - [ ] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, resume
 - [ ] P4: tasks and parent links; the fleet canvas with swarm trees

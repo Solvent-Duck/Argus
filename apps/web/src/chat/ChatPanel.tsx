@@ -266,8 +266,17 @@ export function ChatPanel() {
                 Sessions
               </button>
             )}
-            {bridge && !(live && busy) && runId !== "new" && (
-              <button type="button" className="linkbtn" onClick={() => void newChat()}>
+            {bridge && runId !== "new" && (
+              <button
+                type="button"
+                className="linkbtn"
+                onClick={() => void newChat()}
+                title={
+                  live && busy
+                    ? "Start another conversation. This one keeps working; the Fleet shows it."
+                    : "Start another conversation"
+                }
+              >
                 New chat
               </button>
             )}
