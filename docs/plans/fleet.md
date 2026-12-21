@@ -1,0 +1,114 @@
+# Plan: fleet (every agent, from any provider, wherever it was started)
+
+Today Argus shows the agents it starts itself, in one session at a time, and those agents are Claude. The fleet plan makes it the place to watch a whole software factory: many sessions at once, from Claude Code, Codex, Gemini CLI and Cursor, whether they were launched in Argus or in a terminal, grouped by repo, branch and task, with swarms drawn as trees.
+
+Builds on [multiplayer.md](multiplayer.md) (roster, territories, Board, cursors) and [agent-sdk.md](agent-sdk.md) (the `Runtime` seam, sessions, sub-agent frames).
+
+## Starting point (as of 2026-12-21)
+
+| Piece | Where | State |
+|---|---|---|
+| Several agents in one workspace, team canvas, Board by attention, sub-agent frames, cursors | `core/team.ts`, `core/board.ts`, `scene.ts` | Done |
+| `Runtime` seam between a session and what produces its events | `bridge/runtime/types.ts` | Done, but `"sdk" \| "fake"` only and typed on the Claude Agent SDK |
+| Wire format | `core/events.ts` | Claude Agent SDK messages verbatim plus `argus/*` events |
+| Cards chosen by tool | `core/tools.ts` | Keyed on Claude Code's tool names |
+| Live sessions | `bridge/runtime/manager.ts` | One active session; at most 4 busy agents |
+| Team layout | `core/team.ts` | One flat row of territories, every one at full detail |
+| Repo, branch, task, or which agent spawned which | | Not in the state at all |
+| Agent defaults | `bridge/runtime/sdk.ts` | Researchers: coding and admin tools off (`OFF_TASK_TOOLS`) |
+
+## Two ways an agent reaches Argus
+
+| | Started in Argus | Started anywhere else |
+|---|---|---|
+| Mechanism | **ACP** (Agent Client Protocol): the bridge launches the agent and speaks JSON-RPC over stdio | **Hooks**: the provider runs `argus hook` on session start, tool calls and stop |
+| Provider support | Gemini CLI and Cursor CLI (`agent acp`) natively; Claude Code and Codex through adapters | Claude Code, Codex, Gemini CLI and Cursor all have command hooks |
+| What Argus gets | Everything, with control: prompts, permission requests, stop | Watch-only: prompts, tool calls and results, status, working folder |
+| Per-provider work | The command that starts it | A mapping table from its hook events to Argus events |
+
+Both paths end in the same place: protocol v2 events in a recording, so the adapter, scene, Board and replay work unchanged. The Claude Agent SDK runtime stays as it is.
+
+## Decisions
+
+| | Choice |
+|---|---|
+| Neutral format | Protocol v2 stays the one format. Other providers are translated into it; `state.ts` is not rewritten. A v2 `tool_use` gains an optional `kind` hint (`read`, `edit`, `execute`, `search`, `fetch`, `think`, `other`) that the tool registry uses when it doesn't know the name. ACP tool calls carry this kind already; hook mappings set it per tool. |
+| Hook transport | A file inbox, not HTTP. `argus hook <provider>` appends one line per event to `~/.argus/inbox/<provider>.jsonl` and exits 0. The bridge tails the inbox. No token, nothing to block the agent, and events written while the bridge is down are read when it starts. HTTP ingest comes later, for agents on other machines. |
+| Hook payloads | The hook command does no translation: it wraps the provider's own payload with the provider name, a timestamp and `ARGUS_TASK` / `ARGUS_PARENT` from its environment. Mapping happens in core (`ingest/<provider>.ts`), pure and tested against recorded payloads, so a provider's change is fixed without reinstalling hooks. |
+| Sessions | Each external session is its own recording in the runs folder, like an Argus session, with `runtime: "hook"`. External sessions are passive (no runtime, no input queue), so any number can be live. The one-active-session rule keeps applying to sessions Argus hosts until phase 3. |
+| Identity | The header gains `provider`, `origin` (`argus` or `external`), `cwd`, `repo`, `branch`, `task` and `parent`. `repo` is the git common dir of `cwd`, so worktrees of one repo group together; `branch` is read when the session is first seen and again at each stop. |
+| Scale | The fleet is drawn from summaries, not timelines. `SessionSummary` gains the identity fields, status, the cursor verb and attention; the bridge keeps them current and streams changes on `/api/events`. The web loads a session's events only when it is opened. |
+| Fleet view | A new home above the Board. Phase 1 is a grouped Board: repo, then branch, then one tile per session, ordered by attention. Phase 4 puts the same groups on the canvas as nested frames with swarms as trees, and an opened tile becomes its territory. Renderers still consume `Scene`. |
+| Swarm trees | An edge from `parent` to child. Inside one provider it comes from that provider's sub-agent events; across launches it comes from `ARGUS_PARENT`; for agents Argus starts, the workspace sets it. |
+| Control of external sessions | None. Argus cannot type into another terminal. Hooks can refuse a tool call, so approval gates are possible later and are not in this plan. |
+| Coding agents | Fleet sessions are coding runs, so they draw with the act lane leading (commands, edits with diff stats, tests). Hosted agents keep the research defaults unless a profile turns coding tools on. |
+
+## Protocol (`packages/core/src/events.ts`)
+
+All additive; `upgradeEvent` keeps older recordings readable.
+
+- `argus/header`: add `provider`, `origin`, `cwd`, `repo`, `branch`, `task`, `parent`. `runtime` gains `"hook"` and `"acp"`.
+- `argus/meta`: add `branch`, so a branch change mid-session is recorded.
+- `ToolUseBlock`: add optional `kind`.
+- `SessionSummary`: add the identity fields, `verb` and `attention`.
+
+## Core (`packages/core`)
+
+- **`ingest/`**: one module per provider, `(payload) => AgentEvent[]`. A session start becomes a header and `system/init`; a prompt becomes `argus/turn`; a tool call and its result become `assistant` and `user` messages with `tool_use` and `tool_result` blocks; a stop becomes `argus/session` idle. Each has a table from the provider's tool names to a `kind` and, where one exists, the Claude tool it draws like.
+- **`tools.ts`**: after built-ins and the toolkit, resolve by `kind` before falling back to the plain card.
+- **`fleet.ts`**: `buildFleet(summaries)` groups sessions into repo → branch → task and orders each group by attention, as `buildBoard` does for agents. Phase 4 adds `FleetSceneBuilder`, which lays the groups out as frames and reuses `TeamSceneBuilder` for opened sessions.
+
+## Bridge (`packages/bridge`)
+
+- **`argus hook`** (`src/hook.ts`, a `bin`): read stdin, append one line, exit 0. It must never fail or slow the agent.
+- **`argus hooks install <provider>`**: writes the provider's hook config (Claude Code `settings.json`, Codex `hooks.json`, Gemini CLI `settings.json`, Cursor `hooks.json`), showing the change first. `uninstall` removes it.
+- **Inbox** (`runtime/inbox.ts`): tails the inbox files, maps each line through core, and appends to that session's recording with `_t` and `seq`. A session with no event for a while is marked idle; a stop event closes its turn.
+- **Sessions**: `GET /api/sessions` and `/api/events` carry external sessions with the new summary fields.
+- **ACP runtime** (`runtime/acp.ts`, phase 3): implements `Runtime` by spawning the agent's ACP command. `session/update` notifications become v2 events; `session/request_permission` becomes a `control_request`. `RuntimeInit` and `SessionOptions` lose their Claude SDK types first. `AgentProfile` gains `provider` and `command`.
+
+## Web (`apps/web`)
+
+- **Fleet** (`fleet/`): the grouped Board, with a provider mark, branch and status on each tile and a count of sessions waiting. Opening a tile loads its recording into the existing canvas, read-only, following live.
+- **Filters**: by provider, repo, branch, task and status.
+- **Fleet canvas** (phase 4): groups as frames, parent edges, level of detail so a closed session is a tile and a far-away group is a labelled block.
+
+## Phases
+
+1. **Claude Code, watched.** Done 2026-12-21: `hook.ts` and `npm run hooks -- install|uninstall|show claude`, the inbox (`runtime/inbox.ts`), `ingest/claude.ts`, header and summary fields, the grouped Fleet view, e2e through the inbox. Differences from the plan: the Fleet is reached from the Board rather than replacing it as home; the inbox file is per provider and day, deleted once a finished day is read; the hook fixture is written from Claude Code's hook reference, not recorded, so the first real session is still to be checked against it.
+2. **Codex, Cursor, Gemini CLI.** One ingest module and one hook config each, plus `kind` resolution in the tool registry. Done when all four appear in one fleet with cards that read the same.
+3. **Start in Argus, any provider.** Neutral `Runtime` types, the ACP runtime, provider on the agent card, more than one hosted session live.
+4. **Tasks and trees.** `ARGUS_TASK` / `ARGUS_PARENT`, parent edges, the fleet canvas.
+5. **Other machines and cloud.** HTTP ingest with a token and a hosted bridge; Cursor's Cloud Agents API. Codex cloud and Claude Code on the web only if they expose sessions.
+
+Phases 1 and 2 are core and bridge plus one new web view; phase 3 touches the runtime seam only, so it can run beside them.
+
+## Tests
+
+- **Fixtures**: recorded hook payloads per provider in `fixtures/hooks/<provider>.jsonl`, scrubbed with `scripts/scrub-recording.ts`.
+- **Core**: each ingest module against its fixture (events, kinds, turn boundaries); `buildFleet` grouping and order; older recordings still load.
+- **Bridge**: the inbox picking up lines written before it started, two sessions interleaved in one file, a truncated last line.
+- **E2E** (`--fake`): the fleet with sessions from two providers, filter, open one, back.
+- **Perf**: 70 summaries on the Fleet board; `syntheticSession` extended for the fleet canvas in phase 4.
+
+Nothing in tests starts a real agent or a real hook.
+
+## Not doing
+
+- Launching or steering agents from other providers before phase 3, and steering external sessions at all.
+- A neutral rewrite of `state.ts`, a database, auth or hosted mode before phase 5, a WebGL renderer.
+- OpenTelemetry ingest: support is uneven across the four and the GenAI conventions are still in development.
+- Reading Claude Code's transcript files for the text between tool calls. Hooks give tool calls and prompts; add this if the gaps matter.
+
+## Risks
+
+- **Hook payloads differ and change.** Mitigation: raw payloads in the inbox, mapping in core with fixtures, unknown events kept and ignored.
+- **Hooks give less than the SDK.** No thinking, no token usage per call, and answers only where the provider's stop event carries them. Tiles say what a session is doing; costs may be missing.
+- **ACP adapters lag their agents.** Mitigation: the Claude SDK runtime stays for Claude; ACP is the path for the rest.
+- **Seventy live sessions.** Mitigation: summaries for the fleet, events loaded on open, the existing culling and level of detail.
+
+## Open questions
+
+- Gemini: the CLI, Antigravity, or both? Only Antigravity is on the development machine, and it is not known to have hooks.
+- What launches the swarms? It decides whether `ARGUS_TASK` / `ARGUS_PARENT` is enough or an orchestrator needs its own ingest.
+- Where does a hosted bridge run for phase 5, and who can see it?
+- Should a task be a first-class thing (a title, a goal, a status) or only a label on sessions?

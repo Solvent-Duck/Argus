@@ -36,6 +36,7 @@ export const PROTOCOL_VERSION = 2;
 export type Priority = "now" | "next" | "later";
 export type PermissionModeName = "default" | "acceptEdits" | "plan" | "auto" | "dontAsk" | "bypassPermissions";
 export type SessionStatus = "starting" | "running" | "idle" | "requires_action" | "closed";
+export type SessionOrigin = "argus" | "external";
 
 /** image and pdf go to the model as content blocks; text and file are read by the agent from its work folder */
 export type AttachmentKind = "image" | "pdf" | "text" | "file";
@@ -58,7 +59,19 @@ export interface ArgusHeader extends Stamped {
   version: number;
   session: string;
   created: string;
+  /** what produced the events: `sdk`, `fake`, or `hook` for a session started outside Argus and reported by hooks */
   runtime?: string;
+  /** whose agent it is (`claude`, `codex`, ...); absent in recordings from before the fleet, which are Claude */
+  provider?: string;
+  /** `external`: started outside Argus and only watched; absent or `argus`: started here */
+  origin?: SessionOrigin;
+  /** where the agent runs, the repository that folder belongs to (worktrees share their main checkout's), and its branch */
+  cwd?: string;
+  repo?: string;
+  branch?: string;
+  /** the task it works on and the session that spawned it, from `ARGUS_TASK` and `ARGUS_PARENT` */
+  task?: string;
+  parent?: string;
 }
 /** A user turn. Emitted by the bridge when it hands the message to the agent. */
 export interface ArgusTurn extends Stamped {
@@ -263,12 +276,14 @@ export interface ArgusConsultReply extends Stamped {
  * A model call's final output token count. The SDK only reports it in its partial-message stream, which the
  * bridge does not record; this is the one number it keeps from it. `message` is the assistant message id.
  */
-/** A session's name and tags, set from the session list. The latest one wins. */
+/** A session's name and tags, set from the session list, and its branch. The latest of each wins. */
 export interface ArgusMeta extends Stamped {
   type: "argus";
   subtype: "meta";
   title?: string;
   tags?: string[];
+  /** the branch the session's folder is on now, recorded when it changes */
+  branch?: string;
 }
 /**
  * The answer as it is being typed: the text so far of the model call that is streaming. Sent live only, never
@@ -291,6 +306,15 @@ export interface ArgusResumed extends Stamped {
   fork: boolean;
   /** a fork's work folder (its original's), so the SDK can find the sessions it forked */
   work?: string;
+}
+
+/**
+ * Some session's summary changed (a watched session reported, or a session here changed status): the fleet should
+ * be read again. Sent live on the lifecycle stream only, never recorded.
+ */
+export interface ArgusFleet extends Stamped {
+  type: "argus";
+  subtype: "fleet";
 }
 
 export interface ArgusUsage extends Stamped {
@@ -331,7 +355,17 @@ export interface SessionSummary {
   work: string;
   runtime?: string;
   open?: boolean;
+  /** an open Argus session's status, or the last one a watched session reported */
   status?: SessionStatus;
+  provider?: string;
+  origin?: SessionOrigin;
+  cwd?: string;
+  repo?: string;
+  branch?: string;
+  task?: string;
+  parent?: string;
+  /** what it was last doing ("Running npm test"), while it works */
+  verb?: string;
 }
 
 /** The agent single-agent recordings belong to. */
@@ -367,7 +401,8 @@ export type ArgusEvent =
   | ArgusToolkit
   | ArgusMeta
   | ArgusPartial
-  | ArgusResumed;
+  | ArgusResumed
+  | ArgusFleet;
 
 // ---------- SDK messages (the subset the adapter reads; everything else passes through as OtherEvent) ----------
 

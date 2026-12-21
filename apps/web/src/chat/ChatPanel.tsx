@@ -169,6 +169,7 @@ export function ChatPanel() {
   const bridge = useApp((s) => s.bridge);
   const runId = useApp((s) => s.runId);
   const session = useApp((s) => s.session);
+  const watching = useApp((s) => s.watching);
   const highlight = useApp((s) => s.highlight);
   const notice = useApp((s) => s.notice);
   const partial = useApp((s) => s.partial);
@@ -248,11 +249,13 @@ export function ChatPanel() {
           <span className="chatmeta">
             {!bridge
               ? "recorded run"
-              : live
-                ? STATUS_LABEL[session.status]
-                : bridge.runtime === "fake"
-                  ? "fake runtime"
-                  : "local bridge"}
+              : watching && mode === "live"
+                ? "watching, started outside Argus"
+                : live
+                  ? STATUS_LABEL[session.status]
+                  : bridge.runtime === "fake"
+                    ? "fake runtime"
+                    : "local bridge"}
             {bridge && (
               <button
                 type="button"

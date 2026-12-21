@@ -57,6 +57,7 @@ export function Composer() {
   const mode = useApp((s) => s.mode);
   const bridge = useApp((s) => s.bridge);
   const session = useApp((s) => s.session);
+  const watching = useApp((s) => s.watching && s.mode === "live");
   const [q, setQ] = useState("");
   const [sending, setSending] = useState(false);
   const agent = useApp((s) => s.agent);
@@ -323,13 +324,15 @@ export function Composer() {
           placeholder={
             !bridge
               ? "Start the local bridge to ask your own question"
-              : busy
-                ? `Queue a follow-up for ${me?.name ?? "Claude"}, or ⌘↵ to send it now`
-                : roster.length > 1
-                  ? `Message ${me?.name ?? "Claude"}, or @ to pick another agent`
-                  : live
-                    ? `Reply to ${me?.name ?? "Claude"}`
-                    : `Ask ${me?.name ?? "Claude"} anything`
+              : watching
+                ? "This session can only be watched. A message here starts a new one in Argus"
+                : busy
+                  ? `Queue a follow-up for ${me?.name ?? "Claude"}, or ⌘↵ to send it now`
+                  : roster.length > 1
+                    ? `Message ${me?.name ?? "Claude"}, or @ to pick another agent`
+                    : live
+                      ? `Reply to ${me?.name ?? "Claude"}`
+                      : `Ask ${me?.name ?? "Claude"} anything`
           }
           disabled={!canType}
           aria-label="Question"

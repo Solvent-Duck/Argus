@@ -9,8 +9,10 @@ export type Theme = "system" | "light" | "dark";
 /**
  * "board" is home: every agent at once, as widgets, each opening into its own work. The rest are ways to look at
  * that work: "canvas" one agent's whole run; "team" every agent's on one canvas; "glance" one agent a step at a time.
+ * "fleet" is every session at once, whoever started it, by repository and branch; a session opens from it into the
+ * same views.
  */
-export type View = "board" | AgentView;
+export type View = "board" | "fleet" | AgentView;
 export type AgentView = "canvas" | "team" | "glance";
 
 export interface RunOption {
@@ -79,6 +81,10 @@ export interface AppState {
   followAgent: string | null;
   solo: string | null;
   hidden: ReadonlySet<string>;
+  /** bumps when the bridge says some session's summary changed, so the fleet reads the list again */
+  fleetRev: number;
+  /** a session started outside Argus that the page is following, read-only */
+  watching: string | null;
 }
 
 const storedTheme = (): Theme => {
@@ -123,6 +129,8 @@ export const useApp = create<AppState>(() => ({
   followAgent: null,
   solo: null,
   hidden: new Set(),
+  fleetRev: 0,
+  watching: null,
 }));
 
 export const set = useApp.setState;
@@ -134,7 +142,7 @@ function isAgentView(v: unknown): v is AgentView {
 /** Home (the Board), unless the address names a way of looking at an agent's work (`#canvas`, `#glance`, `#team`). */
 function viewFromUrl(): View {
   const hash = typeof location === "object" ? location.hash.slice(1) : "";
-  return isAgentView(hash) ? hash : "board";
+  return isAgentView(hash) || hash === "fleet" ? hash : "board";
 }
 
 /** How you last looked at an agent's work, or Glance on small and touch screens. */
@@ -168,6 +176,8 @@ export function setView(view: View): void {
   const url = view === "board" ? location.pathname + location.search : `#${view}`;
   if (view === "board" && history.state?.argusFromBoard) history.back();
   else if (from === "board") history.pushState({ argusFromBoard: true }, "", url);
+  // leaving the fleet for a session's work is a step too, so Back returns to the fleet
+  else if (from === "fleet") history.pushState({}, "", url);
   else history.replaceState(history.state, "", url);
 }
 

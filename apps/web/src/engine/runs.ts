@@ -6,13 +6,14 @@ import {
   type ArgusSessionState,
   DEFAULT_AGENT,
   parseJsonl,
+  type SessionSummary,
   syntheticSession,
   upgradeEvent,
 } from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
 import { api } from "./api.ts";
 import { appendLive, goLive, goReplay, load } from "./player.ts";
-import { addRun, type BridgeInfo, get, set } from "./store.ts";
+import { addRun, type BridgeInfo, get, preferredAgentView, set, setView } from "./store.ts";
 
 const local = new Map<string, () => AgentEvent[]>([
   ["new", () => []],
@@ -107,7 +108,10 @@ async function connectBridge(): Promise<void> {
     }
   };
   life.onmessage = (m) => {
-    const ev = parse(m.data) as ArgusSessionState | null;
+    const tick = parse(m.data);
+    // some session's summary changed: the fleet reads the list again
+    if (tick?.type === "argus" && tick.subtype === "fleet") return set({ fleetRev: get().fleetRev + 1 });
+    const ev = tick as ArgusSessionState | null;
     if (ev?.type !== "argus" || ev.subtype !== "session") return;
     if (get().session?.id === ev.id) {
       set({ session: { id: ev.id, status: ev.state } });
@@ -124,9 +128,13 @@ async function connectBridge(): Promise<void> {
 
 let stream: EventSource | null = null;
 
-/** Shows a live session on the canvas, replaying what already happened, then following along. */
-function attach(id: string): void {
+/**
+ * Shows a live session on the canvas, replaying what already happened, then following along. `watching` is a
+ * session started outside Argus: followed the same way, but with no session here to send messages to.
+ */
+function attach(id: string, watching = false): void {
   stream?.close();
+  set(watching ? { watching: id, session: null, partial: null } : { watching: null });
   addRun({ value: "live", label: "Live session" });
   goLive();
   // EventSource resends Last-Event-ID on reconnect, so drops resume without gaps.
@@ -167,6 +175,14 @@ async function refreshRecordings(): Promise<void> {
 }
 
 const isMain = (ev: AgentEvent) => !(ev as { parent_tool_use_id?: unknown }).parent_tool_use_id;
+
+/** Opens a session from the fleet: followed live if it is running somewhere, replayed if it is over. */
+export async function openFleetSession(s: SessionSummary): Promise<void> {
+  if (s.origin === "external") attach(s.id, true);
+  else if (s.open) await reopen(s.id, "resume");
+  else await openRecording(s.id);
+  setView(preferredAgentView());
+}
 
 /** Opens a recorded session read-only, as a replay. */
 export async function openRecording(id: string): Promise<void> {

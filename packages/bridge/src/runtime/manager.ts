@@ -26,6 +26,7 @@ import { ARGUS_READ_ONLY, ARGUS_SERVER, createArgusServer } from "../mcp/argus-s
 import { PresetStore } from "../presets.ts";
 import { StanceScorer } from "../stance.ts";
 import { ToolkitStore } from "../toolkit.ts";
+import { Inbox, isWatched } from "./inbox.ts";
 import { AgentLibrary, slugId } from "./library.ts";
 import { listRecordings, type SessionSummary } from "./sessions.ts";
 import type { Runtime } from "./types.ts";
@@ -77,7 +78,10 @@ export interface StartOptions {
 export class SessionManager {
   private sessions = new Map<string, Workspace>();
   private lifecycle = new Set<(ev: ArgusSessionState) => void>();
+  private fleet = new Set<() => void>();
   active: Workspace | null = null;
+  /** sessions started outside Argus, reported by their hooks; watched, never run from here */
+  readonly inbox: Inbox;
   readonly library: AgentLibrary;
   /** how integration calls are drawn; shared by every session */
   readonly toolkit: ToolkitStore;
@@ -91,6 +95,7 @@ export class SessionManager {
     this.library = new AgentLibrary(join(cfg.argusHome, "agents.json"));
     this.toolkit = new ToolkitStore(cfg.toolkitFile, cfg.projectToolkit);
     this.presets = new PresetStore(cfg.presetsFile, cfg.projectPresets);
+    this.inbox = new Inbox({ dir: cfg.inboxDir, runsDir: cfg.runsDir, onChange: () => this.fleetChanged() });
   }
 
   get runtimeName(): string {
@@ -104,6 +109,16 @@ export class SessionManager {
   onLifecycle(fn: (ev: ArgusSessionState) => void): () => void {
     this.lifecycle.add(fn);
     return () => this.lifecycle.delete(fn);
+  }
+
+  /** Called when any session's summary may have changed: a watched one reported, or one here changed status. */
+  onFleet(fn: () => void): () => void {
+    this.fleet.add(fn);
+    return () => this.fleet.delete(fn);
+  }
+
+  private fleetChanged(): void {
+    for (const fn of this.fleet) fn();
   }
 
   /** Starts a session with its roster and first message. An idle active session is closed; a busy one blocks. */
@@ -135,7 +150,7 @@ export class SessionManager {
 
   /** Every recorded session, newest first, with whether it is open now. */
   list(): SessionSummary[] {
-    return listRecordings(this.cfg.runsDir).map((s) => {
+    return listRecordings(this.cfg.runsDir, this.inbox.summaries()).map((s) => {
       const open = this.sessions.get(s.id);
       return open && !open.closed ? { ...s, open: true, status: open.status } : s;
     });
@@ -155,7 +170,7 @@ export class SessionManager {
       }
       return open;
     }
-    const events = this.recording(id);
+    const events = this.ours(id);
     this.takeOver();
     const ws = this.open(id, rosterOf(events), { events, from: id, fork: false });
     console.log(`session ${id} resumed`);
@@ -167,7 +182,7 @@ export class SessionManager {
     const live = this.sessions.get(id);
     if (live && (live.status === "running" || live.status === "requires_action"))
       throw Object.assign(new Error("That session is still working. Stop it first."), { status: 409 });
-    const events = live ? [...live.events] : this.recording(id);
+    const events = live ? [...live.events] : this.ours(id);
     // a fork runs in its original's work folder: the SDK finds the sessions it forks by folder
     const work = this.list().find((s) => s.id === id)?.work ?? id;
     this.takeOver();
@@ -204,6 +219,7 @@ export class SessionManager {
     const folder = all.find((s) => s.id === id)?.work ?? id;
     live?.close();
     this.sessions.delete(id);
+    this.inbox.forget(id);
     if (this.active === live) this.active = null;
     rmSync(file, { force: true });
     // the work folder goes too, unless another session (a fork, or its original) still runs in it
@@ -223,6 +239,16 @@ export class SessionManager {
   private recording(id: string): AgentEvent[] {
     const events = parseJsonl(readFileSync(this.file(id), "utf8"));
     if (!events.length) throw Object.assign(new Error("That recording is empty."), { status: 400 });
+    return events;
+  }
+
+  /** A recording of a session Argus ran. One that was only watched has no agent here to pick up. */
+  private ours(id: string): AgentEvent[] {
+    const events = this.recording(id);
+    if (isWatched(events))
+      throw Object.assign(new Error("That session was started outside Argus, so it can only be watched."), {
+        status: 400,
+      });
     return events;
   }
 
@@ -299,6 +325,7 @@ export class SessionManager {
   }
 
   closeAll(): void {
+    this.inbox.stop();
     for (const s of this.sessions.values()) s.close();
     this.toolkit.close();
     this.presets.close();
@@ -332,6 +359,7 @@ export class SessionManager {
 
   private announce(ev: ArgusSessionState): void {
     for (const fn of this.lifecycle) fn(ev);
+    this.fleetChanged();
   }
 
   /** Second resolution, with a suffix if two sessions start in the same second. */

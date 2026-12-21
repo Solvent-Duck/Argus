@@ -3,7 +3,16 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type AgentEvent, DEFAULT_AGENT, parseJsonl, type SessionSummary } from "@argus/core";
+import {
+  type AgentEvent,
+  type ArgusHeader,
+  DEFAULT_AGENT,
+  JOINED_TEXT,
+  parseJsonl,
+  type SessionStatus,
+  type SessionSummary,
+  toolVerb,
+} from "@argus/core";
 import { rosterOf } from "./workspace.ts";
 
 export type { SessionSummary };
@@ -12,9 +21,7 @@ const cache = new Map<string, { key: string; summary: SessionSummary | null }>()
 
 /** Summarises a recording. Returns null for files that are not session recordings. */
 export function summarize(id: string, events: AgentEvent[], mtimeMs: number): SessionSummary | null {
-  const header = events.find((e) => e.type === "argus" && e.subtype === "header") as
-    | { created?: string; runtime?: string }
-    | undefined;
+  const header = events.find((e) => e.type === "argus" && e.subtype === "header") as ArgusHeader | undefined;
   const turns = events.filter((e) => e.type === "argus" && e.subtype === "turn");
   if (!header && !turns.length) return null;
   let title = "";
@@ -23,10 +30,22 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
   let work = id;
   const cost = new Map<string, number>();
   let resumable = false;
+  // a watched session is never open here, so its status and what it is doing come from its recording
+  const watched = header?.runtime === "hook";
+  let branch = header?.branch;
+  let status: SessionStatus | undefined;
+  let verb = "";
   for (const e of events) {
     if (e.type === "argus" && e.subtype === "meta") {
       if (typeof e.title === "string") title = e.title;
       if (Array.isArray(e.tags)) tags = e.tags;
+      if (typeof e.branch === "string") branch = e.branch;
+    }
+    if (watched && e.type === "argus" && e.subtype === "session") status = e.state as SessionStatus;
+    if (watched && e.type === "assistant") {
+      const content = (e.message as { content?: unknown } | undefined)?.content;
+      for (const b of Array.isArray(content) ? content : [])
+        if (b?.type === "tool_use" && typeof b.name === "string") verb = toolVerb(b.name, b.input ?? {});
     }
     if (e.type === "argus" && e.subtype === "resumed" && e.fork) {
       forkedFrom = String(e.from);
@@ -35,9 +54,13 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     // each agent's latest result carries its session's running cost
     if (e.type === "result" && typeof e.total_cost_usd === "number")
       cost.set(e.agent ?? DEFAULT_AGENT, e.total_cost_usd);
-    if (e.type === "system" && e.subtype === "init" && typeof e.session_id === "string") resumable = true;
+    // only a session Argus ran can be picked up again here
+    if (!watched && e.type === "system" && e.subtype === "init" && typeof e.session_id === "string") resumable = true;
   }
-  const first = turns[0] as { text?: string } | undefined;
+  // a session first seen mid-turn is named by the first prompt Argus did see
+  const first = (turns.find((t) => (t as { text?: string }).text !== JOINED_TEXT) ?? turns[0]) as
+    | { text?: string }
+    | undefined;
   const created = header?.created ?? new Date(mtimeMs).toISOString();
   const lastT = Math.max(0, ...events.map((e) => e._t ?? 0));
   return {
@@ -53,11 +76,23 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     ...(forkedFrom ? { forkedFrom } : {}),
     work,
     ...(header?.runtime ? { runtime: header.runtime } : {}),
+    ...(header?.provider ? { provider: header.provider } : {}),
+    ...(header?.origin ? { origin: header.origin } : {}),
+    ...(header?.cwd ? { cwd: header.cwd } : {}),
+    ...(header?.repo ? { repo: header.repo } : {}),
+    ...(branch ? { branch } : {}),
+    ...(header?.task ? { task: header.task } : {}),
+    ...(header?.parent ? { parent: header.parent } : {}),
+    ...(status ? { status } : {}),
+    ...(verb && status === "running" ? { verb } : {}),
   };
 }
 
-/** Every session recording in `dir`, newest first. */
-export function listRecordings(dir: string): SessionSummary[] {
+/**
+ * Every session recording in `dir`, newest first. `live` holds summaries already made from memory (the sessions
+ * the inbox is following), so their files, which change with every event, are not read again.
+ */
+export function listRecordings(dir: string, live?: ReadonlyMap<string, SessionSummary>): SessionSummary[] {
   let names: string[];
   try {
     names = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
@@ -67,6 +102,11 @@ export function listRecordings(dir: string): SessionSummary[] {
   const out: SessionSummary[] = [];
   for (const name of names) {
     const file = join(dir, name);
+    const known = live?.get(name.slice(0, -".jsonl".length));
+    if (known) {
+      out.push(known);
+      continue;
+    }
     try {
       const st = statSync(file);
       const key = `${st.size}:${st.mtimeMs}`;

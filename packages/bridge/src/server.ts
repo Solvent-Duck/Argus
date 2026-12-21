@@ -1,8 +1,8 @@
 // HTTP surface.
 //   GET  /api/health                         runtime info, active session
 //   GET  /api/token                          per-process token required on every POST (same-origin pages only)
-//   GET  /api/events                         SSE: session lifecycle (which session is active, its status)
-//   GET  /api/sessions/:id/events            SSE: one session's events; resumes after Last-Event-ID
+//   GET  /api/events                         SSE: session lifecycle (which session is active, its status), fleet ticks
+//   GET  /api/sessions/:id/events            SSE: one session's events (open here, or watched); resumes after Last-Event-ID
 //   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?}   start a session
 //   POST /api/sessions/:id/messages          {text, priority?, attachments?}   send a turn
 //   POST /api/sessions/:id/interrupt                             stop the current turn
@@ -114,6 +114,15 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
   const lifecycleClients = new Set<ServerResponse>();
   sessions.onLifecycle((ev) => {
     for (const c of lifecycleClients) sse(c, ev);
+  });
+  // many sessions reporting at once still mean one reason to read the fleet again: at most one tick a second
+  let fleetTick: ReturnType<typeof setTimeout> | null = null;
+  sessions.onFleet(() => {
+    fleetTick ??= setTimeout(() => {
+      fleetTick = null;
+      for (const c of lifecycleClients) sse(c, { type: "argus", subtype: "fleet" });
+    }, 1000);
+    fleetTick.unref?.();
   });
 
   const sse = (res: ServerResponse, ev: AgentEvent) =>
@@ -314,7 +323,9 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           return json(res, 200, await session(id).supportedModels(agentParam(url.searchParams.get("agent"))));
         if (req.method === "GET" && action === "agents") return json(res, 200, session(id).agents());
         if (req.method === "GET" && action === "events") {
-          const s = session(id);
+          // a session open here, or one started elsewhere that is only watched
+          const s = sessions.get(id) ?? sessions.inbox.get(id);
+          if (!s) throw new HttpError(404, "No such session.");
           const after = Number(req.headers["last-event-id"] ?? url.searchParams.get("after") ?? 0) || 0;
           openSse(req, res, () => off());
           for (const ev of s.events) if ((ev.seq ?? 0) > after) sse(res, ev);

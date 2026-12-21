@@ -29,6 +29,7 @@ const runtime: Runtime =
 const sessions = new SessionManager(cfg, runtime);
 sessions.toolkit.watch();
 sessions.presets.watch();
+sessions.inbox.start();
 
 /** A recording, or a folder of them keyed by file name (the fake runtime picks one by name from the first message). */
 function loadScenarios(path: string) {
@@ -53,6 +54,7 @@ bridge.server.listen(cfg.port, cfg.host, () => {
   console.log(`  stance scoring: ${cfg.stanceOn ? `on (${cfg.stanceModel})` : "off"}`);
   console.log(`  distiller: ${cfg.distillOn ? `on (${cfg.distillModel})` : "off"}`);
   console.log(`  recordings: ${cfg.runsDir}`);
+  console.log(`  inbox: ${cfg.inboxDir} (sessions started elsewhere; \`npm run hooks -- show claude\`)`);
   const tk = sessions.toolkit;
   console.log(`  toolkit: ${tk.entries.length} entries${tk.files.length ? ` from ${tk.files.join(", ")}` : ""}`);
   const ps = sessions.presets;

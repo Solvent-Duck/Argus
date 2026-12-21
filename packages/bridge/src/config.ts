@@ -26,6 +26,8 @@ export interface Config {
   /** use this Claude Code binary instead of the one bundled with the SDK */
   claudePath: string | undefined;
   runsDir: string;
+  /** where agents started outside Argus report through their hooks (~/.argus/inbox, or one beside the recordings under --fake) */
+  inboxDir: string;
   /** where the agent library and the user toolkit live (~/.argus by default) */
   argusHome: string;
   /** the user toolkit `/setup` saves to: ~/.argus/toolkit.json, or one beside the recordings under --fake */
@@ -101,6 +103,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     distillOn: !fake && !flag("--no-distill") && env.ARGUS_DISTILL !== "0",
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
     runsDir,
+    // a fake bridge must not consume what real sessions report
+    inboxDir: resolve(env.ARGUS_INBOX || (fake ? join(runsDir, "inbox") : join(argusHome, "inbox"))),
     argusHome,
     // a replayed /setup must not overwrite the toolkit real sessions use
     toolkitFile: resolve(

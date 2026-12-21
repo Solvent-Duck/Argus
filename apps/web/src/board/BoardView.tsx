@@ -14,11 +14,22 @@ export function BoardView() {
   const second = useApp((s) => Math.floor(s.vt / 1000));
   const widgets = currentBoard();
   const team = workspace.roster.length > 1;
+  const bridge = useApp((s) => s.bridge);
   return (
     <section id="board" aria-label="Board: every agent at once">
       <div className="board-top">
         <Summary widgets={widgets} />
         <div className="glance-actions">
+          {bridge && (
+            <button
+              className="chipbtn"
+              type="button"
+              onClick={() => setView("fleet")}
+              title="Every session at once, wherever it was started, by repository and branch"
+            >
+              Fleet
+            </button>
+          )}
           {team && (
             <button
               className="chipbtn"

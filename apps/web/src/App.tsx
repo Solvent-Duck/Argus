@@ -7,6 +7,7 @@ import { ChatPanel } from "./chat/ChatPanel.tsx";
 import { markSeen, seek, togglePlay, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { set, useApp } from "./engine/store.ts";
+import { FleetView } from "./fleet/FleetView.tsx";
 import { GlanceView } from "./glance/GlanceView.tsx";
 import { Strip } from "./timeline/Strip.tsx";
 import { TipLayer } from "./visuals/tip.tsx";
@@ -26,7 +27,7 @@ export function App() {
   const rev = useApp((s) => s.rev);
   const hidden = useApp((s) => s.hidden);
   useEffect(() => {
-    if (view === "board" || rev < 0) return;
+    if (view === "board" || view === "fleet" || rev < 0) return;
     // the team canvas shows every agent not hidden, so all of them count as seen
     if (view === "team") {
       for (const a of workspace.roster) if (!hidden.has(a.id)) markSeen(a.id);
@@ -99,7 +100,15 @@ export function App() {
 
   return (
     <div id="app" data-view={view}>
-      {view === "glance" ? <GlanceView /> : view === "board" ? <BoardView /> : <Viewport />}
+      {view === "glance" ? (
+        <GlanceView />
+      ) : view === "board" ? (
+        <BoardView />
+      ) : view === "fleet" ? (
+        <FleetView />
+      ) : (
+        <Viewport />
+      )}
       <Strip />
       <ChatPanel />
       <TipLayer />
