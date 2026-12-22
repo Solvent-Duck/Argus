@@ -16,7 +16,7 @@ import { api, type ModelChoice, type SessionSettings } from "../engine/api.ts";
 import { agentView, selectAgent } from "../engine/player.ts";
 import { get, set, useApp } from "../engine/store.ts";
 import { Avatar } from "./AgentBar.tsx";
-import { agentStatus, MODES, saveDraft, useRoster } from "./agents.ts";
+import { agentStatus, isElsewhere, MODES, modesFor, saveDraft, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
 import { mergeDictation, type Transcriber, webSpeechTranscriber } from "./dictation.ts";
 import { matchSlash, type SlashCommand, slashCommands, slashQuery } from "./slash.ts";
@@ -28,6 +28,7 @@ interface Pending {
 }
 let pendingKey = 0;
 
+const OWN_MODEL: ModelChoice[] = [{ value: "default", displayName: "Default" }];
 const STATIC_MODELS: ModelChoice[] = [
   { value: "default", displayName: "Default model" },
   { value: "opus", displayName: "Opus" },
@@ -170,18 +171,24 @@ export function Composer() {
   const draftMe = team.find((a) => a.id === agent) ?? team[0];
 
   const liveId = live ? session.id : null;
+  // an agent on another provider has models of its own, which it names once it has started
+  const elsewhere = isElsewhere(live ? me : draftMe);
   useEffect(() => {
-    if (!liveId) return setModels(STATIC_MODELS);
+    const before = elsewhere ? OWN_MODEL : STATIC_MODELS;
+    setModels(before);
+    if (!liveId) return;
     let alive = true;
     void api.models(liveId, agent).then((list) => alive && list.length && setModels(list));
     return () => {
       alive = false;
     };
-  }, [liveId, agent]);
+  }, [liveId, agent, elsewhere]);
 
   // live sessions show what the agent reports; otherwise the selected draft agent's settings
   const shownMode = (live ? caps?.permissionMode || me?.permissionMode : draftMe?.permissionMode) || "default";
-  const shownModel = (live ? caps?.model || me?.model : draftMe?.model) || "default";
+  const modelNow = (live ? caps?.model || me?.model : draftMe?.model) || "default";
+  // a session says which model it runs by name; the picker goes by value
+  const shownModel = models.find((m) => m.value === modelNow || m.displayName === modelNow)?.value ?? modelNow;
   const shownEffort = (live ? caps?.effort || me?.effort : draftMe?.effort) || "";
 
   const changeSetting = async (patch: Pick<SessionSettings, "permissionMode" | "model" | "effort">) => {
@@ -400,7 +407,7 @@ export function Composer() {
               {!live && (
                 <Pick
                   className="composer-opts folder"
-                  label={folder ? (folder.split(/[\\/]/).filter(Boolean).pop() ?? folder) : "Scratch folder"}
+                  label={folder ? (folder.split(/[\\/]/).filter(Boolean).pop() ?? folder) : "Scratch"}
                   hint={
                     folder
                       ? `The next session's agents work in ${folder}`
@@ -424,7 +431,7 @@ export function Composer() {
                   value={shownMode}
                   onChange={(e) => void changeSetting({ permissionMode: e.target.value as PermissionModeName })}
                 >
-                  {MODES.map((m) => (
+                  {modesFor(live ? me : draftMe).map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.label}
                     </option>
@@ -450,26 +457,28 @@ export function Composer() {
                   ))}
                 </select>
               </Pick>
-              <Pick
-                className="composer-opts"
-                label={EFFORTS.find((x) => x.value === shownEffort)?.label ?? shownEffort}
-                hint={live ? "Effort is set when a session starts" : "How hard Claude thinks"}
-              >
-                <select
-                  aria-label="Effort"
-                  value={shownEffort}
-                  disabled={live}
-                  onChange={(e) =>
-                    void changeSetting({ effort: (e.target.value || undefined) as EffortName | undefined })
-                  }
+              {!elsewhere && (
+                <Pick
+                  className="composer-opts"
+                  label={EFFORTS.find((x) => x.value === shownEffort)?.label ?? shownEffort}
+                  hint={live ? "Effort is set when a session starts" : "How hard Claude thinks"}
                 >
-                  {EFFORTS.map((x) => (
-                    <option key={x.value} value={x.value}>
-                      {x.label}
-                    </option>
-                  ))}
-                </select>
-              </Pick>
+                  <select
+                    aria-label="Effort"
+                    value={shownEffort}
+                    disabled={live}
+                    onChange={(e) =>
+                      void changeSetting({ effort: (e.target.value || undefined) as EffortName | undefined })
+                    }
+                  >
+                    {EFFORTS.map((x) => (
+                      <option key={x.value} value={x.value}>
+                        {x.label}
+                      </option>
+                    ))}
+                  </select>
+                </Pick>
+              )}
             </>
           )}
           {canType && (

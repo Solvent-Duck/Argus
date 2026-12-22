@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 // fixtures/runs/distilled.jsonl: a research turn that ended without a deliverable, and the argus/deliverable event
 // the bridge's distiller recorded for it. Opened as a saved recording, so no model is involved.
 test("a distilled deliverable is labelled as such on the canvas, the Board and in the Inspector", async ({ page }) => {
-  const runs = join(import.meta.dirname, "../test-results/runs");
+  const runs = join(import.meta.dirname, "..", process.env.PW_DIR || "test-results", "runs");
   mkdirSync(runs, { recursive: true });
   copyFileSync(join(import.meta.dirname, "../../../fixtures/runs/distilled.jsonl"), join(runs, "distilled.jsonl"));
 

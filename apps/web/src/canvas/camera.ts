@@ -30,6 +30,8 @@ export class CameraController {
   private world: HTMLElement;
   private listeners = new Set<Listener>();
   private anim = 0;
+  /** where a running animation is going: a second press of a zoom button starts from there, not from midway */
+  private goal: Camera | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
   private pinch: { dist: number; cx: number; cy: number } | null = null;
   private drag: { id: number; x: number; y: number; moved: boolean } | null = null;
@@ -93,7 +95,10 @@ export class CameraController {
   }
 
   set(cam: Camera, userInitiated = false): void {
-    if (userInitiated) cancelAnimationFrame(this.anim);
+    if (userInitiated) {
+      cancelAnimationFrame(this.anim);
+      this.goal = null;
+    }
     this.cam = cam;
     this.apply();
     for (const fn of this.listeners) fn(cam, userInitiated);
@@ -101,16 +106,19 @@ export class CameraController {
 
   animateTo(target: Camera, duration = 650): void {
     cancelAnimationFrame(this.anim);
+    this.goal = null;
     if (this.reducedMotion || duration <= 0 || sameCamera(this.cam, target)) {
       this.set(target);
       return;
     }
     const lerp = interpolateCamera(this.cam, target, this.size);
     const t0 = performance.now();
+    this.goal = target;
     const step = (now: number) => {
       const p = Math.min(1, (now - t0) / duration);
       this.set(lerp(1 - (1 - p) ** 3));
       if (p < 1) this.anim = requestAnimationFrame(step);
+      else this.goal = null;
     };
     this.anim = requestAnimationFrame(step);
   }
@@ -123,12 +131,12 @@ export class CameraController {
 
   zoomBy(factor: number, duration = 200): void {
     const s = this.size;
-    this.animateTo(zoomAt(this.cam, s.width / 2, s.height / 2, factor), duration);
+    this.animateTo(zoomAt(this.goal ?? this.cam, s.width / 2, s.height / 2, factor), duration);
   }
 
   zoomToScale(k: number, duration = 250): void {
     const s = this.size;
-    this.animateTo(zoomTo(this.cam, s.width / 2, s.height / 2, k), duration);
+    this.animateTo(zoomTo(this.goal ?? this.cam, s.width / 2, s.height / 2, k), duration);
   }
 
   private apply(): void {

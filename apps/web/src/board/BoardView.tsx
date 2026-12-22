@@ -5,7 +5,25 @@ import type { BoardWidget } from "@argus/core";
 import { ThemeButton } from "../canvas/CanvasControls.tsx";
 import { currentBoard, workspace } from "../engine/player.ts";
 import { setView, useApp } from "../engine/store.ts";
+import { useFleet } from "../fleet/useFleet.ts";
 import { Widget } from "./Widget.tsx";
+
+/** The way to the fleet, saying what is going on there: a session waiting elsewhere should not go unseen from home. */
+function FleetButton() {
+  const { fleet } = useFleet();
+  return (
+    <button
+      className="chipbtn"
+      type="button"
+      onClick={() => setView("fleet")}
+      title="Every session at once, wherever it was started, by repository and branch"
+    >
+      Fleet
+      {fleet.input > 0 && <span className="board-count waiting">{fleet.input} waiting</span>}
+      {fleet.active > 0 && <span className="board-count">{fleet.active} working</span>}
+    </button>
+  );
+}
 
 export function BoardView() {
   useApp((s) => s.rev);
@@ -20,16 +38,7 @@ export function BoardView() {
       <div className="board-top">
         <Summary widgets={widgets} />
         <div className="glance-actions">
-          {bridge && (
-            <button
-              className="chipbtn"
-              type="button"
-              onClick={() => setView("fleet")}
-              title="Every session at once, wherever it was started, by repository and branch"
-            >
-              Fleet
-            </button>
-          )}
+          {bridge && <FleetButton />}
           {team && (
             <button
               className="chipbtn"

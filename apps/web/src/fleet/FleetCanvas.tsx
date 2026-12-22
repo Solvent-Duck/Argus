@@ -6,6 +6,7 @@ import { type Bounds, type Fleet, fitBounds, fleetScene } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CameraController } from "../canvas/camera.ts";
 import { lodFor } from "../canvas/Viewport.tsx";
+import { useApp } from "../engine/store.ts";
 import { BranchGlyph, Tile } from "./Tile.tsx";
 
 export function FleetCanvas({ fleet, now }: { fleet: Fleet; now: number }) {
@@ -65,6 +66,35 @@ export function FleetCanvas({ fleet, now }: { fleet: Fleet; now: number }) {
   useEffect(() => {
     if (!moved.current) frame(scene.bounds, 0);
   }, [shape]);
+
+  // a tile looked into may be under the panel that opened: bring it out, and leave the camera there
+  const peek = useApp((s) => s.peek);
+  useEffect(() => {
+    if (!peek) return;
+    // once the panel is laid out, which says how much of the canvas it covers
+    const frame = requestAnimationFrame(() => {
+      const vp = vpRef.current;
+      const cam = camRef.current;
+      const tile = worldRef.current?.querySelector(`[data-session="${CSS.escape(peek)}"]`);
+      const panel = document.querySelector<HTMLElement>(".fleet-peek");
+      if (!vp || !cam || !tile || !panel) return;
+      const r = tile.getBoundingClientRect();
+      const v = vp.getBoundingClientRect();
+      // beside the canvas, or on a phone over the lower part of it: as much as it may take, since it is still
+      // short now and grows as the session loads
+      const beside = panel.offsetWidth < v.width;
+      const canvas = document.querySelector("#fleet")?.clientHeight ?? 0;
+      const right = v.right - 16 - (beside ? panel.offsetWidth : 0);
+      const bottom =
+        v.bottom - 16 - (beside ? 0 : Number.parseFloat(getComputedStyle(panel).maxHeight) * 0.01 * canvas);
+      const dx = Math.min(0, right - r.right) + Math.max(0, v.left + 16 - r.left);
+      const dy = Math.min(0, bottom - r.bottom) + Math.max(0, v.top + 16 - r.top);
+      if (!dx && !dy) return;
+      moved.current = true;
+      cam.animateTo({ ...cam.cam, x: cam.cam.x + dx, y: cam.cam.y + dy }, 300);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [peek]);
 
   const fit = (what: "all" | "busy") => {
     moved.current = what === "busy";

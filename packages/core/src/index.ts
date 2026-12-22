@@ -4,6 +4,7 @@ export * from "./chooser.ts";
 export * from "./cursor.ts";
 export * from "./degrade.ts";
 export * from "./deliverable.ts";
+export * from "./digest.ts";
 export * from "./distill.ts";
 export * from "./events.ts";
 export * from "./fleet.ts";

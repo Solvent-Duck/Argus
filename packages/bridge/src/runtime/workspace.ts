@@ -57,6 +57,8 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
 };
 
 export const DEFAULT_MAX_BUSY = 4;
+/** How much of an earlier conversation is handed to an agent that cannot load it itself. */
+const TRANSCRIPT_MAX = 12_000;
 
 const busyStates: SessionStatus[] = ["starting", "running", "requires_action"];
 
@@ -99,6 +101,7 @@ export function agentHistory(events: AgentEvent[], agent: string): { resume: Res
   let sessionId: string | undefined;
   let turns = 0;
   let firstText = "";
+  const said: string[] = [];
   let controls = 0;
   let queued = 0;
   const num = (id: unknown, tag: string) =>
@@ -110,8 +113,10 @@ export function agentHistory(events: AgentEvent[], agent: string): { resume: Res
     ) || 0;
   for (const e of mine) {
     if (e.type === "system" && e.subtype === "init" && typeof e.session_id === "string") sessionId = e.session_id;
+    if (e.type === "result" && typeof e.result === "string" && e.result) said.push(`You: ${e.result}`);
     if (e.type !== "argus") continue;
     if (e.subtype === "turn") {
+      said.push(`User: ${String(e.text ?? "")}`);
       turns++;
       if (!firstText) firstText = String(e.text ?? "");
     }
@@ -119,7 +124,14 @@ export function agentHistory(events: AgentEvent[], agent: string): { resume: Res
     if (e.subtype === "queued") queued = Math.max(queued, num(e.id, "q"));
   }
   return {
-    resume: { ...(sessionId ? { sessionId } : {}), fork: false, turns, firstText },
+    // the end of the conversation matters most, so that is what is kept of a long one
+    resume: {
+      ...(sessionId ? { sessionId } : {}),
+      fork: false,
+      turns,
+      firstText,
+      transcript: said.join("\n\n").slice(-TRANSCRIPT_MAX),
+    },
     runner: { turns, controls, queued },
   };
 }
@@ -685,9 +697,11 @@ export class Workspace {
     if (r && !r.closed) return r;
     const profile = this.agent(id);
     if (!profile) throw httpError(404, "No such agent in this session.");
+    // an agent on another provider: the bridge's default model is Claude's, and means nothing to it
+    const elsewhere = this.base.runtimeFor?.(profile);
     const options: SessionOptions = {
       ...this.base,
-      model: profile.model && profile.model !== "default" ? profile.model : this.base.model,
+      model: profile.model && profile.model !== "default" ? profile.model : elsewhere ? undefined : this.base.model,
       permissionMode: profile.permissionMode ?? this.base.permissionMode,
       ...(profile.effort ? { effort: profile.effort } : {}),
       appendSystemPrompt: [this.base.appendSystemPrompt, identity(profile, this.roster)].filter(Boolean).join("\n\n"),
@@ -721,7 +735,7 @@ export class Workspace {
     }
     r = new AgentRunner(
       id,
-      this.base.runtimeFor?.(profile) ?? this.runtime,
+      elsewhere ?? this.runtime,
       options,
       (ev) => this.emit(ev, id),
       past,

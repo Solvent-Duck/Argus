@@ -269,6 +269,12 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* these cards have room for one line of it */
+#viewport[data-lod="block"] .query .q,
+#viewport[data-lod="block"] .call .lbl {
+  -webkit-line-clamp: 1;
+  overflow-wrap: anywhere;
+}
 #viewport[data-lod="block"] .call .top {
   align-items: flex-start;
   white-space: normal;

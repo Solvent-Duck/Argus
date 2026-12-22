@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 // fixtures/runs/produces.jsonl is a saved recording whose toolkit maps integration results onto the Board with
 // `produces`. It is opened read-only from the bridge's runs folder, which replays its toolkit with it.
 test("integration results fill the deliverable through the toolkit's produces mappings", async ({ page }) => {
-  const runs = join(import.meta.dirname, "../test-results/runs");
+  const runs = join(import.meta.dirname, "..", process.env.PW_DIR || "test-results", "runs");
   mkdirSync(runs, { recursive: true });
   copyFileSync(join(import.meta.dirname, "../../../fixtures/runs/produces.jsonl"), join(runs, "produces.jsonl"));
 

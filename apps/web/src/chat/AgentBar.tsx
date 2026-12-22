@@ -4,10 +4,10 @@
 
 import type { AgentProfile, EffortName, PermissionModeName } from "@argus/core";
 import { useEffect, useState } from "react";
-import { type AgentFields, api } from "../engine/api.ts";
+import { type AgentFields, api, type ModelChoice } from "../engine/api.ts";
 import { selectAgent } from "../engine/player.ts";
 import { get, set, useApp } from "../engine/store.ts";
-import { agentStatus, initials, MODES, type RosterMode, saveDraft, useRoster } from "./agents.ts";
+import { agentStatus, initials, isElsewhere, modesFor, type RosterMode, saveDraft, useRoster } from "./agents.ts";
 
 const COLORS = ["#2f56e0", "#0b7a83", "#6e4bd8", "#c2410c", "#1e8556", "#b5761a", "#a31c9f", "#3b82f6"];
 const EFFORTS: (EffortName | "")[] = ["", "low", "medium", "high", "xhigh", "max"];
@@ -200,8 +200,21 @@ function AgentCard({
   const [busy, setBusy] = useState(false);
   const readOnly = mode === "replay";
   const providers = useProviders();
-  /** an agent on another provider keeps that provider's own model and modes */
-  const elsewhere = !!form.provider && form.provider !== "claude";
+  /** an agent on another provider: its models are its own, and are known once it has started */
+  const elsewhere = isElsewhere(form);
+  const [own, setOwn] = useState<ModelChoice[]>([]);
+  const asks = elsewhere && mode === "live" && form.provider === agent.provider ? sessionId : null;
+  useEffect(() => {
+    if (!asks) return setOwn([]);
+    let alive = true;
+    void api.models(asks, agent.id).then((list) => alive && setOwn(list));
+    return () => {
+      alive = false;
+    };
+  }, [asks, agent.id]);
+  const modelChoices = elsewhere
+    ? own.map((m) => ({ value: m.value, label: m.displayName }))
+    : MODELS.filter(Boolean).map((m) => ({ value: m, label: `${m[0]?.toUpperCase()}${m.slice(1)}` }));
   const dirty = JSON.stringify(form) !== JSON.stringify(agent);
   const field = <K extends keyof AgentProfile>(k: K, v: AgentProfile[K]) => setForm((f) => ({ ...f, [k]: v }));
   const fields = (): AgentFields => {
@@ -326,11 +339,15 @@ function AgentCard({
           </label>
           <div className="agent-form-row">
             {(providers.length > 1 || elsewhere) && (
-              <label title="Which agent does the work. Others than Claude run their own program over the Agent Client Protocol, with their own model, tools and modes; it takes effect when the agent next starts.">
+              <label title="Which agent does the work. Others than Claude run their own program over the Agent Client Protocol, with their own tools and models; it takes effect when the agent next starts.">
                 Runs on
                 <select
                   value={form.provider ?? "claude"}
-                  onChange={(e) => field("provider", e.target.value === "claude" ? undefined : e.target.value)}
+                  onChange={(e) => {
+                    const provider = e.target.value === "claude" ? undefined : e.target.value;
+                    // a model belongs to its provider, and effort to Claude
+                    setForm((f) => ({ ...f, provider, model: undefined, ...(provider ? { effort: undefined } : {}) }));
+                  }}
                 >
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -347,28 +364,30 @@ function AgentCard({
               Model
               <select
                 value={form.model ?? ""}
-                disabled={elsewhere}
+                title={elsewhere && !own.length ? "Its models are listed once it has started in a session" : undefined}
                 onChange={(e) => field("model", e.target.value || undefined)}
               >
-                {MODELS.map((m) => (
-                  <option key={m} value={m}>
-                    {m ? m[0]?.toUpperCase() + m.slice(1) : "Default"}
+                <option value="">Default</option>
+                {modelChoices.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
                   </option>
                 ))}
-                {form.model && !MODELS.includes(form.model) && <option value={form.model}>{form.model}</option>}
+                {form.model && !modelChoices.some((m) => m.value === form.model) && (
+                  <option value={form.model}>{form.model}</option>
+                )}
               </select>
             </label>
             <label>
               Asks before
               <select
                 value={form.permissionMode ?? ""}
-                disabled={elsewhere}
                 onChange={(e) =>
                   field("permissionMode", (e.target.value || undefined) as PermissionModeName | undefined)
                 }
               >
                 <option value="">Session default</option>
-                {MODES.map((m) => (
+                {modesFor(form).map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.label}
                   </option>

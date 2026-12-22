@@ -4,13 +4,22 @@
 // as the same cards, and a turn is one `session/prompt`.
 //
 // The agent keeps its own tools, files and terminal: Argus advertises none of the client-side ones, so it watches
-// and answers, and does not run anything on the agent's behalf. What an ACP agent does not get in this version:
-// Argus's own tools (charts, consults, notes), its system-prompt additions, and resuming an earlier session.
+// and answers, and does not run anything on the agent's behalf. What it adds is what a Claude agent here gets too:
+//  - Argus's own tools (charts, tasks, consults, notes), over a loopback MCP address made for this agent
+//    (`mcp/http.ts`), where the agent takes MCP servers over HTTP.
+//  - Its instructions, which ACP has no field every agent reads for: they go in front of the first prompt.
+//  - The permission mode: "plan" is the agent's own plan mode where it has one, and "accept edits" answers its
+//    requests to edit without asking. What the agent does without asking stays the agent's own setting.
+//  - The model, among those the agent offers.
+//  - Its earlier session when it is picked up again, if it can load one. If it cannot, or the session is a fork
+//    (ACP has no way to branch one), it starts a new session and is given what was said so far.
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { type AcpState, type AgentEvent, acpPermission, acpTurnEnd, acpUpdate, freshAcp } from "@argus/core";
+import { ARGUS_SERVER } from "../mcp/argus-server.ts";
+import { type ArgusHttp, serveArgus } from "../mcp/http.ts";
 import { InputQueue } from "./input-queue.ts";
-import type { ModelChoice, Runtime, RuntimeHandle, RuntimeInit } from "./types.ts";
+import type { LiveCapabilities, ModelChoice, Runtime, RuntimeHandle, RuntimeInit } from "./types.ts";
 
 type Json = Record<string, unknown>;
 interface Rpc {
@@ -90,14 +99,50 @@ class Peer {
   }
 }
 
-/** The plain text of a user turn (attachments are named in it; ACP agents read them from the work folder). */
-function promptText(content: unknown): string {
-  if (typeof content === "string") return content;
-  return (Array.isArray(content) ? content : [])
-    .map((b) => ((b as { type?: string }).type === "text" ? String((b as { text?: unknown }).text ?? "") : ""))
+/** A user turn as ACP content: its text, and its images for an agent that takes them (files are named in the text). */
+function promptBlocks(content: unknown, images: boolean): Json[] {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return (Array.isArray(content) ? content : []).flatMap((b: Json): Json[] => {
+    if (b.type === "text" && b.text) return [{ type: "text", text: String(b.text) }];
+    const src = b.source as { type?: string; media_type?: string; data?: string } | undefined;
+    return images && b.type === "image" && src?.type === "base64"
+      ? [{ type: "image", mimeType: src.media_type, data: src.data }]
+      : [];
+  });
+}
+
+/** What comes before the first prompt: Argus's instructions, and an earlier conversation the agent could not load. */
+export function preamble(instructions?: string, transcript?: string): string {
+  return [
+    instructions?.trim() &&
+      `<argus-instructions>\nHow to work in this session, from Argus, the app you are running in. Not a request: the user's message follows.\n\n${instructions.trim()}\n</argus-instructions>`,
+    transcript?.trim() &&
+      `<argus-earlier-conversation>\nWhat you and the user said before this session was picked up again.\n\n${transcript.trim()}\n</argus-earlier-conversation>`,
+  ]
     .filter(Boolean)
     .join("\n\n");
 }
+
+interface Choice {
+  value: string;
+  name?: string;
+  description?: string;
+}
+/** What a session says about itself when it opens: older agents list modes and models, newer ones "config options". */
+interface Opened {
+  sessionId?: string;
+  modes?: { currentModeId?: string; availableModes?: { id: string }[] };
+  models?: { currentModelId?: string; availableModels?: { modelId: string; name?: string; description?: string }[] };
+  configOptions?: {
+    id: string;
+    category?: string;
+    currentValue?: unknown;
+    options?: (Choice | { options: Choice[] })[];
+  }[];
+}
+
+/** Edits, under the names `acpTool` gives them: what "accept edits" lets through. */
+const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 interface PermissionOption {
   optionId: string;
@@ -129,6 +174,23 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
       const peer = new Peer(child);
       let sessionId = "";
       let models: ModelChoice[] = [];
+      let model = "";
+      /** how the model is set: a config option by id, or the older method */
+      let modelOption = "";
+      let modes: string[] = [];
+      let baseMode = "";
+      let mode = options.permissionMode;
+      let commands: LiveCapabilities["commands"] = [];
+      let argus: ArgusHttp | null = null;
+      /** an earlier session is being loaded: the agent plays its history back, which the recording already has */
+      let replaying = false;
+      let opened: () => void = () => {};
+      let failed: (e: Error) => void = () => {};
+      const ready = new Promise<void>((resolve, reject) => {
+        opened = resolve;
+        failed = reject;
+      });
+      ready.catch(() => {}); // said through the stream; whoever is waiting on it hears too
       let ended = false;
       /** whether a prompt is with the agent, and whether a stop arrived before one was */
       let prompting = false;
@@ -143,7 +205,49 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
         emit([{ type: "result", subtype: "error_during_execution", is_error: true, result: message }]);
         ended = true;
         peer.fail(new Error(message));
+        failed(new Error(message));
+        argus?.close();
         out.end();
+      };
+
+      /** Reads what an opened session offers. A session that was loaded may say less than a new one. */
+      const learn = (s: Opened) => {
+        sessionId = s.sessionId || sessionId;
+        const option = s.configOptions?.find((o) => o.category === "model" || o.id === "model");
+        if (option) {
+          modelOption = option.id;
+          model = String(option.currentValue ?? "");
+          models = (option.options ?? [])
+            .flatMap((o) => ("options" in o ? o.options : [o]))
+            .map((o) => ({
+              value: o.value,
+              displayName: o.name ?? o.value,
+              ...(o.description ? { description: o.description } : {}),
+            }));
+        } else if (s.models) {
+          model = s.models.currentModelId ?? "";
+          models = (s.models.availableModels ?? []).map((m) => ({
+            value: m.modelId,
+            displayName: m.name ?? m.modelId,
+            ...(m.description ? { description: m.description } : {}),
+          }));
+        }
+        modes = (s.modes?.availableModes ?? []).map((m) => m.id);
+        baseMode = s.modes?.currentModeId ?? "";
+      };
+      const useModel = async (value: string) => {
+        await (modelOption
+          ? peer.call("session/set_config_option", { sessionId, configId: modelOption, value })
+          : peer.call("session/set_model", { sessionId, modelId: value }));
+        model = value;
+      };
+      /** Only planning is a mode of the agent's own; the others differ in what Argus answers when it is asked. */
+      const useMode = async (next: typeof mode) => {
+        const was = mode === "plan";
+        mode = next;
+        const plan = next === "plan";
+        if (plan !== was && modes.includes("plan"))
+          await peer.call("session/set_mode", { sessionId, modeId: plan ? "plan" : baseMode });
       };
 
       child.on("error", (e: NodeJS.ErrnoException) =>
@@ -157,13 +261,33 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
       child.stderr.on("data", (d) => process.stderr.write(d));
 
       peer.onNotify = (method, params) => {
-        if (method === "session/update") emit(acpUpdate((params.update ?? {}) as Json, st));
+        if (method !== "session/update") return;
+        const update = (params.update ?? {}) as Json;
+        if (update.sessionUpdate === "available_commands_update" && Array.isArray(update.availableCommands))
+          commands = (update.availableCommands as { name?: string; description?: string }[]).map((c) => ({
+            name: String(c.name ?? ""),
+            description: String(c.description ?? ""),
+          }));
+        if (!replaying) emit(acpUpdate(update, st));
       };
       peer.onRequest = async (method, params) => {
         if (method !== "session/request_permission") throw new Error("Method not found");
         const { call, events } = acpPermission(st, (params.toolCall ?? {}) as Json);
         emit(events);
         const choices = (Array.isArray(params.options) ? params.options : []) as PermissionOption[];
+        const reply = (allow: boolean) => {
+          const pick = choices.find((c) => c.kind === (allow ? "allow_once" : "reject_once"));
+          return {
+            outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" },
+          };
+        };
+        // the same rules a Claude agent has: a stale write is refused, Argus's own drawing tools never ask, and the
+        // permission mode settles the rest it covers
+        if (options.preToolUse?.(call.name, call.input)) return reply(false);
+        if (call.name.startsWith(`mcp__${ARGUS_SERVER}__`) && options.allowedTools.includes(call.name))
+          return reply(true);
+        if (mode === "acceptEdits" && EDITS.has(call.name)) return reply(true);
+        if (mode === "dontAsk") return reply(false);
         const abort = new AbortController();
         asking.add(abort);
         try {
@@ -174,12 +298,9 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
           } as unknown as Parameters<typeof canUseTool>[2]);
           const answer = res as { behavior?: string; interrupt?: boolean } | null;
           const allowed = answer?.behavior === "allow";
-          const pick = choices.find((c) => c.kind === (allowed ? "allow_once" : "reject_once"));
           // "deny and stop" also ends the turn
           if (!allowed && answer?.interrupt) peer.notify("session/cancel", { sessionId });
-          return pick
-            ? { outcome: { outcome: "selected", optionId: pick.optionId } }
-            : { outcome: { outcome: "cancelled" } };
+          return reply(allowed);
         } finally {
           asking.delete(abort);
         }
@@ -187,31 +308,72 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
 
       void (async () => {
         try {
-          await peer.call("initialize", {
+          const hello = (await peer.call("initialize", {
             protocolVersion: 1,
             // the agent uses its own files and terminal: Argus offers neither
             clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
             clientInfo: { name: "argus", version: "0.1.0" },
-          });
-          const s = (await peer.call("session/new", { cwd: options.cwd, mcpServers: [] })) as Json;
-          sessionId = String(s.sessionId ?? "");
-          const m = (s.models ?? {}) as {
-            currentModelId?: string;
-            availableModels?: { modelId: string; name?: string }[];
+          })) as {
+            agentCapabilities?: {
+              loadSession?: boolean;
+              mcpCapabilities?: { http?: boolean };
+              promptCapabilities?: { image?: boolean };
+              sessionCapabilities?: { resume?: unknown };
+            };
           };
-          models = (m.availableModels ?? []).map((x) => ({ value: x.modelId, displayName: x.name ?? x.modelId }));
+          const can = hello.agentCapabilities ?? {};
+          if (options.argus && can.mcpCapabilities?.http) argus = await serveArgus(options.argus);
+          const where = {
+            cwd: options.cwd,
+            mcpServers: argus
+              ? [
+                  {
+                    type: "http",
+                    name: ARGUS_SERVER,
+                    url: argus.url,
+                    headers: [{ name: "Authorization", value: `Bearer ${argus.token}` }],
+                  },
+                ]
+              : [],
+          };
+          const past = options.resume;
+          const method = can.sessionCapabilities?.resume
+            ? "session/resume"
+            : can.loadSession
+              ? "session/load"
+              : undefined;
+          let loaded = false;
+          if (past?.sessionId && !past.fork && method) {
+            replaying = true;
+            try {
+              learn({ ...((await peer.call(method, { sessionId: past.sessionId, ...where })) as Opened) });
+              sessionId ||= past.sessionId;
+              loaded = true;
+            } catch {
+              // it no longer has that session: start a new one and tell it what was said
+            }
+            replaying = false;
+          }
+          if (!loaded) learn((await peer.call("session/new", where)) as Opened);
+          if (options.model && options.model !== model && models.some((x) => x.value === options.model))
+            await useModel(options.model);
+          if (mode === "plan" && modes.includes("plan"))
+            await peer.call("session/set_mode", { sessionId, modeId: "plan" });
+          opened();
+          // a loaded session was told when it began
+          let before = loaded ? "" : preamble(options.appendSystemPrompt, past?.transcript);
           emit([
             {
               type: "system",
               subtype: "init",
               session_id: sessionId,
               cwd: options.cwd,
-              model: models.find((x) => x.value === m.currentModelId)?.displayName ?? m.currentModelId ?? provider,
+              model: models.find((x) => x.value === model)?.displayName || model || provider,
               tools: [],
             },
           ]);
           for await (const msg of input) {
-            const text = promptText((msg as { message?: { content?: unknown } }).message?.content);
+            const content = (msg as { message?: { content?: unknown } }).message?.content;
             // stopped before the agent was ready for the turn: it never starts
             if (stopFirst) {
               stopFirst = false;
@@ -219,7 +381,10 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
               continue;
             }
             prompting = true;
-            const r = (await peer.call("session/prompt", { sessionId, prompt: [{ type: "text", text }] })) as Json;
+            const prompt = promptBlocks(content, !!can.promptCapabilities?.image);
+            if (before) prompt.unshift({ type: "text", text: before });
+            before = "";
+            const r = (await peer.call("session/prompt", { sessionId, prompt })) as Json;
             prompting = false;
             emit(acpTurnEnd(String(r.stopReason ?? ""), st));
           }
@@ -227,6 +392,7 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
           fail(`${provider} stopped: ${(e as Error).message}`);
         } finally {
           ended = true;
+          argus?.close();
           out.end();
           child.kill();
         }
@@ -239,12 +405,31 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
           if (prompting) peer.notify("session/cancel", { sessionId });
           else stopFirst = true;
         },
-        // an ACP agent keeps its own modes and model; Argus's pickers do not reach them yet
-        setPermissionMode: async () => {},
-        setModel: async () => {},
-        supportedModels: async () => models,
+        setPermissionMode: async (next) => {
+          await ready;
+          await useMode(next);
+        },
+        setModel: async (value) => {
+          await ready;
+          const next = value ?? models[0]?.value;
+          if (next && next !== model) await useModel(next);
+        },
+        supportedModels: async () => {
+          await ready.catch(() => {});
+          return models;
+        },
+        capabilities: async () => {
+          await ready.catch(() => {});
+          return {
+            mcpServers: argus ? [{ name: ARGUS_SERVER, status: "connected" }] : [],
+            commands,
+            agents: [],
+          };
+        },
         close: () => {
           ended = true;
+          failed(new Error("The session was closed."));
+          argus?.close();
           out.end();
           child.kill();
         },

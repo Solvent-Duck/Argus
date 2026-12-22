@@ -75,23 +75,25 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
 - [x] P2: Codex, Cursor and Antigravity (which replaced Gemini CLI) hook mappings and installers; cards resolved by tool `kind`
   - [x] Codex and Cursor checked against real sessions (Cursor's mapping corrected to what its CLI really sends)
   - [ ] Check Antigravity against a real session: its fixture is written from the hook reference
-- [~] P3: start in Argus, any provider
+- [x] P3: start in Argus, any provider
   - [x] ACP runtime and translator, providers (`~/.argus/acp.json`), "Runs on" on the agent card; checked with a real Cursor agent
   - [x] More than one hosted session live: a busy session works on in the background when another starts, and is reopened from the Fleet
   - [x] A session that works in a folder you choose: `cwd` on session start, recorded with repository and branch, picked in the composer; checked with a real Cursor agent in this repository
   - [x] A coding setup for sessions in a chosen folder: a coding brief and Claude Code's coding tools in place of the research ones; checked with a real Claude agent in this repository
-  - [ ] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, resume
+  - [x] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, images, resume. Checked with a real Cursor agent: it drew a chart, and after being closed and resumed remembered its earlier turn
 - [x] P4: tasks and parent links; the fleet canvas with swarm trees (checked with a real Claude Code session that launched another)
-  - [ ] Open a session's full canvas inside the fleet canvas, instead of leaving it
+  - [x] Look into a session without leaving the fleet: a live panel with what was asked, its steps, plan, answer and swarm, and Open, Stop and End. "End N idle" ends sessions that finished in the background
+  - [ ] Open a session's full canvas inside the fleet canvas
   - [x] Parent links for children of Codex and Antigravity sessions, from the process tree (any provider). Checked with real sessions three deep: Claude Code started Codex, which started Claude Code, and each hung under the one that started it. A child of a sandboxed Codex session cannot report at all (no network, no writes to `~/.argus`). Not yet checked with Antigravity
 - [~] P5: other machines and cloud
   - [x] HTTP ingest: a token-protected listener (`--ingest-port`) and the hook's HTTP mode, with the machine, repository and branch on each line
-  - [ ] Encryption in transit (today: a tunnel or proxy in front), and resending reports that did not get through
+  - [x] Reports outlive an outage: the hook keeps what did not get through and sends it with the next report that does; the relay keeps lines on disk when given a folder (`ARGUS_RELAY_DATA`)
+  - [ ] Encryption for the bridge's own listener (today: the relay, which is behind HTTPS, or a tunnel)
   - [x] A relay the cloud can reach (`packages/relay`, deployed on Railway) that the bridge collects from; checked end to end from this machine
   - [x] Hooks a cloud sandbox can run: `npm run hooks -- install claude|cursor --project <folder>` writes a plain-JavaScript copy of the hook and the project's hook settings; checked as a sandbox would run it, through the relay
   - [x] Checked with a real Claude Code cloud session (2026-12-22): its prompt, tool calls and result reached the Fleet through the relay. The cloud environment needs the relay's host allowed in its network settings, and `ARGUS_URL` and `ARGUS_TOKEN` among its variables
-  - [x] One repository's sessions sit together wherever they run: the Fleet groups by `owner/name` from the repository's `origin` remote, and by folder only where there is no remote. Checked through the relay from a second clone; a real cloud session reports the name once this is on the branch it opens
-  - [ ] A session's title can start with a `<system-reminder>` block the provider put in front of the prompt: leave those out of titles
+  - [x] One repository's sessions sit together wherever they run: the Fleet groups by `owner/name` from the repository's `origin` remote, and by folder only where there is no remote. Checked with a real cloud session, which joined the local sessions' group
+  - [x] A session is titled by the first thing someone said to it: blocks the provider wraps around a prompt (`<system-reminder>` and the like) are left out, and a brief written by another session is titled by its task
   - [ ] Cursor's Cloud Agents API, for sessions whose hooks cannot report
 
 ## Deliverables

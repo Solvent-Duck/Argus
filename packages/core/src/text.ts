@@ -83,6 +83,30 @@ export function parseLinks(raw: unknown, max = 10): Link[] {
   return urls.slice(0, max).map((url) => ({ url, title: domainOf(url) }));
 }
 
+// ---------- what the person said ----------
+
+/**
+ * A block a provider or its app puts around or beside what the person typed: an element in a tag of its own
+ * making (`<system-reminder>`, `<side-sessions-event>`, `<bash-stdout>`). Those names have a hyphen or an underscore
+ * in them, which the HTML a person might paste does not.
+ */
+const WRAPPER = /<([a-z][a-z0-9]*[-_][a-z0-9_-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi;
+/** How the Claude app hands a session a task from another session: background first, then the task. */
+const BRIEF = /^Background \(from the session that started this one\):[\s\S]*?\n\s*Task:\s*\n/;
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** The person's own words in a prompt as they wrote them: "" when it holds none (an event, a command they ran). */
+export const unwrapPrompt = (prompt: unknown): string =>
+  typeof prompt === "string" ? prompt.replace(BRIEF, "").replace(WRAPPER, " ").trim() : "";
+/** The same on one line. */
+export const saidIn = (prompt: unknown): string => oneLine(unwrapPrompt(prompt));
+
+/** A prompt as a title: the person's words, or failing those what the prompt holds, without its tags. */
+export const promptTitle = (prompt: unknown, max = 120): string =>
+  (
+    saidIn(prompt) || (typeof prompt === "string" ? oneLine(prompt.replace(/<\/?[a-z][\w-]*(?:\s[^>]*)?>/gi, " ")) : "")
+  ).slice(0, max);
+
 // ---------- markers the agent is asked to emit ----------
 
 export const AXIS_RE = /\[\[axis:\s*([^\]]+?)\s*\]\]/g;

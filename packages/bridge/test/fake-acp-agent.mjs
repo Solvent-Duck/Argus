@@ -1,7 +1,12 @@
 // A stand-in ACP agent for tests: speaks the protocol on stdin and stdout and plays one scripted turn per prompt.
 // It thinks, says something, asks permission to run a command, runs it if allowed, and answers. A prompt with
-// "slow" in it waits to be cancelled; "crash" exits mid-turn.
+// "slow" in it waits to be cancelled; "crash" exits mid-turn; "echo" answers with what it was sent and how it is
+// set up; "edit" asks to edit a file; "draw" calls Argus's own `present_callout` over MCP, asking first, the way
+// Cursor words it. `FAKE_ACP_LOAD=no` is an agent that has forgotten the session it is asked to load.
+
 import { createInterface } from "node:readline";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
 const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } });
@@ -14,8 +19,97 @@ const ask = (method, params) =>
     send({ id, method, params });
   });
 let cancelled = () => {};
+const setup = { opened: "", mode: "agent", model: "m1", mcp: null };
+const say = (sessionId, text) =>
+  update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+const opened = () => ({
+  modes: {
+    currentModeId: "agent",
+    availableModes: [
+      { id: "agent", name: "Agent" },
+      { id: "plan", name: "Plan" },
+    ],
+  },
+  configOptions: [
+    {
+      id: "model",
+      category: "model",
+      type: "select",
+      currentValue: setup.model,
+      options: [
+        { value: "m1", name: "Fake One" },
+        { value: "m2", name: "Fake Two" },
+      ],
+    },
+  ],
+});
+const OPTIONS = [
+  { optionId: "yes", name: "Allow", kind: "allow_once" },
+  { optionId: "no", name: "Reject", kind: "reject_once" },
+];
 
-async function turn(sessionId, text) {
+async function draw(sessionId) {
+  const args = { id: "hello", title: "Drawn over MCP", tone: "finding", body: "It works." };
+  const toolCallId = `mcp-${++next}`;
+  update(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title: "MCP: tool",
+    kind: "other",
+    status: "pending",
+    rawInput: {},
+  });
+  const res = await ask("session/request_permission", {
+    sessionId,
+    toolCall: {
+      toolCallId,
+      title: "argus-present_callout: present_callout",
+      kind: "other",
+      content: [{ type: "content", content: { type: "text", text: `\`\`\`json\n${JSON.stringify(args)}\n\`\`\`` } }],
+    },
+    options: OPTIONS,
+  });
+  const client = new Client({ name: "fake", version: "1" });
+  const headers = Object.fromEntries(setup.mcp.headers.map((h) => [h.name, h.value]));
+  await client.connect(new StreamableHTTPClientTransport(new URL(setup.mcp.url), { requestInit: { headers } }));
+  const out = await client.callTool({ name: "present_callout", arguments: args });
+  update(sessionId, {
+    sessionUpdate: "tool_call_update",
+    toolCallId,
+    title: "argus: present_callout",
+    rawInput: { providerIdentifier: "argus", toolName: "present_callout", args },
+    status: "completed",
+    rawOutput: { success: !out.isError },
+  });
+  say(sessionId, `asked: ${res.outcome.optionId}`);
+  return "end_turn";
+}
+
+async function edit(sessionId) {
+  const toolCallId = `edit-${++next}`;
+  const res = await ask("session/request_permission", {
+    sessionId,
+    toolCall: {
+      toolCallId,
+      title: "Edit a.ts",
+      kind: "edit",
+      content: [{ type: "diff", path: "a.ts", oldText: "1", newText: "2" }],
+    },
+    options: OPTIONS,
+  });
+  update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+  say(sessionId, `edit: ${res.outcome.optionId}`);
+  return "end_turn";
+}
+
+async function turn(sessionId, prompt) {
+  const text = prompt.at(-1)?.text ?? "";
+  if (text.includes("echo")) {
+    say(sessionId, JSON.stringify({ ...setup, mcp: !!setup.mcp, prompt }));
+    return "end_turn";
+  }
+  if (text.includes("draw")) return draw(sessionId);
+  if (text.includes("edit")) return edit(sessionId);
   update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Checking the folder." } });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I'll list " } });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "the files." } });
@@ -71,18 +165,44 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const m = JSON.parse(line);
   if (m.id !== undefined && !m.method) return answers.get(m.id)?.(m.result);
   if (m.method === "initialize")
-    return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
-  if (m.method === "session/new")
     return send({
       id: m.id,
       result: {
-        sessionId: "fake-session",
-        models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: "Fake One" }] },
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          mcpCapabilities: { http: true },
+          promptCapabilities: { image: true },
+        },
+        authMethods: [],
       },
     });
+  if (m.method === "session/new") {
+    setup.opened = "new";
+    setup.mcp = m.params.mcpServers[0] ?? null;
+    return send({ id: m.id, result: { sessionId: "fake-session", ...opened() } });
+  }
+  if (m.method === "session/load") {
+    if (process.env.FAKE_ACP_LOAD === "no")
+      return send({ id: m.id, error: { code: -32602, message: "No such session" } });
+    setup.opened = `load ${m.params.sessionId}`;
+    setup.mcp = m.params.mcpServers[0] ?? null;
+    // the history plays back first; whoever loads it already has it
+    update(m.params.sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Earlier" } });
+    say(m.params.sessionId, "Said before.");
+    return send({ id: m.id, result: opened() });
+  }
+  if (m.method === "session/set_mode") {
+    setup.mode = m.params.modeId;
+    return send({ id: m.id, result: {} });
+  }
+  if (m.method === "session/set_config_option") {
+    setup.model = m.params.value;
+    return send({ id: m.id, result: { configOptions: opened().configOptions } });
+  }
   if (m.method === "session/cancel") return cancelled();
   if (m.method === "session/prompt") {
-    const stopReason = await turn(m.params.sessionId, m.params.prompt.map((p) => p.text).join(" "));
+    const stopReason = await turn(m.params.sessionId, m.params.prompt);
     return send({ id: m.id, result: { stopReason } });
   }
   if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: "Method not found" } });

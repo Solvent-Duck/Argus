@@ -148,6 +148,37 @@ describe("a session on this machine", () => {
   });
 });
 
+describe("a session's title", () => {
+  it("is the first thing someone said to it, not what the provider wrapped around a prompt", () => {
+    const runs = tmpRuns();
+    const dir = join(runs, "inbox");
+    mkdirSync(dir);
+    const inbox = new Inbox({ dir, runsDir: runs, git: () => ({}) });
+    const prompt = (session_id: string, text: string, t: number) =>
+      line({ t, payload: { session_id, cwd: "/srv/shop", hook_event_name: "UserPromptSubmit", prompt: text } });
+    const lines = [
+      // the first prompt is only an event; the second has a reminder in front of the person's words
+      prompt("t-1", "<side-sessions-event>A session ended a turn.</side-sessions-event>", 1_797_900_000_000),
+      prompt("t-1", "<system-reminder>\nThe pull request merged.\n</system-reminder>\n\nwhats next", 1_797_900_001_000),
+      // nobody has said anything yet: the title says what happened instead of showing tags
+      prompt("t-2", "<bash-input>npm test</bash-input><bash-stdout>ok</bash-stdout>", 1_797_900_002_000),
+      prompt(
+        "t-3",
+        "Background (from the session that started this one):\nArgus has hooks.\n\nTask:\nRun the pre-check.",
+        1_797_900_003_000,
+      ),
+    ];
+    writeFileSync(join(dir, "claude-2026-12-22.jsonl"), `${lines.join("\n")}\n`);
+    inbox.poll(Date.parse("2026-12-22T12:00:00Z"));
+    const titles = Object.fromEntries([...inbox.summaries()].map(([id, s]) => [id, s?.title]));
+    expect(titles).toEqual({
+      "claude-t-1": "whats next",
+      "claude-t-2": "npm test ok",
+      "claude-t-3": "Run the pre-check.",
+    });
+  });
+});
+
 describe("the hook command, reporting to another machine", () => {
   /** A folder that is a git repository with one commit, on `branch`. */
   function repo(branch: string): string {
@@ -207,9 +238,36 @@ describe("the hook command, reporting to another machine", () => {
     expect(inboxLines(dir)[0]).not.toHaveProperty("repo");
 
     // a wrong token, then a bridge that is not there: the agent's hook still exits cleanly
-    expect(await hook(input, { ARGUS_URL: url, ARGUS_TOKEN: "nope" })).toBe("");
+    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: url, ARGUS_TOKEN: "nope" })).toBe("");
     server.close();
-    expect(await hook(input, { ARGUS_URL: url, ARGUS_TOKEN: TOKEN })).toBe("");
+    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: url, ARGUS_TOKEN: TOKEN })).toBe("");
     expect(inboxLines(dir)).toHaveLength(1);
+  });
+
+  it("keeps what did not get through and sends it, in order, with the next report that does", async () => {
+    const dir = join(tmpRuns(), "inbox");
+    const home = join(tmpRuns(), "home");
+    const gone = await listen(dir);
+    const { port } = new URL(gone.url);
+    await new Promise((r) => gone.server.close(r));
+    const say = (prompt: string) =>
+      hook(JSON.stringify({ session_id: "s3", cwd: "/nowhere", hook_event_name: "UserPromptSubmit", prompt }), {
+        ARGUS_HOME: home,
+        ARGUS_INBOX: "",
+        ARGUS_URL: gone.url,
+        ARGUS_TOKEN: TOKEN,
+      });
+    await say("one");
+    await say("two");
+    const outbox = join(home, "outbox");
+    expect(readdirSync(outbox)).toHaveLength(2);
+    expect(statSync(outbox).mode & 0o777).toBe(0o700);
+
+    const back = createIngest({ dir, token: TOKEN });
+    await new Promise<void>((r) => back.listen(Number(port), "127.0.0.1", r));
+    await say("three");
+    expect(inboxLines(dir).map((l) => l.payload.prompt)).toEqual(["one", "two", "three"]);
+    expect(readdirSync(outbox)).toEqual([]);
+    back.close();
   });
 });

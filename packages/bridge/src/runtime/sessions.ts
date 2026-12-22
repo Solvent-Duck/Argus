@@ -10,9 +10,11 @@ import {
   DEFAULT_AGENT,
   isPlaceholderTurn,
   parseJsonl,
+  promptTitle,
   repositoryOf,
   type SessionStatus,
   type SessionSummary,
+  saidIn,
   toolVerb,
 } from "@argus/core";
 import { rosterOf } from "./workspace.ts";
@@ -69,7 +71,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
       if (typeof e.branch === "string") branch = e.branch;
     }
     if (watched && e.type === "argus" && e.subtype === "session") status = e.state as SessionStatus;
-    if (watched && e.type === "assistant") {
+    if (e.type === "assistant") {
       const content = (e.message as { content?: unknown } | undefined)?.content;
       for (const b of Array.isArray(content) ? content : [])
         if (b?.type === "tool_use" && typeof b.name === "string") verb = toolVerb(b.name, b.input ?? {});
@@ -84,26 +86,30 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     // only a session Argus ran can be picked up again here
     if (!watched && e.type === "system" && e.subtype === "init" && typeof e.session_id === "string") resumable = true;
   }
-  // a session first seen mid-turn is named by the first prompt Argus did see
-  const first = (turns.find((t) => !isPlaceholderTurn((t as { text?: string }).text)) ?? turns[0]) as
-    | { text?: string }
-    | undefined;
+  // a session is named by the first thing someone said to it: not by a turn that stands in for a prompt Argus
+  // never saw, nor by one that is all the provider's own text (an event, a reminder, a command's output)
+  const prompts = turns.map((t) => (t as { text?: string }).text);
+  const seen = prompts.filter((t) => !isPlaceholderTurn(t));
+  const named = seen.map(saidIn).find(Boolean) || promptTitle(seen[0]) || promptTitle(prompts[0]);
+  const roster = rosterOf(events);
+  const lead = roster[0];
   const created = header?.created ?? new Date(mtimeMs).toISOString();
   const lastT = Math.max(0, ...events.map((e) => e._t ?? 0));
   return {
     id,
-    title: title || (first?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || id,
+    title: title || named.slice(0, 120) || id,
     tags,
     created,
     updated: Math.max(Date.parse(created) + lastT, mtimeMs) || mtimeMs,
     turns: turns.length,
     costUsd: [...cost.values()].reduce((a, b) => a + b, 0),
-    agents: rosterOf(events).map((a) => a.name),
+    agents: roster.map((a) => a.name),
     resumable,
     ...(forkedFrom ? { forkedFrom } : {}),
     work,
     ...(header?.runtime ? { runtime: header.runtime } : {}),
-    ...(header?.provider ? { provider: header.provider } : {}),
+    // who runs it: the header says for a watched session, the lead's profile for one started here
+    ...(header?.provider || lead?.provider ? { provider: header?.provider ?? lead?.provider } : {}),
     ...(header?.origin ? { origin: header.origin } : {}),
     ...(header?.cwd ? { cwd: header.cwd } : {}),
     ...(header?.repo ? { repo: header.repo } : {}),
@@ -113,7 +119,8 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     ...(header?.parent ? { parent: header.parent } : {}),
     ...(header?.host ? { host: header.host } : {}),
     ...(status ? { status } : {}),
-    ...(verb && status === "running" ? { verb } : {}),
+    // whether a session run here is working is for the manager to say; one that is watched says so itself
+    ...(verb && (!watched || status === "running") ? { verb } : {}),
   };
 }
 
