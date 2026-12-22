@@ -1,5 +1,5 @@
 // One session on the fleet, as the list and the canvas both draw it: who runs it, its task, what it was asked and
-// what it is doing. Clicking it looks into the session beside the fleet; a double click, or Open there, goes to it.
+// what it is doing. Clicking it looks into the session beside the fleet, from where it can be opened.
 
 import type { FleetSession, SessionSummary } from "@argus/core";
 import { openFleetSession } from "../engine/runs.ts";
@@ -58,7 +58,6 @@ export function Tile({ f, now, within }: { f: FleetSession; now: number; within:
       aria-pressed={peeked}
       title={s.title}
       onClick={() => set({ peek: s.id })}
-      onDoubleClick={() => void openTile(s)}
     >
       <span className="fleet-tile-top">
         <span className={`fleet-by${s.origin === "external" ? " external" : ""}`}>{startedBy(s)}</span>

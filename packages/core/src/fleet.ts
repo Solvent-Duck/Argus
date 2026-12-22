@@ -342,30 +342,30 @@ export function fleetScene(fleet: Fleet, aspect = 1.6): FleetScene {
     return { frames, tiles, edges, w, h };
   });
 
-  // put the groups in rows of however many makes the whole closest to `aspect`
-  const rows = (perRow: number) => {
-    const at: { x: number; y: number }[] = [];
-    let x = 0;
-    let y = 0;
-    let rowH = 0;
-    let w = 0;
-    laid.forEach((g, i) => {
-      if (i > 0 && i % perRow === 0) {
-        x = 0;
-        y += rowH + group.gap;
-        rowH = 0;
-      }
-      at.push({ x, y });
-      x += g.w + group.gap;
-      rowH = Math.max(rowH, g.h);
-      w = Math.max(w, x - group.gap);
+  // put the groups in however many columns makes the whole closest to `aspect`, each in the column that is shortest
+  // so far: groups differ a lot in height, and rows would leave the space under the short ones empty
+  const columns = (n: number) => {
+    const cols = Array.from({ length: n }, () => ({ w: 0, h: 0 }));
+    const put = laid.map((g) => {
+      const c = cols.reduce((low, col, i) => (col.h < (cols[low]?.h ?? 0) ? i : low), 0);
+      const col = cols[c] as { w: number; h: number };
+      const y = col.h;
+      col.w = Math.max(col.w, g.w);
+      col.h += g.h + group.gap;
+      return { c, y };
     });
-    // how large the whole would be drawn once framed in a viewport of that shape: bigger reads better
-    return { at, scale: Math.min(Math.max(0.1, aspect) / Math.max(1, w), 1 / Math.max(1, y + rowH)) };
+    const x = cols.map((_, i) => cols.slice(0, i).reduce((sum, col) => sum + col.w + group.gap, 0));
+    const w = cols.reduce((sum, col) => sum + col.w + group.gap, -group.gap);
+    const h = Math.max(...cols.map((col) => col.h)) - group.gap;
+    return {
+      at: put.map((p) => ({ x: x[p.c] ?? 0, y: p.y })),
+      // how large the whole would be drawn once framed in a viewport of that shape: bigger reads better
+      scale: Math.min(Math.max(0.1, aspect) / Math.max(1, w), 1 / Math.max(1, h)),
+    };
   };
-  let best = rows(1);
+  let best = columns(1);
   for (let n = 2; n <= laid.length; n++) {
-    const next = rows(n);
+    const next = columns(n);
     if (next.scale > best.scale) best = next;
   }
   const frames: FleetFrame[] = [];

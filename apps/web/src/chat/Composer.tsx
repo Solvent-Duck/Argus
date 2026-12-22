@@ -407,7 +407,7 @@ export function Composer() {
               {!live && (
                 <Pick
                   className="composer-opts folder"
-                  label={folder ? (folder.split(/[\\/]/).filter(Boolean).pop() ?? folder) : "Scratch folder"}
+                  label={folder ? (folder.split(/[\\/]/).filter(Boolean).pop() ?? folder) : "Scratch"}
                   hint={
                     folder
                       ? `The next session's agents work in ${folder}`

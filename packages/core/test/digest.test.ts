@@ -30,7 +30,7 @@ describe("a session's digest", () => {
     );
     expect(d.asked).toBe("Fix the cart\nplease");
     expect(d.steps).toEqual([
-      { id: "1", label: "Running npm test", status: "failed" },
+      { id: "1", label: "npm test", status: "failed" },
       { id: "2", label: expect.stringContaining("cart.ts"), status: "running" },
     ]);
     expect(d).toMatchObject({ said: "I'll look.", finished: false });
@@ -64,7 +64,7 @@ describe("a session's digest", () => {
     expect(d.plan.map((p) => p.status)).toEqual(["completed", "pending"]);
     // a plan is not a step
     expect(d.count).toBe(0);
-    expect(d.waiting.map((w) => w.text)).toEqual(["Asks before: Running rm x", "Asks you a question"]);
+    expect(d.waiting.map((w) => w.text)).toEqual(["Asks before: rm x", "Asks you a question"]);
     digest(d, { type: "argus", subtype: "control_response", id: "lead.c1", response: {} } as unknown as AgentEvent);
     expect(d.waiting.map((w) => w.id)).toEqual(["lead.c2"]);
   });

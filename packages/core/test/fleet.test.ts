@@ -231,6 +231,20 @@ describe("swarms", () => {
         if (a !== b) expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true);
   });
 
+  it("stacks short groups beside a tall one instead of leaving the space under them empty", () => {
+    const at = (repo: string, n: number) =>
+      Array.from({ length: n }, (_, i) => session(`${repo}${i}`, { repo: `/code/${repo}`, branch: `b${i}` }));
+    const s = fleetScene(buildFleet([...at("tall", 6), ...at("a", 2), ...at("b", 2)], NOW), 1);
+    const [tall, a, b] = ["tall", "a", "b"].map((n) => s.frames.find((f) => f.level === 0 && f.name === n));
+    if (!tall || !a || !b) throw new Error("a group is missing");
+    // the two short ones share a column, one under the other, inside the tall one's height
+    expect(a.x).toBe(b.x);
+    expect(a.x).not.toBe(tall.x);
+    expect(Math.max(a.y + a.h, b.y + b.h)).toBeLessThanOrEqual(tall.y + tall.h);
+    // and none overlap
+    expect(Math.abs(a.y - b.y)).toBeGreaterThan(Math.min(a.h, b.h));
+  });
+
   it("wraps many sessions into rows, and the groups to the shape it is given", () => {
     const many = Array.from({ length: 70 }, (_, i) =>
       session(`s${i}`, { repo: `/code/r${i % 6}`, branch: `b${i % 3}`, status: i % 2 ? "running" : "idle" }),

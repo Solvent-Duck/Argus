@@ -67,7 +67,7 @@ test("a session started outside Argus appears on the fleet, updates live and ope
   await tile.click();
   const peek = page.locator(".fleet-peek");
   await expect(peek.getByRole("heading", { level: 2 })).toHaveText(`Fix the cart total ${stamp}`);
-  await expect(peek.locator(".peek-steps")).toContainText("Running npm test");
+  await expect(peek.locator(".peek-steps")).toContainText("npm test");
   await expect(peek.locator(".peek-waiting")).toContainText("Answer it where the session runs");
   await page.keyboard.press("Escape");
   await expect(peek).toHaveCount(0);
@@ -121,7 +121,8 @@ test("sessions from different providers share one fleet, and their calls read th
   await expect(c).toContainText("build-box", { timeout: 10_000 });
   await expect(page.locator(".fleet-repo", { has: c }).locator(".fleet-path")).toHaveText(`/srv/shop-${stamp}`);
 
-  await b.dblclick();
+  await b.click();
+  await page.locator(".fleet-peek").getByRole("button", { name: "Open canvas" }).click();
   await expect(page.locator(".chatmeta")).toContainText("watching");
   await expect(page.locator(".msg-user").first()).toContainText(`Codex task ${stamp}`);
 });
@@ -229,7 +230,7 @@ test("a session started in Argus works in the folder you pick, and the fleet gro
   const stamp = Date.now().toString(36);
   await page.goto("/#canvas");
   const picker = page.getByLabel("Folder to work in");
-  await expect(page.locator(".pick.folder .pick-label")).toHaveText("Scratch folder");
+  await expect(page.locator(".pick.folder .pick-label")).toHaveText("Scratch");
 
   // a folder that does not exist is refused, with the reason, and nothing starts
   page.once("dialog", (d) => void d.accept("/no/such/folder/anywhere"));

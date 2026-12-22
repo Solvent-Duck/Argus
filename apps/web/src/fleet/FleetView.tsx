@@ -4,14 +4,15 @@
 // by the task sessions name. It is drawn from the bridge's session summaries, so it costs the same whether a
 // session has ten events or ten thousand; a session's events load when its tile is opened.
 
-import { buildFleet, type Fleet, type FleetGrouping, type FleetSession, type SessionSummary } from "@argus/core";
-import { useEffect, useMemo, useState } from "react";
+import type { Fleet, FleetGrouping, FleetSession, SessionSummary } from "@argus/core";
+import { useMemo, useState } from "react";
 import { ThemeButton } from "../canvas/CanvasControls.tsx";
 import { api } from "../engine/api.ts";
 import { set, setView, useApp } from "../engine/store.ts";
 import { FleetCanvas } from "./FleetCanvas.tsx";
 import { Peek } from "./Peek.tsx";
 import { BranchGlyph, Tile } from "./Tile.tsx";
+import { useFleet } from "./useFleet.ts";
 
 type Look = "canvas" | "board";
 const stored = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
@@ -44,32 +45,10 @@ function find(fleet: Fleet, id: string | null): { f: FleetSession; parent?: Sess
 }
 
 export function FleetView() {
-  const rev = useApp((s) => s.fleetRev);
-  const [list, setList] = useState<SessionSummary[] | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const [look, setLook] = useState<Look>(() => stored("argus.fleet.look", ["canvas", "board"], "canvas"));
   const [grouping, setGrouping] = useState<FleetGrouping>(() => stored("argus.fleet.group", ["repo", "task"], "repo"));
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read the list again whenever the bridge says it changed
-  useEffect(() => {
-    let current = true;
-    void api.sessions().then((l) => {
-      if (!current) return;
-      setList(l);
-      setNow(Date.now());
-    });
-    return () => {
-      current = false;
-    };
-  }, [rev]);
-
-  // "5m ago" and a session going quiet change with the clock, not with an event
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 20_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const fleet = useMemo(() => buildFleet(list ?? [], now, grouping), [list, now, grouping]);
+  const { list, now, fleet } = useFleet(grouping);
   const peek = useApp((s) => s.peek);
   const own = useApp((s) => s.session?.id);
   const looked = useMemo(() => find(fleet, peek), [fleet, peek]);

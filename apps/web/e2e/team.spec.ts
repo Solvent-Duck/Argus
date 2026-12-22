@@ -37,7 +37,8 @@ test("the team canvas shows every agent's work, with Follow, Solo and Hide", asy
   await follow.click();
   await expect(follow).toHaveAttribute("aria-pressed", "true");
 
-  // Solo dims everyone else (checked on the cursors: off-screen cards may not be mounted while following)
+  // Solo dims everyone else (fit first: following frames the agent's latest work, which can leave its header out)
+  await page.getByRole("button", { name: /^(Fit|Following)$/ }).click();
   await researcher.getByRole("button", { name: "Solo" }).click();
   await expect(page.locator('.cursor.dim[data-actor="claude"]')).toBeAttached();
   await expect(page.locator('.cursor[data-actor="researcher"]')).not.toHaveClass(/\bdim\b/);

@@ -305,16 +305,25 @@
 .fleet-frame-head .fleet-n {
   flex: none;
 }
+/* names grow as the canvas shrinks, as far as their frame has room, so a big fleet still says what is what */
+.fleet-frame.level-0 .fleet-frame-head {
+  align-items: center;
+  height: 78px;
+  padding-top: 0;
+  font-size: clamp(20px, calc(12px / var(--zoom, 1)), 54px);
+}
 .fleet-frame.level-0 .fleet-frame-name {
-  font-size: 20px;
   font-weight: 600;
+  line-height: 1.2;
 }
 .fleet-frame.level-1 .fleet-frame-head {
   align-items: center;
   /* less room on the right, where nothing lines up with it, so a branch name shows more of itself */
-  padding: 9px 8px 0 18px;
+  box-sizing: border-box;
+  height: 46px;
+  padding: 0 8px 0 18px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: clamp(12px, calc(9px / var(--zoom, 1)), 30px);
   color: var(--muted);
 }
 .fleet-edges {
@@ -543,6 +552,9 @@
 .peek-said {
   overflow-wrap: anywhere;
 }
+.peek-links li > .muted {
+  flex: none;
+}
 .peek-links li {
   display: flex;
   gap: 8px;
@@ -587,4 +599,14 @@
   .fleet-peek {
     animation: none;
   }
+}
+.fleet-viewport[data-lod="block"] .fleet-frame-head .fleet-path,
+.fleet-viewport[data-lod="pill"] .fleet-frame-head .fleet-path {
+  display: none;
+}
+.fleet-viewport[data-lod="block"] .fleet-frame-head .fleet-n,
+.fleet-viewport[data-lod="pill"] .fleet-frame-head .fleet-n {
+  padding: 0;
+  background: none;
+  font-size: inherit;
 }

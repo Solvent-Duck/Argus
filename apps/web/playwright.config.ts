@@ -8,7 +8,8 @@ const port = Number(process.env.PW_PORT) || 8788;
 const dir = process.env.PW_DIR || "test-results";
 export default defineConfig({
   testDir: "e2e",
-  outputDir: `${dir}/out`,
+  // emptied before a run, with the bridge's recordings and library in it, so each run starts from nothing
+  outputDir: dir,
   // One bridge has one active session, and starting one steers every open page, so run serially.
   workers: 1,
   forbidOnly: !!process.env.CI,

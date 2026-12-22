@@ -9,9 +9,6 @@ import { lodFor } from "../canvas/Viewport.tsx";
 import { useApp } from "../engine/store.ts";
 import { BranchGlyph, Tile } from "./Tile.tsx";
 
-/** The panel's width, as `fleet.css` sets it. */
-const PEEK_WIDTH = 380;
-
 export function FleetCanvas({ fleet, now }: { fleet: Fleet; now: number }) {
   // the shape of the canvas, so the fleet is laid out to fill it; a small change is not worth a new layout
   const [aspect, setAspect] = useState(1.6);
@@ -73,19 +70,30 @@ export function FleetCanvas({ fleet, now }: { fleet: Fleet; now: number }) {
   // a tile looked into may be under the panel that opened: bring it out, and leave the camera there
   const peek = useApp((s) => s.peek);
   useEffect(() => {
-    const vp = vpRef.current;
-    const cam = camRef.current;
-    const tile = peek ? worldRef.current?.querySelector(`[data-session="${CSS.escape(peek)}"]`) : null;
-    if (!vp || !cam || !tile) return;
-    const r = tile.getBoundingClientRect();
-    const v = vp.getBoundingClientRect();
-    // on a phone the panel covers the lower part instead, and the tile is above it or one scroll away
-    const panel = v.width > PEEK_WIDTH * 1.8 ? PEEK_WIDTH + 24 : 0;
-    const dx = Math.min(0, v.right - panel - r.right) + Math.max(0, v.left + 16 - r.left);
-    const dy = Math.min(0, v.bottom - 16 - r.bottom) + Math.max(0, v.top + 16 - r.top);
-    if (!dx && !dy) return;
-    moved.current = true;
-    cam.animateTo({ ...cam.cam, x: cam.cam.x + dx, y: cam.cam.y + dy }, 300);
+    if (!peek) return;
+    // once the panel is laid out, which says how much of the canvas it covers
+    const frame = requestAnimationFrame(() => {
+      const vp = vpRef.current;
+      const cam = camRef.current;
+      const tile = worldRef.current?.querySelector(`[data-session="${CSS.escape(peek)}"]`);
+      const panel = document.querySelector<HTMLElement>(".fleet-peek");
+      if (!vp || !cam || !tile || !panel) return;
+      const r = tile.getBoundingClientRect();
+      const v = vp.getBoundingClientRect();
+      // beside the canvas, or on a phone over the lower part of it: as much as it may take, since it is still
+      // short now and grows as the session loads
+      const beside = panel.offsetWidth < v.width;
+      const canvas = document.querySelector("#fleet")?.clientHeight ?? 0;
+      const right = v.right - 16 - (beside ? panel.offsetWidth : 0);
+      const bottom =
+        v.bottom - 16 - (beside ? 0 : Number.parseFloat(getComputedStyle(panel).maxHeight) * 0.01 * canvas);
+      const dx = Math.min(0, right - r.right) + Math.max(0, v.left + 16 - r.left);
+      const dy = Math.min(0, bottom - r.bottom) + Math.max(0, v.top + 16 - r.top);
+      if (!dx && !dy) return;
+      moved.current = true;
+      cam.animateTo({ ...cam.cam, x: cam.cam.x + dx, y: cam.cam.y + dy }, 300);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [peek]);
 
   const fit = (what: "all" | "busy") => {

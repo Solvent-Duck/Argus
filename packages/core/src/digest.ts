@@ -56,15 +56,21 @@ const blocks = (e: AgentEvent): Part[] => {
 /** Steps that keep the agent's own books rather than do anything. */
 const QUIET = new Set(["TodoWrite", "mcp__argus__begin_task", "mcp__argus__update_task"]);
 
-/** A call as a step taken. The cursor's words for a question are for once it is answered; here it was asked. */
-const stepLabel = (name: string, input: Record<string, unknown>): string =>
-  name === "AskUserQuestion" ? "Asked a question" : name === "ExitPlanMode" ? "Proposed a plan" : toolVerb(name, input);
+/** A call as a step, in words that hold while it runs and after: the command itself, not "Running" it. */
+const stepLabel = (name: string, input: Record<string, unknown>): string => {
+  if (name === "AskUserQuestion") return "Asked a question";
+  if (name === "ExitPlanMode") return "Proposed a plan";
+  return toolVerb(name, input)
+    .replace(/^Running /, "")
+    .replace(/^Reading /, "Read ")
+    .replace(/^Searching /, "Search ");
+};
 
 const waitingFor = (e: { kind?: unknown; tool?: unknown; input?: unknown }): string => {
   if (e.kind === "question") return "Asks you a question";
   if (e.kind === "plan") return "Wants you to approve its plan";
   if (e.kind !== "permission" || typeof e.tool !== "string") return "Waits for your answer";
-  return `Asks before: ${toolVerb(e.tool, (e.input ?? {}) as Record<string, unknown>)}`;
+  return `Asks before: ${stepLabel(e.tool, (e.input ?? {}) as Record<string, unknown>)}`;
 };
 
 /** Adds one event to a digest, in place. Events older than the page expects are upgraded before they get here. */

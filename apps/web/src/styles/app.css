@@ -783,9 +783,9 @@ kbd {
 }
 #playcta {
   position: absolute;
-  left: 50%;
+  /* in the corner the key does not use */
+  right: 18px;
   bottom: 18px;
-  transform: translateX(-50%);
   z-index: 21;
   height: 38px;
   padding: 0 16px 0 12px;
@@ -1819,9 +1819,15 @@ a.cite:hover {
   background: var(--ground);
   color: var(--ink);
 }
+/* the bar is narrow: long labels shorten rather than run into the next one */
+.composer-bar .pick {
+  flex: 0 1 auto;
+  min-width: 46px;
+}
 .pick-label {
+  min-width: 0;
   max-width: 150px;
-  padding: 0 22px 0 8px;
+  padding: 0 17px 0 4px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1850,18 +1856,13 @@ a.cite:hover {
 }
 .pick .glyph-wrap {
   position: absolute;
-  right: 6px;
+  right: 5px;
   pointer-events: none;
   display: grid;
 }
 .pick .glyph {
   width: 11px;
   height: 11px;
-}
-.pick.mode {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-left: 2px;
 }
 .send-now {
   height: 28px;
