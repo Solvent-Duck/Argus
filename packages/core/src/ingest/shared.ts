@@ -74,6 +74,7 @@ export function begin(line: HookLine, st: IngestState, info: SessionInfo) {
               host: line.host,
               ...(line.repo ? { repo: line.repo } : {}),
               ...(line.branch ? { branch: line.branch } : {}),
+              ...(line.repository ? { repository: line.repository } : {}),
             }
           : {}),
       },

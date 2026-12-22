@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { repositoryOf } from "@argus/core";
 import { expect, test } from "@playwright/test";
 import { endActiveSession } from "./helpers.ts";
 
@@ -8,6 +10,17 @@ import { endActiveSession } from "./helpers.ts";
 
 const INBOX = resolve("test-results/runs/inbox");
 const REPO = resolve("../..");
+/** What the fleet calls this repository: `owner/name` from its remote, or its folder where it has none. */
+const SHOWN = (() => {
+  try {
+    return (
+      repositoryOf(execFileSync("git", ["-C", REPO, "config", "--get", "remote.origin.url"], { encoding: "utf8" })) ||
+      REPO
+    );
+  } catch {
+    return REPO;
+  }
+})();
 
 test.afterEach(async ({ request }) => endActiveSession(request));
 
@@ -42,8 +55,8 @@ test("a session started outside Argus appears on the fleet, updates live and ope
   await expect(tile).toContainText("Claude Code");
   await expect(tile).toContainText("checkout");
   await expect(tile.locator(".fleet-status")).toHaveText("Running npm test");
-  // grouped under the repository its folder belongs to
-  await expect(page.locator(".fleet-repo", { has: tile }).locator(".fleet-path")).toHaveText(REPO);
+  // grouped under the repository its folder belongs to, named by its remote
+  await expect(page.locator(".fleet-repo", { has: tile }).locator(".fleet-path")).toHaveText(SHOWN);
 
   // a permission prompt in the terminal shows here as waiting, without reloading
   hook("PermissionRequest", { tool_name: "Bash", tool_input: { command: "npm test" } });
@@ -210,5 +223,5 @@ test("a session started in Argus works in the folder you pick, and the fleet gro
   await page.getByRole("button", { name: "List" }).click();
   const tile = page.locator(".fleet-tile", { hasText: `In the repo ${stamp}` });
   await expect(tile).toContainText("Argus", { timeout: 10_000 });
-  await expect(page.locator(".fleet-repo", { has: tile }).locator(".fleet-path")).toHaveText(REPO);
+  await expect(page.locator(".fleet-repo", { has: tile }).locator(".fleet-path")).toHaveText(SHOWN);
 });

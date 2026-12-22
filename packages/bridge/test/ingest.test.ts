@@ -6,10 +6,11 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseJsonl } from "@argus/core";
+import { parseHookLine, parseJsonl } from "@argus/core";
 import { describe, expect, it } from "vitest";
 import { createIngest, INGEST_LIMIT, ingestToken } from "../src/ingest.ts";
 import { Inbox } from "../src/runtime/inbox.ts";
+import { repositoryAt } from "../src/runtime/sessions.ts";
 import { tmpRuns } from "./helpers.ts";
 
 const HOOK = fileURLToPath(new URL("../src/hook.ts", import.meta.url));
@@ -90,7 +91,7 @@ describe("a session on another machine", () => {
         return { repo: "/wrong", branch: "wrong" };
       },
     });
-    const far = { host: "build-box", repo: "/srv/shop", branch: "main" };
+    const far = { host: "build-box", repo: "/srv/shop", branch: "main", repository: "Acme/shop" };
     writeFileSync(
       join(dir, "claude-2026-12-21.jsonl"),
       `${line(far)}\n${line({ ...far, branch: "fix/cart", payload: { session_id: "far-1", cwd: "/srv/shop", hook_event_name: "Stop", last_assistant_message: "Done." } })}\n`,
@@ -103,6 +104,7 @@ describe("a session on another machine", () => {
       host: "build-box",
       repo: "/srv/shop",
       branch: "main",
+      repository: "Acme/shop",
       cwd: "/srv/shop",
     });
     // the branch it switched to shows when its turn ends
@@ -110,7 +112,39 @@ describe("a session on another machine", () => {
       host: "build-box",
       repo: "/srv/shop",
       branch: "fix/cart",
+      repository: "Acme/shop",
     });
+    // a name that is not one is left out, not shown
+    expect(parseHookLine(line({ ...far, repository: "<b>not/a/name</b>" }))).not.toHaveProperty("repository");
+  });
+});
+
+describe("a session on this machine", () => {
+  it("is given its repository's name by looking at the folder's remote, so it sits with the same one elsewhere", () => {
+    const runs = tmpRuns();
+    const dir = join(runs, "inbox");
+    const project = join(runs, "project");
+    mkdirSync(dir);
+    mkdirSync(project);
+    const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "start");
+    expect(repositoryAt(project, 1)).toBe("");
+    git("remote", "add", "origin", "git@github.com:Acme/shop.git");
+    // asked again too soon, the answer is the remembered one
+    expect(repositoryAt(project, 2)).toBe("");
+    expect(repositoryAt(project, 10 * 60_000)).toBe("Acme/shop");
+
+    const inbox = new Inbox({ dir, runsDir: runs });
+    writeFileSync(
+      join(dir, "claude-2026-12-22.jsonl"),
+      `${line({ payload: { session_id: "near-1", cwd: project, hook_event_name: "UserPromptSubmit", prompt: "Hi" } })}\n`,
+    );
+    inbox.poll(Date.parse("2026-12-22T12:00:00Z"));
+    expect(inbox.summaries().get("claude-near-1")).toMatchObject({ repository: "Acme/shop", branch: "main" });
+    // the recording keeps only the folder: the name is looked up, so a recording made before this has one too
+    const evs = parseJsonl(readFileSync(join(runs, "claude-near-1.jsonl"), "utf8"));
+    expect(evs[0]).not.toHaveProperty("repository");
   });
 });
 
@@ -138,6 +172,8 @@ describe("the hook command, reporting to another machine", () => {
     const local = join(tmpRuns(), "local-inbox");
     const { url, server } = await listen(dir);
     const project = repo("feat/remote");
+    // the address can hold a credential; only the repository's name is sent
+    execFileSync("git", ["-C", project, "remote", "add", "origin", "https://me:a-secret@github.com/Acme/shop.git"]);
     const out = await hook(
       JSON.stringify({ session_id: "s1", cwd: project, hook_event_name: "UserPromptSubmit", prompt: "Hi" }),
       {
@@ -151,6 +187,8 @@ describe("the hook command, reporting to another machine", () => {
     const [got] = inboxLines(dir);
     expect(got).toMatchObject({ provider: "claude", task: "checkout", host: hostname(), branch: "feat/remote" });
     expect(got.repo.endsWith("/project")).toBe(true);
+    expect(got.repository).toBe("Acme/shop");
+    expect(JSON.stringify(got)).not.toContain("a-secret");
     expect(got.payload.prompt).toBe("Hi");
     // nothing was written on this side
     expect(() => readdirSync(local)).toThrow();

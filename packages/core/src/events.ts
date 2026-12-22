@@ -80,6 +80,11 @@ export interface ArgusHeader extends Stamped {
   cwd?: string;
   repo?: string;
   branch?: string;
+  /**
+   * `owner/name` from the repository's `origin` remote, which is the same on every machine where `repo`, a path,
+   * is not. Written only for a session on another machine, whose hook says it: for one here it is looked up.
+   */
+  repository?: string;
   /** the task it works on and the session that spawned it, from `ARGUS_TASK` and `ARGUS_PARENT` */
   task?: string;
   parent?: string;
@@ -382,6 +387,8 @@ export interface SessionSummary {
   cwd?: string;
   repo?: string;
   branch?: string;
+  /** `owner/name` from the repository's remote: what sessions of one repository on different machines share */
+  repository?: string;
   task?: string;
   parent?: string;
   host?: string;

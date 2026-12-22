@@ -29,7 +29,7 @@ export interface FleetSubgroup {
 export interface FleetGroup {
   key: string;
   name: string;
-  /** a repository's folder */
+  /** a repository's `owner/name`, or its folder when it has no remote */
   detail?: string;
   subgroups: FleetSubgroup[];
 }
@@ -57,6 +57,26 @@ export function fleetAttention(s: SessionSummary, now: number): FleetAttention {
 }
 
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/**
+ * `owner/name` from the address of a git remote, in any of its forms (`https://host/owner/name.git`,
+ * `git@host:owner/name`, `ssh://…`): what a repository is called on every machine that has it. Empty for a remote
+ * that is a folder, which names nothing elsewhere. Anything before the host, a credential included, is dropped.
+ */
+export function repositoryOf(remote: string): string {
+  const url = remote.trim();
+  if (!url || /^(\/|\.|~|file:|[A-Za-z]:\\)/.test(url)) return "";
+  const parts = url
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split(/[/:]/)
+    .filter(Boolean);
+  const name = parts.slice(-2).join("/");
+  return parts.length >= 3 && REPOSITORY.test(name) ? name : "";
+}
+/** What a repository's `owner/name` may be made of: it is shown, and used as a key. */
+export const REPOSITORY = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const size = (f: FleetSession): number => 1 + f.children.reduce((n, c) => n + size(c), 0);
 /** A tree is as urgent as the most urgent session in it, so a child that needs someone lifts its whole swarm. */
 const rank = (f: FleetSession): number => Math.min(RANK[f.attention], ...f.children.map(rank));
@@ -93,8 +113,10 @@ export function buildFleet(list: readonly SessionSummary[], now: number, groupin
   >();
   for (const f of roots) {
     const s = f.session;
-    const repo = s.repo ?? "";
-    const where = repo ? folderName(repo) : "";
+    // one repository on several machines has several paths and one remote: the remote groups, where there is one
+    const repo = s.repository?.toLowerCase() || s.repo || "";
+    const shown = s.repository || s.repo || "";
+    const where = shown ? folderName(shown) : "";
     const [key, name, detail, subKey, subName] =
       grouping === "task"
         ? [
@@ -104,7 +126,7 @@ export function buildFleet(list: readonly SessionSummary[], now: number, groupin
             `${repo}\n${s.branch ?? ""}`,
             [where, s.branch].filter(Boolean).join(" · "),
           ]
-        : [repo, where || "No repository", repo || undefined, s.branch ?? "", s.branch ?? ""];
+        : [repo, where || "No repository", shown || undefined, s.branch ?? "", s.branch ?? ""];
     let g = groups.get(key);
     if (!g) {
       g = { name, ...(detail ? { detail } : {}), subs: new Map() };
