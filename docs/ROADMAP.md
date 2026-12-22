@@ -89,7 +89,9 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [ ] Encryption in transit (today: a tunnel or proxy in front), and resending reports that did not get through
   - [x] A relay the cloud can reach (`packages/relay`, deployed on Railway) that the bridge collects from; checked end to end from this machine
   - [x] Hooks a cloud sandbox can run: `npm run hooks -- install claude|cursor --project <folder>` writes a plain-JavaScript copy of the hook and the project's hook settings; checked as a sandbox would run it, through the relay
-  - [ ] Check with a real cloud session (needs the relay's address and write token in the cloud environment)
+  - [x] Checked with a real Claude Code cloud session (2026-12-22): its prompt, tool calls and result reached the Fleet through the relay. The cloud environment needs the relay's host allowed in its network settings, and `ARGUS_URL` and `ARGUS_TOKEN` among its variables
+  - [ ] A cloud session's repository is the sandbox's path (`/home/user/Argus`), so it is grouped apart from the same repository on this machine: group by the repository's remote instead
+  - [ ] A session's title can start with a `<system-reminder>` block the provider put in front of the prompt: leave those out of titles
   - [ ] Cursor's Cloud Agents API, for sessions whose hooks cannot report
 
 ## Deliverables
