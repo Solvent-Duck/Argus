@@ -21,7 +21,8 @@
 // On a machine other than the bridge's, it reports over HTTP instead of to a file: given a URL and a token
 // (`ARGUS_URL` and `ARGUS_TOKEN`, or `{"url", "token"}` in `~/.argus/remote.json`), it posts the same line to the
 // bridge's ingest listener, with this machine's name and the repository and branch of the folder the agent is in,
-// which the bridge cannot look up for itself. A report that does not get through is dropped: the agent goes on.
+// which the bridge cannot look up for itself. A report that does not get through waits in a file and goes with the
+// next one that does, whichever session sends it; the agent goes on meanwhile. What waited a day is dropped.
 //
 // A copy of this file can also live in a project (`npm run hooks -- install <provider> --project <dir>`), for
 // sandboxes that have the project and nothing else, such as a cloud session. The copy is the same code with
@@ -36,11 +37,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 /** Long strings (a file a tool read, a command's output) are cut: the inbox is for watching, not for keeping. */
@@ -224,6 +226,55 @@ function lineage(id: string, dir: string, told: string): string {
   }
 }
 
+/** The most that goes in one request: under what the listener and the relay take. */
+const POST_MAX = 900_000;
+/**
+ * Posts a line, with any that did not get through before in front of it. Each waits in a file of its own, named by
+ * when it was written so they go in order, and is taken by renaming it so that two hooks never send the same one.
+ */
+async function post(to: { url: string; token: string }, line: string, outbox: string): Promise<void> {
+  const taken: string[] = [];
+  const texts: string[] = [];
+  let size = line.length;
+  try {
+    for (const name of readdirSync(outbox).sort()) {
+      const file = join(outbox, name);
+      if (Date.now() - statSync(file).mtimeMs > 86_400_000) unlinkSync(file);
+      if (!name.endsWith(".json") || !existsSync(file)) continue;
+      const text = readFileSync(file, "utf8");
+      if (size + text.length > POST_MAX) break;
+      renameSync(file, `${file}.${process.pid}`);
+      taken.push(file);
+      texts.push(text);
+      size += text.length;
+    }
+  } catch {
+    // no outbox, or another hook took the file first: send what there is
+  }
+  let sent = false;
+  let refused = false;
+  try {
+    const res = await fetch(`${to.url.replace(/\/+$/, "")}/ingest`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${to.token}`, "content-type": "application/x-ndjson" },
+      body: [...texts, line].join(""),
+      signal: AbortSignal.timeout(3000),
+    });
+    sent = res.ok;
+    // it was reached and will not take this: a wrong token, or a line it cannot read. Trying again changes nothing
+    refused = res.status >= 400 && res.status < 500;
+  } catch {
+    // not reached
+  }
+  if (sent) for (const f of taken) unlinkSync(`${f}.${process.pid}`);
+  else {
+    for (const f of taken) renameSync(`${f}.${process.pid}`, f);
+    if (refused) return;
+    mkdirSync(outbox, { recursive: true, mode: 0o700 });
+    writeFileSync(join(outbox, `${Date.now()}-${String(process.pid).padStart(7, "0")}.json`), line, { mode: 0o600 });
+  }
+}
+
 /** The environment this session's commands should run with: it is their parent, and they are not hosted by Argus. */
 const forChildren = (id: string) => ({ ARGUS_PARENT: id, ARGUS_HOSTED: "" });
 
@@ -264,12 +315,12 @@ try {
         // the bridge is elsewhere: send the line, with what only this machine knows about where the agent is
         const roots = [payload.cwd, payload.workspace_roots, payload.workspacePaths].flat();
         const cwd = roots.find((v): v is string => typeof v === "string" && !!v) ?? "";
-        await fetch(`${to.url.replace(/\/+$/, "")}/ingest`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${to.token}`, "content-type": "application/x-ndjson" },
-          body: `${JSON.stringify({ ...line, host: hostname(), ...(cwd ? where(cwd) : {}) })}\n`,
-          signal: AbortSignal.timeout(3000),
-        });
+        await post(
+          to,
+          `${JSON.stringify({ ...line, host: hostname(), ...(cwd ? where(cwd) : {}) })}\n`,
+          // a project's copy leaves nothing in anyone's home folder: what waits, waits with the temporary files
+          PROJECT_COPY ? join(tmpdir(), `argus-outbox-${userInfo().uid}`) : join(dirname(inbox), "outbox"),
+        );
       } else {
         // prompts and tool output pass through here: the folder and its files are the user's alone
         mkdirSync(inbox, { recursive: true, mode: 0o700 });

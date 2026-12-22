@@ -238,9 +238,36 @@ describe("the hook command, reporting to another machine", () => {
     expect(inboxLines(dir)[0]).not.toHaveProperty("repo");
 
     // a wrong token, then a bridge that is not there: the agent's hook still exits cleanly
-    expect(await hook(input, { ARGUS_URL: url, ARGUS_TOKEN: "nope" })).toBe("");
+    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: url, ARGUS_TOKEN: "nope" })).toBe("");
     server.close();
-    expect(await hook(input, { ARGUS_URL: url, ARGUS_TOKEN: TOKEN })).toBe("");
+    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: url, ARGUS_TOKEN: TOKEN })).toBe("");
     expect(inboxLines(dir)).toHaveLength(1);
+  });
+
+  it("keeps what did not get through and sends it, in order, with the next report that does", async () => {
+    const dir = join(tmpRuns(), "inbox");
+    const home = join(tmpRuns(), "home");
+    const gone = await listen(dir);
+    const { port } = new URL(gone.url);
+    await new Promise((r) => gone.server.close(r));
+    const say = (prompt: string) =>
+      hook(JSON.stringify({ session_id: "s3", cwd: "/nowhere", hook_event_name: "UserPromptSubmit", prompt }), {
+        ARGUS_HOME: home,
+        ARGUS_INBOX: "",
+        ARGUS_URL: gone.url,
+        ARGUS_TOKEN: TOKEN,
+      });
+    await say("one");
+    await say("two");
+    const outbox = join(home, "outbox");
+    expect(readdirSync(outbox)).toHaveLength(2);
+    expect(statSync(outbox).mode & 0o777).toBe(0o700);
+
+    const back = createIngest({ dir, token: TOKEN });
+    await new Promise<void>((r) => back.listen(Number(port), "127.0.0.1", r));
+    await say("three");
+    expect(inboxLines(dir).map((l) => l.payload.prompt)).toEqual(["one", "two", "three"]);
+    expect(readdirSync(outbox)).toEqual([]);
+    back.close();
   });
 });

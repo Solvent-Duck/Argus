@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -17,8 +17,8 @@ const WRITE = "w".repeat(40);
 const READ = "r".repeat(40);
 const run = promisify(execFile);
 
-async function relay(port = 0): Promise<{ url: string; server: Server }> {
-  const server = createRelay({ writeToken: WRITE, readToken: READ });
+async function relay(port = 0, dataDir?: string): Promise<{ url: string; server: Server }> {
+  const server = createRelay({ writeToken: WRITE, readToken: READ, ...(dataDir ? { dataDir } : {}) });
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
 }
@@ -43,6 +43,52 @@ const inboxLines = (dir: string) =>
     .filter((f) => f.endsWith(".jsonl"))
     .flatMap((f) => readFileSync(join(dir, f), "utf8").trim().split("\n"))
     .map((l) => JSON.parse(l));
+
+describe("the relay, given a folder", () => {
+  type Page = { epoch: string; next: number; lines: string[] };
+  const page = async (r: Promise<Response>) => (await (await r).json()) as Page;
+  const prompts = (p: Page) => p.lines.map((l) => JSON.parse(l).payload.prompt);
+
+  it("keeps uncollected lines through a restart, and the count they are numbered in", async () => {
+    const dir = join(tmpRuns(), "data");
+    const one = await relay(0, dir);
+    await post(one.url, `${line(1)}\n${line(2)}\n`);
+    const first = await page(pull(one.url));
+    await post(one.url, line(3));
+    one.server.close();
+
+    const two = await relay(0, dir);
+    // a bridge that had the first two is given only the third
+    const next = await page(pull(two.url, first.next, READ, first.epoch));
+    expect(next.epoch).toBe(first.epoch);
+    expect(prompts(next)).toEqual(["Turn 3"]);
+    // everything collected, then another restart: numbers go on, so nothing new looks old
+    await pull(two.url, next.next, READ, next.epoch);
+    two.server.close();
+    const three = await relay(0, dir);
+    await post(three.url, line(4));
+    const last = await page(pull(three.url, next.next, READ, next.epoch));
+    expect(prompts(last)).toEqual(["Turn 4"]);
+    expect(last.next).toBe(4);
+    three.server.close();
+  });
+
+  it("starts with what it can read when it was cut off while writing", async () => {
+    const dir = join(tmpRuns(), "data");
+    const one = await relay(0, dir);
+    await post(one.url, line(1));
+    one.server.close();
+    appendFileSync(join(dir, "lines.jsonl"), '{"seq":2,"text":"{\\"prov');
+    const two = await relay(0, dir);
+    expect(prompts(await page(pull(two.url)))).toEqual(["Turn 1"]);
+    two.server.close();
+    writeFileSync(join(dir, "lines.jsonl"), "not json at all");
+    const three = await relay(0, dir);
+    await post(three.url, line(5));
+    expect(prompts(await page(pull(three.url)))).toEqual(["Turn 5"]);
+    three.server.close();
+  });
+});
 
 describe("the relay", () => {
   it("lets the write token only add and the read token only collect", async () => {

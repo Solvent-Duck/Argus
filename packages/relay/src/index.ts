@@ -9,12 +9,14 @@
 //   GET  /health                               "ok"
 //
 // Two tokens, so what the agents carry cannot read anything back: an agent's environment holds the write token,
-// which can only add lines; only the bridge holds the read token. Lines wait in memory, the oldest dropped past a
-// cap, and are gone if the relay restarts before the bridge collects them (it asks every few seconds).
+// which can only add lines; only the bridge holds the read token. Lines wait until the bridge collects them, the
+// oldest dropped past a cap. Given a folder (`ARGUS_RELAY_DATA`, a volume where it is deployed), they wait on disk
+// as well, so a restart or a new deployment loses none; without one they wait in memory only.
 
 import { timingSafeEqual } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The most one request may carry, how many lines one pull returns, and how much waits before the oldest goes. */
@@ -23,16 +25,57 @@ export const LIMITS = { request: 1024 * 1024, pull: 500, lines: 20_000, bytes: 3
 export interface RelayOptions {
   writeToken: string;
   readToken: string;
+  /** a folder to keep uncollected lines in, so they outlive a restart */
+  dataDir?: string;
 }
 
 const PROVIDER = /^[a-z][a-z0-9-]{0,30}$/;
 
 export function createRelay(o: RelayOptions): Server {
-  /** tells the bridge when the relay restarted, so it starts counting again */
-  const epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const held: { seq: number; text: string }[] = [];
+  /** which count the numbers belong to: a relay that lost its lines starts a new one, and so must the bridge */
+  let epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  let held: { seq: number; text: string }[] = [];
   let seq = 0;
   let bytes = 0;
+
+  // On disk: a first line naming the count and how far it had got, then a line per line held. Collected lines stay
+  // in the file until enough of it is dead, then it is written again without them.
+  const file = o.dataDir ? join(o.dataDir, "lines.jsonl") : "";
+  let dead = 0;
+  const rewrite = () => {
+    if (!file) return;
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, [{ epoch, seq }, ...held].map((l) => `${JSON.stringify(l)}\n`).join(""), { mode: 0o600 });
+    renameSync(tmp, file);
+    dead = 0;
+  };
+  const drop = (n: number) => {
+    if (!n) return;
+    for (const l of held.splice(0, n)) bytes -= l.text.length;
+    dead += n;
+    if (dead > 1000 || !held.length) rewrite();
+  };
+  if (o.dataDir) {
+    mkdirSync(o.dataDir, { recursive: true, mode: 0o700 });
+    try {
+      const [first = "", ...rest] = readFileSync(file, "utf8").split("\n");
+      const head = JSON.parse(first) as { epoch: string; seq: number };
+      const lines = rest.flatMap((l) => {
+        try {
+          return [JSON.parse(l) as { seq: number; text: string }];
+        } catch {
+          return []; // the last line, cut short by a crash, or empty
+        }
+      });
+      epoch = head.epoch;
+      held = lines;
+      seq = Math.max(head.seq, ...lines.slice(-1).map((l) => l.seq));
+      bytes = lines.reduce((n, l) => n + l.text.length, 0);
+    } catch {
+      // nothing kept yet, or a file that cannot be read: a new count
+    }
+    rewrite();
+  }
 
   const allowed = (req: IncomingMessage, token: string): boolean => {
     const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
@@ -63,7 +106,7 @@ export function createRelay(o: RelayOptions): Server {
             ?.trim() ||
           req.socket.remoteAddress ||
           "elsewhere";
-        let taken = 0;
+        const fresh: typeof held = [];
         for (const text of body.split("\n")) {
           if (!text.trim()) continue;
           let line: { provider?: unknown; payload?: unknown; host?: unknown };
@@ -77,12 +120,17 @@ export function createRelay(o: RelayOptions): Server {
           if (!line.payload || typeof line.payload !== "object") continue;
           // every line says which machine it came from: the bridge must not look for the session in its own folders
           const out = JSON.stringify({ ...line, host: typeof line.host === "string" && line.host ? line.host : from });
-          held.push({ seq: ++seq, text: out });
+          fresh.push({ seq: ++seq, text: out });
           bytes += out.length;
-          taken++;
         }
-        while (held.length > LIMITS.lines || bytes > LIMITS.bytes) bytes -= held.shift()?.text.length ?? 0;
-        return end(taken ? 204 : 400, taken ? "" : "No hook lines in the request.");
+        if (!fresh.length) return end(400, "No hook lines in the request.");
+        held.push(...fresh);
+        if (file) appendFileSync(file, fresh.map((l) => `${JSON.stringify(l)}\n`).join(""));
+        let over = Math.max(0, held.length - LIMITS.lines);
+        let left = bytes - held.slice(0, over).reduce((n, l) => n + l.text.length, 0);
+        while (left > LIMITS.bytes && over < held.length) left -= held[over++]?.text.length ?? 0;
+        drop(over);
+        return end(204);
       }
 
       if (req.method === "GET" && url.pathname === "/pull") {
@@ -91,7 +139,8 @@ export function createRelay(o: RelayOptions): Server {
         const after = url.searchParams.get("epoch") === epoch ? Number(url.searchParams.get("after")) || 0 : 0;
         const lines = held.filter((l) => l.seq > after).slice(0, LIMITS.pull);
         // what the bridge has collected is done with
-        while (held.length && (held[0]?.seq ?? 0) <= after) bytes -= held.shift()?.text.length ?? 0;
+        const kept = held.findIndex((l) => l.seq > after);
+        drop(kept < 0 ? held.length : kept);
         return end(
           200,
           JSON.stringify({ epoch, next: lines.at(-1)?.seq ?? after, lines: lines.map((l) => l.text) }),
@@ -106,12 +155,14 @@ export function createRelay(o: RelayOptions): Server {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { ARGUS_WRITE_TOKEN: writeToken, ARGUS_READ_TOKEN: readToken, PORT } = process.env;
+  const { ARGUS_WRITE_TOKEN: writeToken, ARGUS_READ_TOKEN: readToken, ARGUS_RELAY_DATA: dataDir, PORT } = process.env;
   // short tokens would be guessable on an address anyone can reach
   if (!writeToken || !readToken || writeToken.length < 32 || readToken.length < 32 || writeToken === readToken) {
     console.error("Set ARGUS_WRITE_TOKEN and ARGUS_READ_TOKEN to two different secrets of 32 characters or more.");
     process.exit(1);
   }
   const port = Number(PORT) || 8791;
-  createRelay({ writeToken, readToken }).listen(port, "0.0.0.0", () => console.log(`Argus relay listening on ${port}`));
+  createRelay({ writeToken, readToken, ...(dataDir ? { dataDir } : {}) }).listen(port, "0.0.0.0", () =>
+    console.log(`Argus relay listening on ${port}, keeping lines ${dataDir ? `in ${dataDir}` : "in memory only"}`),
+  );
 }
