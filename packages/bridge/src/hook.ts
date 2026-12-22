@@ -29,7 +29,7 @@
 // is certainly meant to: when `ARGUS_URL` and `ARGUS_TOKEN` are in the environment, and not on a machine that has
 // Argus's own inbox, whose own hook already reports. Everywhere else it does nothing.
 
-import { execFileSync } from "node:child_process";
+import { type ExecFileSyncOptionsWithStringEncoding, execFileSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -89,12 +89,35 @@ function remote(): { url: string; token: string } | null {
 }
 
 /** The repository a folder belongs to (a worktree's is its main checkout's) and its branch, as the bridge would find. */
-function where(cwd: string): { repo?: string; branch?: string } {
+function where(cwd: string): { repo?: string; branch?: string; repository?: string } {
+  const git: ExecFileSyncOptionsWithStringEncoding = {
+    encoding: "utf8",
+    timeout: 1500,
+    stdio: ["ignore", "pipe", "ignore"],
+  };
+  // `owner/name` from the origin remote, as core's `repositoryOf` reads it: the same on every machine, which the
+  // folder is not. Only those two parts leave this machine, never the address, which can hold a credential.
+  let repository = "";
+  try {
+    const url = execFileSync("git", ["-C", cwd, "config", "--get", "remote.origin.url"], git).trim();
+    const parts = /^(\/|\.|~|file:|[A-Za-z]:\\)/.test(url)
+      ? []
+      : url
+          .replace(/[?#].*$/, "")
+          .replace(/\/+$/, "")
+          .replace(/\.git$/, "")
+          .split(/[/:]/)
+          .filter(Boolean);
+    const name = parts.slice(-2).join("/");
+    if (parts.length >= 3 && /^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(name)) repository = name;
+  } catch {
+    // no remote called origin
+  }
   try {
     const [common = "", branch = ""] = execFileSync(
       "git",
       ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--abbrev-ref", "HEAD"],
-      { encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"] },
+      git,
     )
       .trim()
       .split("\n");
@@ -102,6 +125,7 @@ function where(cwd: string): { repo?: string; branch?: string } {
     return {
       repo: basename(common) === ".git" ? dirname(common) : common,
       ...(branch && branch !== "HEAD" ? { branch } : {}),
+      ...(repository ? { repository } : {}),
     };
   } catch {
     return {};

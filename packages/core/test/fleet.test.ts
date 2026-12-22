@@ -7,6 +7,7 @@ import {
   type FleetSession,
   fleetAttention,
   fleetScene,
+  repositoryOf,
   type SessionSummary,
 } from "../src/index.ts";
 
@@ -59,6 +60,58 @@ describe("fleet", () => {
     expect(shop?.detail).toBe("/code/shop");
     expect(shop?.subgroups.map((b) => b.name)).toEqual(["fix/cart", "main"]);
     expect(ids(shop?.subgroups[0]?.roots ?? [])).toEqual(["shop-fix-2", "shop-fix"]);
+  });
+
+  it("names a repository by its remote, whatever form the address takes", () => {
+    for (const url of [
+      "https://github.com/Acme/shop",
+      "https://github.com/Acme/shop.git",
+      "https://github.com/Acme/shop/",
+      "git@github.com:Acme/shop.git",
+      "ssh://git@github.com:22/Acme/shop.git",
+      "https://someone:a-secret@github.com/Acme/shop.git\n",
+      "http://local_proxy@127.0.0.1:38291/git/Acme/shop",
+    ])
+      expect(repositoryOf(url), url).toBe("Acme/shop");
+    // a remote that is a folder names nothing on another machine, and nothing odd gets through
+    for (const url of [
+      "",
+      "/srv/git/shop.git",
+      "../shop",
+      "file:///srv/git/shop",
+      "C:\\git\\shop",
+      "shop",
+      "https://x/a b/c",
+    ])
+      expect(repositoryOf(url), url).toBe("");
+  });
+
+  it("puts one repository's sessions together wherever they run, by its remote", () => {
+    const fleet = buildFleet(
+      [
+        session("here", { repo: "/Users/me/shop", repository: "Acme/shop", branch: "main" }),
+        session("cloud", { repo: "/home/user/shop", repository: "acme/shop", branch: "main", host: "vm" }),
+        session("other", { repo: "/Users/me/blog", repository: "Acme/blog", branch: "main" }),
+        // no remote: still told by its folder, apart from a repository of the same name
+        session("local-only", { repo: "/Users/me/scratch/shop", branch: "main" }),
+      ],
+      NOW,
+    );
+    expect(fleet.groups.map((g) => [g.name, g.detail, g.subgroups.flatMap((b) => ids(b.roots)).sort()])).toEqual([
+      ["shop", "Acme/shop", ["cloud", "here"]],
+      ["blog", "Acme/blog", ["other"]],
+      ["shop", "/Users/me/scratch/shop", ["local-only"]],
+    ]);
+    // by task, the same repository and branch on two machines is one place
+    const byTask = buildFleet(
+      [
+        session("here", { task: "t", repo: "/Users/me/shop", repository: "Acme/shop", branch: "main" }),
+        session("cloud", { task: "t", repo: "/home/user/shop", repository: "Acme/shop", branch: "main" }),
+      ],
+      NOW,
+      "task",
+    );
+    expect(byTask.groups[0]?.subgroups.map((b) => [b.name, b.count])).toEqual([["shop · main", 2]]);
   });
 
   it("leaves out sessions that finished long ago or never took a turn, but never one waiting or working", () => {

@@ -1,6 +1,7 @@
 // The session list: every recording in the runs folder, summarised from its events (title, tags, turns, cost,
 // agents, whether its agents can be resumed). Summaries are cached by file size and mtime, so listing stays cheap.
 
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -9,6 +10,7 @@ import {
   DEFAULT_AGENT,
   isPlaceholderTurn,
   parseJsonl,
+  repositoryOf,
   type SessionStatus,
   type SessionSummary,
   toolVerb,
@@ -18,6 +20,29 @@ import { rosterOf } from "./workspace.ts";
 export type { SessionSummary };
 
 const cache = new Map<string, { key: string; summary: SessionSummary | null }>();
+
+/** How long a repository's remote is remembered: it hardly ever changes, and every summary asks. */
+const REMOTE_TTL_MS = 5 * 60_000;
+const remotes = new Map<string, { repository: string; at: number }>();
+/** `owner/name` from the `origin` remote of a repository on this machine, or "" when it has none. */
+export function repositoryAt(repo: string, now = Date.now()): string {
+  const known = remotes.get(repo);
+  if (known && now - known.at < REMOTE_TTL_MS) return known.repository;
+  let repository = "";
+  try {
+    repository = repositoryOf(
+      execFileSync("git", ["-C", repo, "config", "--get", "remote.origin.url"], {
+        encoding: "utf8",
+        timeout: 2000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    );
+  } catch {
+    // not a repository any more, or one with no remote called origin
+  }
+  remotes.set(repo, { repository, at: now });
+  return repository;
+}
 
 /** Summarises a recording. Returns null for files that are not session recordings. */
 export function summarize(id: string, events: AgentEvent[], mtimeMs: number): SessionSummary | null {
@@ -33,6 +58,8 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
   // a watched session is never open here, so its status and what it is doing come from its recording
   const watched = header?.runtime === "hook";
   let branch = header?.branch;
+  // a session on another machine said its repository's name; for one here it is looked up, old recordings too
+  const repository = header?.repository ?? (header?.repo && !header.host ? repositoryAt(header.repo) : "");
   let status: SessionStatus | undefined;
   let verb = "";
   for (const e of events) {
@@ -80,6 +107,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     ...(header?.origin ? { origin: header.origin } : {}),
     ...(header?.cwd ? { cwd: header.cwd } : {}),
     ...(header?.repo ? { repo: header.repo } : {}),
+    ...(repository ? { repository } : {}),
     ...(branch ? { branch } : {}),
     ...(header?.task ? { task: header.task } : {}),
     ...(header?.parent ? { parent: header.parent } : {}),

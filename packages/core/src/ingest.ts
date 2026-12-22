@@ -3,6 +3,7 @@
 // into protocol v2 events, so a watched session records and draws like one Argus started. One mapping per provider.
 
 import type { AgentEvent, SessionStatus } from "./events.ts";
+import { REPOSITORY } from "./fleet.ts";
 import { antigravityHook, antigravitySession } from "./ingest/antigravity.ts";
 import { claudeHook } from "./ingest/claude.ts";
 import { codexHook } from "./ingest/codex.ts";
@@ -26,6 +27,8 @@ export interface HookLine {
   host?: string;
   repo?: string;
   branch?: string;
+  /** `owner/name` from that folder's `origin` remote */
+  repository?: string;
   payload: Record<string, unknown>;
 }
 
@@ -88,6 +91,7 @@ export function parseHookLine(text: string): HookLine | null {
       ...(typeof v.host === "string" && v.host ? { host: v.host.slice(0, 120) } : {}),
       ...(typeof v.repo === "string" && v.repo ? { repo: v.repo.slice(0, 500) } : {}),
       ...(typeof v.branch === "string" && v.branch ? { branch: v.branch.slice(0, 250) } : {}),
+      ...(typeof v.repository === "string" && REPOSITORY.test(v.repository) ? { repository: v.repository } : {}),
       payload: v.payload as Record<string, unknown>,
     };
   } catch {
