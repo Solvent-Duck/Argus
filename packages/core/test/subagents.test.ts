@@ -5,11 +5,11 @@ import {
   buildScene,
   FRAME,
   freshState,
+  LANE,
   type RunState,
   type SceneNode,
   scopeChain,
   Timeline,
-  WIDTH,
 } from "../src/index.ts";
 import { loadSession } from "./fixture.ts";
 
@@ -134,30 +134,31 @@ describe("sub-agent frames", () => {
     expect(scene.byId.get("q:toolu_s1")?.x).toBe(outer.x + FRAME.pad);
   });
 
-  it("takes sub-agent work out of the main lanes and widens the act lane to fit", () => {
-    expect(scene.lanes.search.cols).toBe(0);
-    expect(scene.lanes.read.cols).toBe(0);
+  it("keeps sub-agent work inside its frame, which is as wide as any other action", () => {
     const outer = frameOf(scene.nodes, A);
-    expect(outer.w).toBeGreaterThan(WIDTH.call);
-    expect(scene.lanes.act.w).toBeGreaterThanOrEqual(outer.w);
+    expect(outer.w).toBe(LANE.do);
+    // nothing it read is beside the main agent's actions
+    const left = scene.nodes.filter((n) => (n.type === "query" || n.type === "source") && n.x < scene.lanes.do.x);
+    expect(left).toEqual([]);
   });
 
   it("collapses finished nested frames by default, and follows the user's choice", () => {
     // a finished depth-2 frame starts collapsed
     expect(frameOf(scene.nodes, N).frame.collapsed).toBe(true);
-    expect(scene.byId.has("q:toolu_s2")).toBe(false);
+    // the frame stands for what is inside it
+    expect(scene.byId.get("q:toolu_s2")?.id).toBe(`w:${N}`);
     const open = buildScene(S, Number.POSITIVE_INFINITY, {
       frames: new Map([
         [`w:${N}`, true],
         [`w:${A}`, true],
       ]),
     });
-    expect(open.byId.has("q:toolu_s2")).toBe(true);
+    expect(open.byId.get("q:toolu_s2")?.type).toBe("query");
     const shut = buildScene(S, Number.POSITIVE_INFINITY, { frames: new Map([[`w:${A}`, false]]) });
     const f = frameOf(shut.nodes, A);
     expect(f.frame.collapsed).toBe(true);
     expect(f.h).toBe(FRAME.head);
-    expect(shut.byId.has("q:toolu_s1")).toBe(false);
+    expect(shut.byId.get("q:toolu_s1")?.id).toBe(`w:${A}`);
   });
 
   it("marks a background frame and keeps its later work in the band it started in", () => {

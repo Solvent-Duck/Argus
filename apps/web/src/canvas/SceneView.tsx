@@ -9,12 +9,14 @@ import { Cursor } from "./Cursor.tsx";
 import { NodeView, type Point } from "./NodeView.tsx";
 
 const CULL_MARGIN = 600;
+const DASHED = new Set(["figure", "shared", "consult", "feed", "pending"]);
 /** thoughts are zero-size anchors; give them the footprint of their bubble */
 const footprint = (n: SceneNode) => (n.type === "thought" ? { x: n.x, y: n.y, w: 260, h: 80 } : n);
 
 const hits = (urls: readonly string[], hl: ReadonlySet<string> | null) => !!hl && urls.some((u) => hl.has(u));
 
-export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | null }) {
+/** `near`: the card under the pointer, whose lines stand out. */
+export function SceneView({ scene, visible, near }: { scene: Scene; visible: Bounds | null; near: string | null }) {
   const animate = useApp((s) => s.animate);
   const highlight = useApp((s) => s.highlight);
   useApp((s) => s.selected);
@@ -59,13 +61,14 @@ export function SceneView({ scene, visible }: { scene: Scene; visible: Bounds | 
       <svg id="edges" aria-hidden="true">
         {scene.edges.map((e) => {
           const fresh = !seenEdges.current.has(e.id);
-          const cls = `edge ${e.kind}${fresh && animate ? " draw" : ""}${hits(e.urls, highlight) ? " hl" : ""}${dim(e.agent) ? " dim" : ""}`;
+          const cls = `edge ${e.kind}${fresh && animate ? " draw" : ""}${hits(e.urls, highlight) ? " hl" : ""}${near && (e.from === near || e.to === near) ? " near" : ""}${dim(e.agent) ? " dim" : ""}`;
           return (
             <path
               key={e.id}
               className={cls}
               d={e.d}
-              pathLength={e.kind === "figure" || e.kind === "shared" || e.kind === "consult" ? undefined : 1}
+              // a line that is dashed for good cannot also be drawn in by its dash
+              pathLength={DASHED.has(e.kind) ? undefined : 1}
             />
           );
         })}

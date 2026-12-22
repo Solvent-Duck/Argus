@@ -14,6 +14,7 @@ export function CanvasControls({
   zoom,
   follow,
   focus,
+  onFollow,
   onFit,
   onFocus,
   onZoom,
@@ -21,6 +22,7 @@ export function CanvasControls({
   zoom: number;
   follow: boolean;
   focus: boolean;
+  onFollow: () => void;
   onFit: () => void;
   onFocus: () => void;
   onZoom: (factor: number) => void;
@@ -34,20 +36,28 @@ export function CanvasControls({
         <button
           className="chipbtn"
           type="button"
-          onClick={onFit}
-          title="Fit the whole run and follow new work (Shift+1)"
+          onClick={onFollow}
+          title="Show the turn in hand and stay with it as it goes on"
           aria-pressed={follow && !focus}
         >
-          {follow && !focus ? "Following" : "Fit"}
+          {follow && !focus ? "Following" : "Follow"}
         </button>
         <button
-          className="chipbtn"
+          className="chipbtn wide-only"
           type="button"
           onClick={onFocus}
           title="Zoom in on what the agent is doing now and follow it (Shift+3)"
           aria-pressed={follow && focus}
         >
           Focus
+        </button>
+        <button
+          className="chipbtn wide-only"
+          type="button"
+          onClick={onFit}
+          title="Fit everything on the screen (Shift+1)"
+        >
+          Whole run
         </button>
         {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar */}
         <div className="zoomgroup" role="group" aria-label="Zoom">

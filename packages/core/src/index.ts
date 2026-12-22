@@ -8,6 +8,7 @@ export * from "./digest.ts";
 export * from "./distill.ts";
 export * from "./events.ts";
 export * from "./fleet.ts";
+export * from "./flow.ts";
 export * from "./ingest.ts";
 export * from "./jsonl.ts";
 export * from "./objects.ts";

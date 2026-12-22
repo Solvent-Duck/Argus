@@ -13,7 +13,15 @@ import {
 } from "../src/index.ts";
 import { questionSession } from "./fixture.ts";
 
-const CARDS = new Set(["query", "source", "choice", "call", "figure", "turn"]);
+const CARDS = new Set(["query", "source", "choice", "call", "fold", "figure", "turn", "answer", "changes", "next"]);
+/** Every turn open and nothing folded, for tests of the whole layout. */
+const allOpen = (S: { turns: number }) => ({
+  frames: new Map(
+    Array.from({ length: S.turns }, (_, i) => [`turn:${i + 1}`, `fold:${i + 1}`]).flatMap((k) =>
+      k.map((x) => [x, true] as const),
+    ),
+  ),
+});
 const cards = (nodes: SceneNode[]) => nodes.filter((n) => CARDS.has(n.type));
 const overlap = (a: SceneNode, b: SceneNode) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -39,14 +47,14 @@ describe("turn bands", () => {
     for (const a of cs) for (const b of cs) if (a !== b) expect(clash(a, b), `${a.id} overlaps ${b.id}`).toBe(false);
   });
 
-  it("keeps single-turn runs looking as before: no turn header", () => {
+  it("shows what a single turn was asked, without a number", () => {
     const S = run([{ type: "argus", subtype: "turn", turn: 1, text: "hi" }]);
-    expect(buildScene(S, 0).nodes.some((n) => n.type === "turn")).toBe(false);
+    expect(buildScene(S, 0).byId.get("turn:1")).toMatchObject({ type: "turn", text: "hi", many: false });
   });
 
   it("lays out a large synthetic session without overlap and with every card kind", () => {
     const S = run(syntheticSession({ turns: 6, callsPerTurn: 40 }));
-    const scene = buildScene(S, Number.POSITIVE_INFINITY);
+    const scene = buildScene(S, Number.POSITIVE_INFINITY, allOpen(S));
     const kinds = new Set(scene.nodes.flatMap((n) => (n.type === "call" ? [n.kind] : [])));
     expect([...kinds].sort()).toEqual(["agent", "compute", "consult", "effect", "integration", "question", "todo"]);
     const cs = cards(scene.nodes);
@@ -140,11 +148,12 @@ describe("performance", () => {
     const S = run(events);
     const builder = new SceneBuilder();
     let t0 = performance.now();
-    const scene = builder.build(S, Number.POSITIVE_INFINITY);
+    const open = allOpen(S);
+    const scene = builder.build(S, Number.POSITIVE_INFINITY, open);
     const cold = performance.now() - t0;
     S.bandRev[10] = (S.bandRev[10] ?? 0) + 1; // the active turn changed
     t0 = performance.now();
-    builder.build(S, Number.POSITIVE_INFINITY);
+    builder.build(S, Number.POSITIVE_INFINITY, open);
     const warm = performance.now() - t0;
     expect(scene.nodes.length).toBeGreaterThan(1000);
     expect(cold).toBeLessThan(250);

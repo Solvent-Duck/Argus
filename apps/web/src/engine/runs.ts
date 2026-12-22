@@ -225,3 +225,14 @@ function parse(data: string): AgentEvent | null {
     return null;
   }
 }
+
+/** Opens another session by id, from the canvas of the one that started it or that it started. */
+export async function openSession(id: string): Promise<void> {
+  const s = (await api.sessions()).find((x) => x.id === id);
+  if (!s) return set({ notice: "That session is no longer in the list." });
+  try {
+    await openFleetSession(s);
+  } catch (err) {
+    set({ notice: `Could not open that session: ${(err as Error).message}` });
+  }
+}

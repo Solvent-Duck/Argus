@@ -457,11 +457,12 @@ export function Composer() {
                   ))}
                 </select>
               </Pick>
-              {!elsewhere && (
+              {/* set when a session starts, so there is nothing to pick once it has */}
+              {!elsewhere && !live && (
                 <Pick
                   className="composer-opts"
                   label={EFFORTS.find((x) => x.value === shownEffort)?.label ?? shownEffort}
-                  hint={live ? "Effort is set when a session starts" : "How hard Claude thinks"}
+                  hint="How hard Claude thinks"
                 >
                   <select
                     aria-label="Effort"

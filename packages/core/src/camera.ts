@@ -40,6 +40,8 @@ export const zoomTo = (c: Camera, sx: number, sy: number, k: number) => zoomAt(c
 
 export interface FitOptions {
   pad?: number;
+  /** above, where the canvas has its controls; `pad` if not given */
+  topPad?: number;
   bottomPad?: number;
   /** never zoom in past this when fitting */
   maxK?: number;
@@ -52,12 +54,13 @@ export function fitBounds(b: Bounds, vp: Size, o: FitOptions = {}): Camera {
   const { pad = 48, bottomPad = 70, maxK = 1.05, narrowWidth = 700, narrowMinK = 0.42 } = o;
   const bw = Math.max(1, b.x1 - b.x0);
   const bh = Math.max(1, b.y1 - b.y0);
-  let k = Math.min((vp.width - pad * 2) / bw, (vp.height - pad - bottomPad) / bh, maxK);
+  const topPad = o.topPad ?? pad;
+  let k = Math.min((vp.width - pad * 2) / bw, (vp.height - topPad - bottomPad) / bh, maxK);
   const narrow = vp.width < narrowWidth;
   if (narrow) k = Math.max(k, narrowMinK);
   k = clampK(k);
   const x = narrow ? 20 - b.x0 * k : (vp.width - bw * k) / 2 - b.x0 * k;
-  const y = pad - b.y0 * k;
+  const y = topPad - b.y0 * k;
   return { x, y, k };
 }
 

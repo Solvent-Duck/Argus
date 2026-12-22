@@ -8,6 +8,7 @@
 import {
   type Bounds,
   type Camera,
+  type FitOptions,
   fitBounds,
   IDENTITY,
   interpolateCamera,
@@ -123,10 +124,10 @@ export class CameraController {
     this.anim = requestAnimationFrame(step);
   }
 
-  fit(b: Bounds, duration = 650): void {
+  fit(b: Bounds, duration = 650, o: FitOptions = {}): void {
     const s = this.size;
     if (!s.width || !Number.isFinite(b.x0)) return;
-    this.animateTo(fitBounds(b, s), duration);
+    this.animateTo(fitBounds(b, s, o), duration);
   }
 
   zoomBy(factor: number, duration = 200): void {

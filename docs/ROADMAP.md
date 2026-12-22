@@ -125,6 +125,8 @@ Every task gets a work product with a visual shape that fills in as the agent wo
 - [x] **Incremental scene**: unchanged turn bands keep their nodes; only the active band rebuilds
 - [~] **Perf harness**: synthetic runs (`syntheticSession`) and a local pan-frame-time check; CI budgets still to do
 - [ ] **Minimap** with viewport rectangle and click-to-jump
+- [x] **The run canvas as a flow**: trigger, sources beside the action they fed, one action stream, output, and what it set off, linked turn to turn; long turns and finished ones fold; the camera follows at a readable size
+- [ ] The team canvas at a readable size: with two agents side by side it is still drawn at about 40%
 - [ ] **Edge routing** that avoids cards; bundle parallel stance edges
 - [~] **Layout v2**: nested frames for sub-agents (`Task`/`Agent` tool) ✓, multi-turn runs ✓, columns that wrap ✓; branches still to do
 - [ ] Self-hosted fonts; snap the camera to device pixels at rest for crisp text

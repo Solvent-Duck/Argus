@@ -38,7 +38,7 @@ test("the team canvas shows every agent's work, with Follow, Solo and Hide", asy
   await expect(follow).toHaveAttribute("aria-pressed", "true");
 
   // Solo dims everyone else (fit first: following frames the agent's latest work, which can leave its header out)
-  await page.getByRole("button", { name: /^(Fit|Following)$/ }).click();
+  await page.getByRole("button", { name: "Whole run" }).click();
   await researcher.getByRole("button", { name: "Solo" }).click();
   await expect(page.locator('.cursor.dim[data-actor="claude"]')).toBeAttached();
   await expect(page.locator('.cursor[data-actor="researcher"]')).not.toHaveClass(/\bdim\b/);
@@ -48,7 +48,7 @@ test("the team canvas shows every agent's work, with Follow, Solo and Hide", asy
 
   // Hide takes an agent off the canvas, and with it the commons; Show brings it back (fit first: following
   // Researcher, Claude's header is off-screen)
-  await page.getByRole("button", { name: /^(Fit|Following)$/ }).click();
+  await page.getByRole("button", { name: "Whole run" }).click();
   await page.locator('.node.territory[data-agent="claude"]').getByRole("button", { name: "Hide" }).click();
   await expect(territories).toHaveCount(1);
   await expect(page.locator(".node.commons")).toHaveCount(0);
@@ -56,7 +56,7 @@ test("the team canvas shows every agent's work, with Follow, Solo and Hide", asy
   await expect(territories).toHaveCount(2);
 
   // clicking a card selects it in its own agent's terms, and addresses that agent
-  await page.getByRole("button", { name: /^(Fit|Following)$/ }).click();
+  await page.getByRole("button", { name: "Whole run" }).click();
   await page.locator('.node.source[data-agent="claude"]').first().click();
   await expect(bar.getByRole("tab", { name: /Claude/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".inspector")).toBeVisible();

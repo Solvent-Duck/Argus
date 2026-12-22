@@ -74,7 +74,7 @@ test("zooming out drops card text to labels, then to coloured blocks", async ({ 
   const zoomOut = page.getByRole("button", { name: "Zoom out" });
   const zoomIn = page.getByRole("button", { name: "Zoom in" });
   // the run is framed once it has loaded, which can come after the zoom is read: zoom in until it stays
-  const count = page.locator(".qcount").first();
+  const count = page.locator(".query .sub").first();
   await expect(count).toBeAttached();
   await expect(async () => {
     if ((await vp.getAttribute("data-lod")) !== "full") await zoomIn.click();
