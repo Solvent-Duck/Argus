@@ -10,9 +10,11 @@ import {
   DEFAULT_AGENT,
   isPlaceholderTurn,
   parseJsonl,
+  promptTitle,
   repositoryOf,
   type SessionStatus,
   type SessionSummary,
+  saidIn,
   toolVerb,
 } from "@argus/core";
 import { rosterOf } from "./workspace.ts";
@@ -84,15 +86,16 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     // only a session Argus ran can be picked up again here
     if (!watched && e.type === "system" && e.subtype === "init" && typeof e.session_id === "string") resumable = true;
   }
-  // a session first seen mid-turn is named by the first prompt Argus did see
-  const first = (turns.find((t) => !isPlaceholderTurn((t as { text?: string }).text)) ?? turns[0]) as
-    | { text?: string }
-    | undefined;
+  // a session is named by the first thing someone said to it: not by a turn that stands in for a prompt Argus
+  // never saw, nor by one that is all the provider's own text (an event, a reminder, a command's output)
+  const prompts = turns.map((t) => (t as { text?: string }).text);
+  const seen = prompts.filter((t) => !isPlaceholderTurn(t));
+  const named = seen.map(saidIn).find(Boolean) || promptTitle(seen[0]) || promptTitle(prompts[0]);
   const created = header?.created ?? new Date(mtimeMs).toISOString();
   const lastT = Math.max(0, ...events.map((e) => e._t ?? 0));
   return {
     id,
-    title: title || (first?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || id,
+    title: title || named.slice(0, 120) || id,
     tags,
     created,
     updated: Math.max(Date.parse(created) + lastT, mtimeMs) || mtimeMs,

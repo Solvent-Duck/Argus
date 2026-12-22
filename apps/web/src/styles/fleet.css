@@ -294,13 +294,25 @@
   white-space: nowrap;
   color: var(--ink);
 }
+/* a long branch or repository name gives way; its glyph and count stay whole */
+.fleet-frame-name,
+.fleet-frame-head .fleet-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fleet-frame-head > svg,
+.fleet-frame-head .fleet-n {
+  flex: none;
+}
 .fleet-frame.level-0 .fleet-frame-name {
   font-size: 20px;
   font-weight: 600;
 }
 .fleet-frame.level-1 .fleet-frame-head {
   align-items: center;
-  padding: 9px 18px 0;
+  /* less room on the right, where nothing lines up with it, so a branch name shows more of itself */
+  padding: 9px 8px 0 18px;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--muted);

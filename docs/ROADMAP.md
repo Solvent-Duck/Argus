@@ -90,8 +90,8 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [x] A relay the cloud can reach (`packages/relay`, deployed on Railway) that the bridge collects from; checked end to end from this machine
   - [x] Hooks a cloud sandbox can run: `npm run hooks -- install claude|cursor --project <folder>` writes a plain-JavaScript copy of the hook and the project's hook settings; checked as a sandbox would run it, through the relay
   - [x] Checked with a real Claude Code cloud session (2026-12-22): its prompt, tool calls and result reached the Fleet through the relay. The cloud environment needs the relay's host allowed in its network settings, and `ARGUS_URL` and `ARGUS_TOKEN` among its variables
-  - [x] One repository's sessions sit together wherever they run: the Fleet groups by `owner/name` from the repository's `origin` remote, and by folder only where there is no remote. Checked through the relay from a second clone; a real cloud session reports the name once this is on the branch it opens
-  - [ ] A session's title can start with a `<system-reminder>` block the provider put in front of the prompt: leave those out of titles
+  - [x] One repository's sessions sit together wherever they run: the Fleet groups by `owner/name` from the repository's `origin` remote, and by folder only where there is no remote. Checked with a real cloud session, which joined the local sessions' group
+  - [x] A session is titled by the first thing someone said to it: blocks the provider wraps around a prompt (`<system-reminder>` and the like) are left out, and a brief written by another session is titled by its task
   - [ ] Cursor's Cloud Agents API, for sessions whose hooks cannot report
 
 ## Deliverables

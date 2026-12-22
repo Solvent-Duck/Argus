@@ -1,5 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { axesIn, clip, domainOf, figuresIn, parseLinks, stripMarkers } from "../src/index.ts";
+import { axesIn, clip, domainOf, figuresIn, parseLinks, promptTitle, saidIn, stripMarkers } from "../src/index.ts";
+
+describe("what the person said", () => {
+  it("leaves out the blocks a provider puts around a prompt", () => {
+    expect(saidIn("<system-reminder>\nThe pull request was merged.\n</system-reminder>\n\n\nwhats next")).toBe(
+      "whats next",
+    );
+    expect(
+      saidIn(
+        '<system-reminder>a</system-reminder>\nFix   the\ncart <side-sessions-event kind="x">b</side-sessions-event>',
+      ),
+    ).toBe("Fix the cart");
+    // nothing of the person's: an event, or a command they ran themselves
+    expect(saidIn("<system-reminder>a</system-reminder><side-sessions-event>b</side-sessions-event>")).toBe("");
+    expect(saidIn("<bash-input>npm test</bash-input><bash-stdout>ok</bash-stdout><bash-stderr></bash-stderr>")).toBe(
+      "",
+    );
+    expect(saidIn(undefined)).toBe("");
+  });
+
+  it("keeps markup the person pasted, and a prompt that only looks like a brief", () => {
+    expect(saidIn("Why does <div class='a'>x</div> not center?")).toBe("Why does <div class='a'>x</div> not center?");
+    expect(saidIn("Background (from the meeting): we need a cart")).toBe(
+      "Background (from the meeting): we need a cart",
+    );
+  });
+
+  it("takes the task from a brief another session wrote", () => {
+    const brief =
+      "Background (from the session that started this one):\nArgus is a visualizer.\nIt has hooks.\n\nTask:\nRun the pre-check and report.\n\n1. node --version";
+    expect(saidIn(brief)).toBe("Run the pre-check and report. 1. node --version");
+  });
+
+  it("titles a prompt with the person's words, or with what it holds when there are none", () => {
+    expect(promptTitle("<system-reminder>a</system-reminder> Merge it")).toBe("Merge it");
+    expect(promptTitle("<bash-input>npm test</bash-input><bash-stdout>ok</bash-stdout>")).toBe("npm test ok");
+    expect(promptTitle("x".repeat(300))).toHaveLength(120);
+    expect(promptTitle(null)).toBe("");
+  });
+});
 
 describe("parseLinks", () => {
   it("reads the Links: JSON array Claude Code embeds in WebSearch results", () => {
