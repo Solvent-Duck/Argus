@@ -7,6 +7,7 @@ import { api } from "../engine/api.ts";
 import { selectAgent, setFrame } from "../engine/player.ts";
 import { followAgent, get, set, useApp } from "../engine/store.ts";
 import { VisualNode } from "../visuals/VisualNode.tsx";
+import { AnswerCard, ChangesCard, FoldCard, NextCard, RunLine, TriggerCard, whereIs } from "./FlowNodes.tsx";
 import { Glyph, type GlyphName, toolkitGlyph } from "./glyphs.tsx";
 import { CommonsCard, TerritoryHead } from "./TeamNodes.tsx";
 
@@ -15,12 +16,6 @@ export interface Point {
   y: number;
 }
 
-const PHASES = [
-  ["gather", "Gather"],
-  ["weigh", "Weigh"],
-  ["conclude", "Conclude"],
-] as const;
-
 function classFor(n: SceneNode): string {
   switch (n.type) {
     case "goal":
@@ -28,13 +23,19 @@ function classFor(n: SceneNode): string {
     case "query":
       return `query ${n.status}`;
     case "dot":
-      return `dot${n.read ? " read" : ""}${n.gone ? " gone" : ""}`;
+      return `dot${n.read ? " read" : ""}`;
     case "source":
       return `source ${n.status}`;
     case "call":
-      return `call${n.waiting ? " gate" : ""} k-${n.kind} ${LEGACY_CLASS[n.kind] ?? ""} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}${n.frame ? ` frame task-${n.frame.status}${n.frame.collapsed ? " collapsed" : ""}${n.frame.background ? " bg" : ""} depth-${Math.min(n.frame.depth, 3)}` : ""}`;
+      return `call${n.waiting ? " gate" : ""} k-${n.kind} ${n.status}${n.permission ? ` perm-${n.permission}` : ""}${n.scope && n.scope !== "main" ? " in-agent" : ""}${n.frame ? ` frame task-${n.frame.status}${n.frame.collapsed ? " collapsed" : ""}${n.frame.background ? " bg" : ""} depth-${Math.min(n.frame.depth, 3)}` : ""}`;
     case "turn":
-      return `turnhead${n.current ? " current" : ""}`;
+      return `turnhead by-${n.trigger}${n.current ? " current" : ""}${n.open ? "" : " folded"}`;
+    case "answer":
+      return `answer ${n.state}`;
+    case "next":
+      return `next k-${n.kind}`;
+    case "fold":
+      return `fold${n.open ? " open" : ""}`;
     case "marker":
       return `marker k-${n.kind}`;
     case "attachment":
@@ -59,17 +60,15 @@ export function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
-/** The muted token count after a step's label. */
+/** What a step added to the context, where that is a lot; the inspector has it for every step. */
+const MANY_TOKENS = 5000;
 function Tok({ n }: { n: number | undefined }) {
-  return n ? (
+  return n && n >= MANY_TOKENS ? (
     <span className="tok" title={`${n.toLocaleString()} tokens`}>
       {formatTokens(n)} tok
     </span>
   ) : null;
 }
-
-/** compute and effect cards keep the mockup's notched and dashed shapes */
-const LEGACY_CLASS: Partial<Record<CallKind, string>> = { compute: "transform", effect: "effect" };
 
 export const CALL_GLYPH: Record<CallKind, GlyphName> = {
   compute: "transform",
@@ -101,6 +100,27 @@ const plainPlan = (md: string) =>
     .filter((l) => l.trim())
     .join("\n");
 
+/** A line of a call's input or result, readable: an object's fields rather than its JSON. */
+function readable(s: string): string {
+  if (!/^\s*[{[]/.test(s)) return s;
+  try {
+    const v: unknown = JSON.parse(s);
+    if (v && typeof v === "object" && !Array.isArray(v))
+      return Object.entries(v)
+        .filter(([, x]) => typeof x === "string" || typeof x === "number")
+        .map(([k, x]) => `${k}: ${x}`)
+        .join(" · ");
+  } catch {
+    // cut short, or not JSON after all: without its punctuation
+  }
+  return s
+    .replace(/[{}[\]"\\]+/g, " ")
+    .replace(/\s*:\s*/g, ": ")
+    .replace(/\s+,\s*/g, " · ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
   const x = n.extra;
   const status =
@@ -110,7 +130,7 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
         : n.elapsedS
           ? `running · ${n.elapsedS}s`
           : "running…"
-      : n.out || n.detail;
+      : readable(n.out || n.detail);
   const badge = n.waiting ? (
     <span className="tag wait">waiting for you</span>
   ) : n.permission === "denied" ? (
@@ -120,8 +140,6 @@ function CallBody({ n }: { n: Extract<SceneNode, { type: "call" }> }) {
     <span className={`tag${n.kind === "effect" ? " fx" : ""}`} title={n.server}>
       {connectorName(n.server)}
     </span>
-  ) : n.kind === "effect" ? (
-    <span className="tag">changes files</span>
   ) : n.kind === "skill" ? (
     <span className="tag">skill</span>
   ) : n.kind === "agent" ? (
@@ -338,82 +356,36 @@ function AttachmentBody({ n }: { n: Extract<SceneNode, { type: "attachment" }> }
 
 function Body({ n }: { n: SceneNode }) {
   switch (n.type) {
-    case "goal": {
-      const pi = n.phase === "done" ? 3 : PHASES.findIndex(([p]) => p === n.phase);
-      return (
-        <>
-          <div className="ask">{n.prompt || "Waiting for a run"}</div>
-          <div className="meta">
-            {PHASES.map(([p, label], i) => (
-              <span key={p} className="phase-wrap">
-                {i > 0 && <span className="sep">→</span>}
-                <span className={`phase ${i === pi ? "on" : i < pi ? "past" : ""}`}>{label}</span>
-              </span>
-            ))}
-            {n.elapsedMs != null && (
-              <>
-                <span className="sep">·</span>
-                <span>answered in {(n.elapsedMs / 1000).toFixed(0)}s</span>
-              </>
-            )}
-            {n.turns > 1 && (
-              <>
-                <span className="sep">·</span>
-                <span>{n.turns} turns</span>
-              </>
-            )}
-            {n.model && (
-              <>
-                <span className="sep">·</span>
-                <span>{n.model}</span>
-              </>
-            )}
-            {n.usage.output > 0 && (
-              <>
-                <span className="sep">·</span>
-                <span title="Tokens the agent wrote, and the size of its context at the latest step">
-                  {formatTokens(n.usage.output)} tokens out
-                  {n.usage.context ? ` · ${formatTokens(n.usage.context)} in context` : ""}
-                </span>
-              </>
-            )}
-            {n.usage.costUsd > 0 && (
-              <>
-                <span className="sep">·</span>
-                <span className="goal-cost" title="What the session has cost so far">
-                  {n.usage.costUsd >= 0.01 ? `$${n.usage.costUsd.toFixed(2)}` : "<$0.01"}
-                </span>
-              </>
-            )}
-          </div>
-        </>
-      );
-    }
+    case "goal":
+      return <RunLine n={n} />;
     case "colhead":
       return <>{n.label}</>;
     case "turn":
-      return (
-        <>
-          <span className="chip">Turn {n.n}</span>
-          <span className="turntext" title={n.text}>
-            {n.text}
-          </span>
-        </>
-      );
+      return <TriggerCard n={n} />;
+    case "answer":
+      return <AnswerCard n={n} />;
+    case "changes":
+      return <ChangesCard n={n} />;
+    case "next":
+      return <NextCard n={n} />;
+    case "fold":
+      return <FoldCard n={n} />;
     case "query":
       return (
         <>
-          <Glyph name="query" />
-          <span className="q" title={n.label}>
-            {n.label}
-          </span>
-        </>
-      );
-    case "qcount":
-      return (
-        <>
-          {n.results ? `${n.summary || `${n.results} results`} · ${n.read} read` : n.summary || "no results"}
-          {n.tokens ? ` · ${formatTokens(n.tokens)} tok` : ""}
+          <div className="top">
+            <Glyph name="query" />
+            <span className="lbl" title={n.label}>
+              {n.label}
+            </span>
+          </div>
+          <div className="sub">
+            {n.status === "pending"
+              ? "searching…"
+              : n.results
+                ? `${n.results} result${n.results === 1 ? "" : "s"} · ${n.read} read`
+                : n.summary || "no results"}
+          </div>
         </>
       );
     case "dot":
@@ -422,21 +394,16 @@ function Body({ n }: { n: SceneNode }) {
       return (
         <>
           <div className="top">
-            <Glyph name="source" />
-            <span>{n.domain}</span>
-            {n.origin && <span className="origin">via {n.origin}</span>}
-            <Tok n={n.tokens} />
+            <Glyph name={n.url.startsWith("file:") ? "doc" : "source"} />
+            <span className="lbl" title={n.title}>
+              {n.title}
+            </span>
           </div>
-          <div className="title" title={n.title}>
-            {n.title}
+          <div className="sub" title={n.url}>
+            {whereIs(n)}
+            {n.origin && ` via ${n.origin}`}
+            {n.extract && ` · ${n.extract}`}
           </div>
-        </>
-      );
-    case "extract":
-      return (
-        <>
-          <Glyph name="extract" />
-          <span>{n.text}</span>
         </>
       );
     case "choice": {
@@ -552,18 +519,8 @@ export const NodeView = memo(function NodeView({ node: n, enterFrom, hl, selecte
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const sized =
-    n.type === "dot" ||
-    n.type === "query" ||
-    n.type === "call" ||
-    n.type === "turn" ||
-    n.type === "visual" ||
-    n.type === "deliverable" ||
-    n.type === "figure" ||
-    n.type === "attachment" ||
-    n.type === "marker" ||
-    n.type === "territory" ||
-    n.type === "commons";
+  // cards are as tall as the layout made them; only words standing on their own size themselves
+  const sized = n.type !== "thought" && n.type !== "colhead" && n.type !== "goal";
   return (
     <div
       ref={ref}

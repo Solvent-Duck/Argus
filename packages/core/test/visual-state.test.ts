@@ -59,17 +59,13 @@ describe("visuals in the sample run", () => {
     expect(levels).toEqual(["read", "read", "computed", null]);
   });
 
-  it("lays visuals out in the results lane, one linear column without overlap", () => {
+  it("lays visuals out in the output lane, one under the other", () => {
     const vis = scene.nodes.filter((n): n is Extract<SceneNode, { type: "visual" }> => n.type === "visual");
     expect(vis).toHaveLength(4);
-    expect(vis.every((n) => n.x === scene.lanes.results.x)).toBe(true);
-    expect(scene.lanes.results.cols).toBe(1);
+    expect(vis.every((n) => n.x === scene.lanes.out.x)).toBe(true);
     for (const a of vis)
       for (const b of vis) if (a !== b) expect(a.y < b.y + b.h && b.y < a.y + a.h, `${a.id}/${b.id}`).toBe(false);
-    expect(scene.byId.get("h:results")).toMatchObject({ type: "colhead", label: "Results" });
-    const goal = scene.byId.get("goal");
-    expect((goal?.x ?? 0) + (goal?.w ?? 0)).toBeGreaterThanOrEqual(Math.max(...vis.map((n) => n.x + n.w)));
-    expect(scene.bounds.x1).toBeGreaterThan(scene.lanes.results.x);
+    expect(scene.bounds.x1).toBeGreaterThanOrEqual(Math.max(...vis.map((n) => n.x + n.w)));
   });
 
   it("draws an edge from each source or computation to its visual", () => {

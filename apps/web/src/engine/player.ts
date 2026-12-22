@@ -17,7 +17,7 @@ import {
   teamId,
   WorkspaceTimeline,
 } from "@argus/core";
-import { followAgent, get, preferredAgentView, set, setView } from "./store.ts";
+import { followAgent, get, preferredAgentView, type SessionLinks, set, setView } from "./store.ts";
 
 export const workspace = new WorkspaceTimeline();
 /** One builder per agent, so switching agents keeps each canvas's reused bands. */
@@ -159,6 +159,7 @@ let cache: {
   bubble: boolean;
   idle: boolean;
   frames: ReadonlyMap<string, boolean>;
+  links: SessionLinks;
   scene: Scene;
 } | null = null;
 
@@ -167,7 +168,7 @@ let cache: {
  * or the cursor goes idle during playback.
  */
 export function currentScene(): Scene {
-  const { agent, frames } = get();
+  const { agent, frames, links } = get();
   const bubble = bubbleOpen();
   const rev = workspace.rev;
   const tl = agentView();
@@ -178,10 +179,13 @@ export function currentScene(): Scene {
     cache.agent !== agent ||
     cache.bubble !== bubble ||
     cache.idle !== idle ||
-    cache.frames !== frames
+    cache.frames !== frames ||
+    cache.links !== links
   ) {
-    const scene = builderFor(agent).build(tl.state, workspace.vt, { frames, actor: agent });
-    cache = { rev, agent, bubble, idle, frames, scene };
+    // the sessions around this one belong to the agent it was given to
+    const lead = !workspace.roster.length || workspace.roster[0]?.id === agent;
+    const scene = builderFor(agent).build(tl.state, workspace.vt, { frames, actor: agent, ...(lead ? links : {}) });
+    cache = { rev, agent, bubble, idle, frames, links, scene };
   }
   return cache.scene;
 }

@@ -1,9 +1,11 @@
 // Layout + scene graph: RunState -> positioned, render-ready nodes and edges.
-// Each user turn is a horizontal band, stacked top to bottom. Lanes line up across bands:
-//   gather (searches, then sources read) · weigh (claims, research lens only) · act (tool calls) · results (figures)
-// Within a band everything is append-only, so nothing jumps when new work arrives.
+// Each user turn is a horizontal band, read left to right as one flow (`flow.ts` works out its links):
+//   in: what set it off, then each thing it read beside the action that fed
+//   do: its actions in order, down one stream, the middle of a long one folded
+//   out: its answer, what it made and changed, and what it set off beyond the turn
+// and from there down to the trigger of the next. Finished turns of a long session fold to one row.
 // A sub-agent's call card is a frame: everything the sub-agent does is laid out inside it, nested to any depth,
-// and a frame can collapse to its card. Frames make the act lane as wide as its widest frame.
+// and a frame can collapse to its card. A card that is folded away has another that stands for it (`byId` finds it).
 // SceneBuilder caches each band's nodes by the turn's revision counter, so unchanged bands keep their node
 // objects (renderers can skip them) and only the active band is rebuilt.
 // Renderers (DOM today, possibly WebGL later) consume `Scene` and never touch RunState.
@@ -12,9 +14,11 @@ import type { Bounds } from "./camera.ts";
 import { type CursorStatus, cursorStatus, cursorVerb } from "./cursor.ts";
 import { type BottomLine, type Deliverable, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AttachmentKind, Stance } from "./events.ts";
+import { feeds, type Next, type NextKind, nextOf, type TriggerKind, triggerOf } from "./flow.ts";
 import { findPreset } from "./presets.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
+  type Control,
   type FigureTrace,
   figureTrace,
   type Phase,
@@ -39,36 +43,42 @@ export interface Rect {
   h: number;
 }
 
-/** Card widths. Exposed so renderers and tests agree. */
-export const WIDTH = { pill: 214, src: 236, axis: 262, call: 260, figure: 236, deliverable: 300 } as const;
-export const BAND_GAP = 72;
-export const TURN_HEAD = 44;
+export type LaneName = "in" | "do" | "out";
+export const LANE_ORDER: readonly LaneName[] = ["in", "do", "out"];
+/** Lane widths. The three and their gaps fit a laptop's canvas beside the chat at a size you can read. */
+export const LANE: Record<LaneName, number> = { in: 288, do: 372, out: 384 };
+export const LANE_GAP = 56;
+/** Widths of what goes in the output lane, where a visual can be narrower or wider. */
+export const WIDTH = { figure: LANE.out, deliverable: LANE.out } as const;
+/** Between turns: room for the line from one's output to the next one's trigger. */
+export const BAND_GAP = 56;
+/** The run's own line and the lane headings, above the first turn. */
+const HEADER = 66;
+const STEP_GAP = 16;
+const ROW_GAP = 16;
+const INTAKE_GAP = 8;
+const OUT_GAP = 14;
+/** how far an action may sit above the first thing that fed it, so neither lane waits long for the other */
+const INTAKE_LAG = 260;
+/** the most things beside one action before the rest fold */
+const INTAKE_MAX = 6;
+/** a turn of more than `over` actions shows its first and last ones, the middle folded, so all of it stays in view */
+export const FOLD = { over: 11, head: 2, tail: 5 } as const;
+/** a session of up to this many turns shows them all open; in a longer one, only the latest is */
+export const OPEN_TURNS = 3;
+const DOT = { size: 8, pitch: 13 } as const;
+const TRIGGER = { head: 38, line: 21, pad: 14, lines: 7, chars: 35 } as const;
+const ANSWER = { head: 38, line: 22, gap: 9, pad: 14, max: 320, folded: 66, chars: 50 } as const;
+const CHANGES = { head: 38, row: 24, pad: 12, rows: 8 } as const;
+const NEXT_H = 54;
+const CLAIM_H = 88;
+/** room right of the output for the line to the next turn */
+const MARGIN = 18;
 /** How long a thought stays as a bubble before collapsing to a mark. */
 export const THOUGHT_BUBBLE_MS = 3600;
 
-export type LaneName = "inputs" | "search" | "read" | "weigh" | "act" | "results";
-export const LANE_ORDER: readonly LaneName[] = ["inputs", "search", "read", "weigh", "act", "results"];
-/**
- * Lanes wrap into up to `maxCols` columns of even height, in reading order (down, then across), so a busy
- * turn grows wider before it grows taller. Results stay one linear column.
- * `width` is the footprint of one column; `pitch` is the distance between its columns.
- */
-export const LANE: Record<LaneName, { width: number; pitch: number; maxCols: number }> = {
-  inputs: { width: 200, pitch: 220, maxCols: 1 },
-  search: { width: 320, pitch: 336, maxCols: 3 },
-  read: { width: WIDTH.src, pitch: 262, maxCols: 3 },
-  weigh: { width: WIDTH.axis, pitch: 292, maxCols: 3 },
-  act: { width: WIDTH.call, pitch: 284, maxCols: 3 },
-  results: { width: WIDTH.figure, pitch: 0, maxCols: 1 },
-};
-/** A lane splits into another column for every this much stacked height, up to its maxCols. */
-export const COLUMN_TARGET = 560;
-export const LANE_GAP = 90;
-
 /** Frame geometry: the sub-agent's card on top, its work below, inset by `pad`. */
-export const FRAME = { head: 66, pad: 12, gap: 10, bottom: 12 } as const;
-/** Width of a search pill with its five columns of result dots. */
-const QUERY_W = WIDTH.pill + 12 + 4 * 17 + 9;
+export const FRAME = { head: 86, pad: 12, gap: 10, bottom: 12 } as const;
 
 /** What a sub-agent frame shows beyond its call card. */
 export interface FrameInfo {
@@ -90,6 +100,18 @@ export interface SceneOptions {
   frames?: ReadonlyMap<string, boolean>;
   /** who the cursor belongs to: the agent id (defaults to `agent`) */
   actor?: string;
+  /** the session that started this one */
+  startedBy?: { id: string; title: string };
+  /** sessions this one started, with when (on this run's clock) and how they stand */
+  started?: readonly { id: string; title: string; t: number; status?: string }[];
+}
+
+/** What a turn did to one file, over all its edits. */
+export interface FileChange {
+  file: string;
+  added: number;
+  removed: number;
+  created: boolean;
 }
 
 /** An actor's cursor: where it is, what it is doing there, and whether it is working. */
@@ -109,40 +131,6 @@ export interface SceneCursor {
 /** Frames start expanded for direct sub-agents and while running; finished nested ones start collapsed. */
 export const frameExpandedByDefault = (depth: number, status: TaskStatus): boolean =>
   depth <= 1 || status === "running";
-
-/** Splits stacked heights into at most `k` contiguous columns, minimising the tallest. Returns column starts. */
-export function balanceColumns(heights: readonly number[], k: number): number[] {
-  if (k <= 1 || heights.length <= 1) return [0];
-  const fits = (limit: number) => {
-    let cols = 1;
-    let acc = 0;
-    for (const h of heights) {
-      if (acc + h > limit && acc > 0) {
-        cols++;
-        acc = 0;
-      }
-      acc += h;
-    }
-    return cols <= k;
-  };
-  let lo = Math.max(...heights);
-  let hi = heights.reduce((a, b) => a + b, 0);
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (fits(mid)) hi = mid;
-    else lo = mid + 1;
-  }
-  const starts = [0];
-  let acc = 0;
-  heights.forEach((h, i) => {
-    if (acc + h > lo && acc > 0) {
-      starts.push(i);
-      acc = 0;
-    }
-    acc += h;
-  });
-  return starts;
-}
 
 interface Base extends Rect {
   id: string;
@@ -174,12 +162,45 @@ export type SceneNode = Base &
         usage: { output: number; context: number; costUsd: number };
       }
     | { type: "colhead"; label: string }
-    | { type: "turn"; n: number; text: string; current: boolean }
-    | { type: "query"; label: string; status: Status; tool: string }
-    | { type: "qcount"; results: number; read: number; summary: string }
-    | { type: "dot"; read: boolean; gone: boolean; title: string }
-    | { type: "source"; domain: string; title: string; status: Status; origin: string; url: string }
-    | { type: "extract"; text: string }
+    | {
+        /** what set a turn off: who or what, and what it said */
+        type: "turn";
+        n: number;
+        text: string;
+        /** lines of the text that show */
+        lines: number;
+        trigger: TriggerKind;
+        by: string;
+        current: boolean;
+        /** one of several: it is numbered, and folds */
+        many: boolean;
+        open: boolean;
+        /** the session that started it, to open */
+        session?: string;
+      }
+    | { type: "answer"; text: string; state: "writing" | "done" }
+    | { type: "changes"; files: FileChange[] }
+    | {
+        /** something the turn set going: a session, background work, a pull request, a schedule */
+        type: "next";
+        kind: NextKind;
+        label: string;
+        detail: string;
+        count: number;
+        status?: string;
+        session?: string;
+      }
+    | {
+        /** stands for what is folded away. `toggle` is the key that opens it (`SceneOptions.frames`) */
+        type: "fold";
+        toggle: string;
+        label: string;
+        detail: string;
+        open: boolean;
+      }
+    | { type: "query"; label: string; status: Status; tool: string; results: number; read: number; summary: string }
+    | { type: "dot"; read: boolean; title: string }
+    | { type: "source"; domain: string; title: string; status: Status; origin: string; url: string; extract?: string }
     | { type: "choice"; text: string; tally: StanceTally }
     | {
         type: "call";
@@ -255,12 +276,32 @@ export type SceneNodeType = SceneNode["type"];
 /** A scene node before layout assigns its rectangle. Distributes over the union. */
 type Unplaced<N = SceneNode> = N extends SceneNode ? Omit<N, keyof Rect> : never;
 
-export type EdgeKind = "feed" | Exclude<Stance, "silent"> | "figure" | "shared" | "consult";
+/**
+ * `start` trigger to first action · `feed` read on the way to an action · `used` read, and named by it · `flow` one
+ * action to the next · `result` to what it made · `pending` to an answer still coming · `spawn` to what it set off,
+ * and from that to the turn it caused · `then` output to the next trigger
+ */
+export type EdgeKind =
+  | "start"
+  | "feed"
+  | "used"
+  | "flow"
+  | "result"
+  | "pending"
+  | "spawn"
+  | "then"
+  | Exclude<Stance, "silent">
+  | "figure"
+  | "shared"
+  | "consult";
 export interface SceneEdge {
   id: string;
   kind: EdgeKind;
   d: string;
   urls: string[];
+  /** the cards it joins, where it joins two */
+  from?: string;
+  to?: string;
   /** on the team canvas, the agent whose work it connects */
   agent?: string;
 }
@@ -277,14 +318,16 @@ export interface Scene {
   bounds: Bounds;
   /** turn bands, top to bottom */
   bands: { turn: number; y: number; h: number }[];
-  /** x origin, column count and width of each lane, widest band wins */
-  lanes: Record<LaneName, { x: number; cols: number; w: number }>;
+  /** x origin and width of each lane, widest band wins */
+  lanes: Record<LaneName, { x: number; w: number }>;
   /** the area of active work: the cursor's lane, near the cursor, within its turn. The whole run when idle. */
   focus: Bounds;
+  /** the turn in hand, at a size that can be read: what the camera follows */
+  now: Bounds;
 }
 
-/** Figure values are 24px mono: about 14 characters fit a line of the card. Long values wrap, up to 3 lines. */
-const FIGURE_CHARS_PER_LINE = 14;
+/** Figure values are 24px mono: about 24 characters fit a line of the card. Long values wrap, up to 3 lines. */
+const FIGURE_CHARS_PER_LINE = 24;
 const FIGURE_LINE = 27;
 export const FIGURE_MAX_LINES = 3;
 
@@ -326,7 +369,7 @@ export const DELIVERABLE_ROWS = {
   stepPad: 5,
   pad: 10,
 } as const;
-/** text width of the card: 300 wide less its padding (28), at a conservative width per character */
+/** text width of the card: the lane less its padding (28), at a conservative width per character */
 const DL_TEXT_W = WIDTH.deliverable - 28;
 const DL_CHARS = {
   title: Math.floor(DL_TEXT_W / 7.8),
@@ -379,14 +422,26 @@ export const deliverableHeight = (
 /** Card height by kind, so layout and DOM agree; the renderer sets it explicitly and clips overflow. */
 export function callHeight(w: Pick<Work, "kind" | "extra">): number {
   const x = w.extra;
-  if (x?.type === "todos") return 64 + 19 * Math.min(x.items.length, 8) + (x.items.length > 8 ? 19 : 0);
-  if (x?.type === "questions") return Math.min(220, 44 + 50 * x.questions.length);
-  if (x?.type === "plan") return 150;
-  if (x?.type === "command") return 72;
-  if (w.kind === "agent") return 66;
-  if (x?.type === "consult") return x.reply ? 104 : 78;
-  if (w.kind === "meta") return 34;
-  return 54;
+  if (x?.type === "todos") return 72 + 22 * Math.min(x.items.length, 8) + (x.items.length > 8 ? 22 : 0);
+  if (x?.type === "questions") return Math.min(260, 48 + 62 * x.questions.length);
+  if (x?.type === "plan") return 178;
+  if (x?.type === "command") return 86;
+  if (w.kind === "agent") return FRAME.head;
+  if (x?.type === "consult") return x.reply ? 124 : 94;
+  if (w.kind === "meta") return 40;
+  return 64;
+}
+
+/** Markdown's own marks take room in the source and none in the answer as drawn. */
+const plain = (md: string): string => md.replace(/```[^\n]*\n?|\*\*|`|^#+\s+/gm, "").replace(/\]\([^)]*\)/g, "]");
+/** About how tall an answer draws at the lane's width, up to `max`; a longer one fades out at the bottom. */
+export function answerHeight(md: string, max: number): number {
+  let h = 0;
+  for (const line of plain(md).trim().split("\n")) {
+    h += line.trim() ? wrapText(line, ANSWER.chars).length * ANSWER.line : ANSWER.gap;
+    if (h >= max) return max;
+  }
+  return h;
 }
 
 export function edgePath(
@@ -418,10 +473,6 @@ export function edgePath(
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
 }
 
-function isFolded(S: RunState, turn: number, status: Status, doneT: number | null): boolean {
-  return status !== "pending" && S.axes.some((a) => a.turn === turn && a.t > (doneT ?? Number.POSITIVE_INFINITY));
-}
-
 /** "via EIA" badge, shown only when the scored origin differs from the site the source was read on. */
 function originBadge(domain: string, origin: string): string {
   if (!origin) return "";
@@ -440,66 +491,141 @@ interface BandItems {
   attachments: RunState["attachments"];
   markers: RunState["markers"];
 }
+const noItems = (): BandItems => ({
+  queries: [],
+  sources: [],
+  axes: [],
+  work: [],
+  figures: [],
+  visuals: [],
+  deliverables: [],
+  attachments: [],
+  markers: [],
+});
+
+/** What a turn was asked and what it said, from the conversation. */
+interface TurnText {
+  asked: string;
+  /** when it began */
+  t: number;
+  thread?: string;
+  answer: string;
+  /** its latest words before the answer */
+  saying: string;
+}
+function turnTexts(S: RunState): Map<number, TurnText> {
+  const out = new Map<number, TurnText>();
+  let turn = 0;
+  for (const m of S.chat) {
+    if (m.kind === "user") {
+      turn++;
+      out.set(turn, { asked: m.text, t: m.t, ...(m.thread ? { thread: m.thread } : {}), answer: "", saying: "" });
+      continue;
+    }
+    // a run recorded without its prompt still has one turn
+    let x = out.get(Math.max(1, turn));
+    if (!x) {
+      x = { asked: S.prompt, t: 0, answer: "", saying: "" };
+      out.set(1, x);
+    }
+    if (m.kind === "answer") x.answer = m.text;
+    else if (m.kind === "text") x.saying = m.text;
+  }
+  if (!out.size && S.prompt) out.set(1, { asked: S.prompt, t: 0, answer: "", saying: "" });
+  return out;
+}
 
 const HEADS = [
-  ["h:inputs", "inputs", "Inputs"],
-  ["h:search", "search", "Searches"],
-  ["h:read", "read", "Read"],
-  ["h:weigh", "weigh", "Claims weighed"],
-  ["h:act", "act", "Work"],
-  ["h:results", "results", "Results"],
+  ["h:in", "in", "Trigger and sources"],
+  ["h:do", "do", "Actions"],
+  ["h:out", "out", "Output and what comes next"],
 ] as const;
 
+/** A link between two cards of a band, before they have places. */
+interface Link {
+  id: string;
+  kind: EdgeKind;
+  from: string;
+  to: string;
+  urls: string[];
+}
 /** A band laid out with lane-relative x, before lanes get their origins. */
 interface BandPlan {
   placed: { lane: LaneName | null; node: SceneNode }[];
-  cols: Record<LaneName, number>;
-  /** how wide each lane's columns span in this band */
+  /** the card that stands for each one folded away */
+  alias: Map<string, string>;
+  links: Link[];
+  /** the card that leads to the next turn, and what this turn set off with the names a later trigger may use */
+  last: string;
+  next: { id: string; refs: string[] }[];
   extent: Record<LaneName, number>;
   h: number;
 }
+interface Band {
+  key: string;
+  plan: BandPlan;
+  originsKey: string;
+  nodes: SceneNode[];
+}
 
-/** One stacked item in a lane: a card plus anything drawn with it (dots, an extract, a frame's contents). */
+/** One item in a lane: a card plus anything drawn with it (a search's dots, a frame's contents). */
 interface Unit {
   h: number;
-  w: number;
   emit: (x: number, y: number) => void;
 }
-const UNIT_GAP: Record<LaneName, number> = { inputs: 12, search: 0, read: 12, weigh: 20, act: 14, results: 14 };
+interface Item {
+  id: string;
+  t: number;
+  unit: Unit;
+  /** every node id that goes with it, for the card that stands for it when it is folded */
+  ids: string[];
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "22 commands · 10 edits · 2 failed": what a folded stretch of actions was. */
+function sumUp(work: readonly Work[], other: number): string {
+  const edits = work.filter((w) => w.extra?.type === "diff").length;
+  const commands = work.filter((w) => w.extra?.type === "command").length;
+  const agents = work.filter((w) => w.kind === "agent").length;
+  const failed = work.filter((w) => w.status === "failed").length;
+  const rest = work.length - edits - commands - agents + other;
+  return [
+    commands && plural(commands, "command"),
+    edits && plural(edits, "edit"),
+    agents && plural(agents, "sub-agent"),
+    rest &&
+      plural(rest, edits || commands || agents ? "other" : "step", edits || commands || agents ? "other" : "steps"),
+    failed && `${failed} failed`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 export class SceneBuilder {
-  private cache = new Map<number, { key: string; plan: BandPlan; originsKey: string; nodes: SceneNode[] }>();
+  private cache = new Map<number, Band>();
 
   reset(): void {
     this.cache.clear();
   }
 
   build(S: RunState, vt: number, opts: SceneOptions = {}): Scene {
-    const multi = S.turns > 1;
     const framesKey = opts.frames ? [...opts.frames].map(([k, v]) => `${k}:${+v}`).join(",") : "";
+    const texts = turnTexts(S);
 
     // bucket items by turn
     const buckets = new Map<number, BandItems>();
     const bucket = (t: number) => {
-      let b = buckets.get(t);
+      // what came before any prompt belongs to the first turn
+      const turn = Math.max(1, t);
+      let b = buckets.get(turn);
       if (!b) {
-        b = {
-          queries: [],
-          sources: [],
-          axes: [],
-          work: [],
-          figures: [],
-          visuals: [],
-          deliverables: [],
-          attachments: [],
-          markers: [],
-        };
-        buckets.set(t, b);
+        b = noItems();
+        buckets.set(turn, b);
       }
       return b;
     };
     for (const q of S.queries) bucket(q.turn).queries.push(q);
-    for (const s of S.sources) bucket(s.turn).sources.push(s);
+    for (const s of S.sources) if (s.turn) bucket(s.turn).sources.push(s);
     for (const a of S.axes) bucket(a.turn).axes.push(a);
     for (const w of S.work) bucket(w.turn).work.push(w);
     for (const f of S.figures) bucket(f.turn).figures.push(f);
@@ -507,94 +633,120 @@ export class SceneBuilder {
     for (const d of S.deliverables) bucket(d.turn).deliverables.push(d);
     for (const a of S.attachments) bucket(a.turn).attachments.push(a);
     for (const m of S.markers) bucket(m.turn).markers.push(m);
-    const turns = [
-      ...new Set([...buckets.keys(), ...(multi ? Array.from({ length: S.turns }, (_, i) => i + 1) : [])]),
-    ].sort((a, b) => a - b);
+    const turns = [...new Set([...buckets.keys(), ...texts.keys()])].sort((a, b) => a - b);
+    const lastTurn = turns.at(-1) ?? 0;
+
+    // sessions this one started, by the turn they were started in
+    const began = new Map<number, NonNullable<SceneOptions["started"]>[number][]>();
+    for (const c of opts.started ?? []) {
+      const turn = turns.findLast((t) => (texts.get(t)?.t ?? 0) <= c.t) ?? turns[0];
+      if (turn !== undefined) began.set(turn, [...(began.get(turn) ?? []), c]);
+    }
 
     // plan each band (cached by its revision and position), then place lanes using the widest band
-    const plans: {
-      turn: number;
-      y: number;
-      entry: { key: string; plan: BandPlan; originsKey: string; nodes: SceneNode[] };
-    }[] = [];
+    const plans: { turn: number; y: number; band: Band }[] = [];
     let y = 0;
     for (const turn of turns) {
-      const items = buckets.get(turn) ?? {
-        queries: [],
-        sources: [],
-        axes: [],
-        work: [],
-        figures: [],
-        visuals: [],
-        deliverables: [],
-        attachments: [],
-        markers: [],
-      };
-      const key = `${S.bandRev[turn] ?? 0}|${y}|${multi}|${multi && turn === S.turns}|${framesKey}`;
-      let entry = this.cache.get(turn);
-      if (!entry || entry.key !== key) {
-        entry = { key, plan: this.planBand(S, turn, items, y, multi, opts), originsKey: "", nodes: [] };
-        this.cache.set(turn, entry);
+      const x = texts.get(turn) ?? { asked: "", t: 0, answer: "", saying: "" };
+      const last = turn === lastTurn;
+      // finished turns fold to a row, so a long session reads as a list with its current turn open at the end
+      const open = opts.frames?.get(`turn:${turn}`) ?? (last || lastTurn <= OPEN_TURNS);
+      const running = last && S.phase !== "done";
+      const waiting = last ? [...S.controls.values()].filter((c) => c.status === "pending") : [];
+      const sessions = began.get(turn) ?? [];
+      const key = [
+        S.bandRev[turn] ?? 0,
+        y,
+        last,
+        open,
+        running,
+        lastTurn > 1,
+        x.answer.length,
+        x.saying.length,
+        waiting.map((c) => c.id).join(","),
+        sessions.map((c) => `${c.id}:${c.status}`).join(","),
+        turn === turns[0] ? (opts.startedBy?.title ?? "") : "",
+        framesKey,
+      ].join("|");
+      let band = this.cache.get(turn);
+      if (!band || band.key !== key) {
+        const plan = this.planBand(S, turn, buckets.get(turn) ?? noItems(), x, y, {
+          open,
+          running,
+          many: lastTurn > 1,
+          last,
+          first: turn === turns[0],
+          waiting,
+          sessions,
+          opts,
+        });
+        band = { key, plan, originsKey: "", nodes: [] };
+        this.cache.set(turn, band);
       }
-      plans.push({ turn, y, entry });
-      y += entry.plan.h + BAND_GAP;
+      plans.push({ turn, y, band });
+      y += band.plan.h + BAND_GAP;
     }
     for (const t of this.cache.keys()) if (!turns.includes(t)) this.cache.delete(t);
 
     const lanes = {} as Scene["lanes"];
     let x = 0;
     for (const lane of LANE_ORDER) {
-      const cols = Math.max(0, ...plans.map((p) => p.entry.plan.cols[lane]));
-      const w = Math.max(0, ...plans.map((p) => p.entry.plan.extent[lane]));
-      lanes[lane] = { x, cols, w };
-      if (cols) x += w + LANE_GAP;
+      const w = Math.max(LANE[lane], ...plans.map((p) => p.band.plan.extent[lane]));
+      lanes[lane] = { x, w };
+      x += w + LANE_GAP;
     }
+    const width = x - LANE_GAP;
     const originsKey = LANE_ORDER.map((l) => lanes[l].x).join(",");
 
     const nodes: SceneNode[] = [];
     const bands: Scene["bands"] = [];
-    for (const { turn, y: by, entry } of plans) {
-      if (entry.originsKey !== originsKey) {
-        entry.nodes = entry.plan.placed.map(({ lane, node }) => (lane ? { ...node, x: node.x + lanes[lane].x } : node));
-        entry.originsKey = originsKey;
+    const alias = new Map<string, string>();
+    for (const { turn, y: by, band } of plans) {
+      if (band.originsKey !== originsKey) {
+        band.nodes = band.plan.placed.map(({ lane, node }) => (lane ? { ...node, x: node.x + lanes[lane].x } : node));
+        band.originsKey = originsKey;
       }
-      nodes.push(...entry.nodes);
-      bands.push({ turn, y: by, h: entry.plan.h });
+      nodes.push(...band.nodes);
+      for (const [k, v] of band.plan.alias) alias.set(k, v);
+      bands.push({ turn, y: by, h: band.plan.h });
     }
 
-    // global nodes: the goal band and column heads
-    const right = Math.max(1300, x - LANE_GAP + 20);
-    const first = S.chat.find((m) => m.kind === "user");
+    // the run's own line, above everything: who ran it, how long it took, what it cost
     nodes.unshift({
       id: "goal",
       type: "goal",
       urls: [],
       x: 0,
-      y: -170,
-      w: S.queries.length || S.work.length ? right : 1300,
-      h: 56,
-      prompt: multi && first?.kind === "user" ? first.text : S.prompt,
+      y: -HEADER,
+      w: width,
+      h: 24,
+      prompt: turns.length ? "" : S.prompt,
       phase: S.phase,
       model: S.model,
       elapsedMs: S.phase === "done" && S.endedAt != null ? S.endedAt - S.startedAt : null,
       turns: S.turns,
       usage: { output: S.tokens.output, context: S.tokens.context, costUsd: S.costUsd },
     });
-    for (const [id, lane, label] of HEADS)
-      if (lanes[lane].cols)
-        nodes.push({ id, type: "colhead", urls: [], label, x: lanes[lane].x, y: -40, w: 200, h: 12 });
+    if (turns.length)
+      for (const [id, lane, label] of HEADS)
+        nodes.push({ id, type: "colhead", urls: [], label, x: lanes[lane].x, y: -30, w: lanes[lane].w, h: 16 });
 
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    this.addThoughts(S, vt, nodes, byId);
-    const bounds = contentBounds(nodes, S);
-    const cursor = cursorPos(S, byId, bounds);
+    // whatever points at a card that is folded away finds the one that stands for it
+    for (const [k, v] of alias) {
+      const n = byId.get(v);
+      if (n && !byId.has(k)) byId.set(k, n);
+    }
+    this.addThoughts(S, vt, nodes, byId, alias);
+    const bounds = contentBounds(nodes);
+    const cursor = cursorPos(S, byId, lastTurn);
     const status = cursorStatus(S, vt);
     const cursors: SceneCursor[] = [
       { actor: opts.actor ?? "agent", node: S.cursor, ...cursor, verb: cursorVerb(S, status), status, since: S.lastT },
     ];
     return {
       nodes,
-      edges: buildEdges(S, byId),
+      edges: buildEdges(S, byId, plans, texts, lanes),
       byId,
       index: new SpatialIndex(nodes.filter((n) => n.type !== "thought")),
       cursor,
@@ -603,6 +755,7 @@ export class SceneBuilder {
       bands,
       lanes,
       focus: focusBounds(S, cursor, bounds, bands, lanes),
+      now: nowBounds(S, cursor, bounds, bands),
     };
   }
 
@@ -610,156 +763,106 @@ export class SceneBuilder {
     S: RunState,
     turn: number,
     items: BandItems,
+    text: TurnText,
     y0: number,
-    multi: boolean,
-    opts: SceneOptions,
+    o: {
+      open: boolean;
+      running: boolean;
+      many: boolean;
+      first: boolean;
+      last: boolean;
+      waiting: Control[];
+      sessions: NonNullable<SceneOptions["started"]>;
+      opts: SceneOptions;
+    },
   ): BandPlan {
     const placed: BandPlan["placed"] = [];
-    const cols: BandPlan["cols"] = { inputs: 0, search: 0, read: 0, weigh: 0, act: 0, results: 0 };
-    const extent: BandPlan["extent"] = { inputs: 0, search: 0, read: 0, weigh: 0, act: 0, results: 0 };
+    const alias: BandPlan["alias"] = new Map();
+    const links: Link[] = [];
+    const next: BandPlan["next"] = [];
+    const extent: BandPlan["extent"] = { in: 0, do: 0, out: 0 };
+    const opts = o.opts;
     let lane: LaneName | null = null;
     const add = (n: Unplaced, r: Rect) => placed.push({ lane, node: { ...r, turn, ...n } as SceneNode });
-    let top = y0;
-    if (multi) {
-      const user = S.chat.filter((m) => m.kind === "user")[turn - 1];
-      add(
-        {
-          id: `turn:${turn}`,
-          type: "turn",
-          urls: [],
-          n: turn,
-          text: user?.kind === "user" ? user.text : "",
-          current: turn === S.turns,
-        },
-        { x: 0, y: y0, w: 900, h: 28 },
-      );
-      top = y0 + TURN_HEAD;
-    }
-    let bottom = top;
+    const link = (kind: EdgeKind, from: string, to: string, urls: string[] = [], tag = "") =>
+      links.push({ id: `e:${kind}:${from}:${to}${tag}`, kind, from, to, urls });
+    let bottom = y0;
 
-    /**
-     * Lays a lane's units into balanced columns and records how many it used and how wide they span. A lane with
-     * wider units than usual (frames, visuals) spaces its columns to fit them.
-     */
-    const flow = (name: LaneName, units: Unit[]) => {
-      if (!units.length) return;
-      lane = name;
-      const gap = UNIT_GAP[name];
-      const width = Math.max(LANE[name].width, ...units.map((u) => u.w));
-      const pitch = Math.max(LANE[name].pitch, width + (LANE[name].pitch - LANE[name].width));
-      const heights = units.map((u) => u.h + gap);
-      const total = heights.reduce((a, b) => a + b, 0);
-      const k = Math.min(LANE[name].maxCols, Math.max(1, Math.ceil(total / COLUMN_TARGET)), units.length);
-      const starts = balanceColumns(heights, k);
-      let col = -1;
-      let y = top;
-      units.forEach((u, i) => {
-        if (starts.includes(i)) {
-          col++;
-          y = top;
-        }
-        u.emit(col * pitch, y);
-        y += u.h + gap;
-        bottom = Math.max(bottom, y - gap);
-      });
-      cols[name] = col + 1;
-      extent[name] = col * pitch + width;
-    };
+    // ---------- cards ----------
 
     // Sub-agent work goes inside its frame: everything whose scope is an agent call in this band.
     const frameIds = new Set(items.work.filter((w) => w.kind === "agent").map((w) => w.toolId));
     const framed = (scope: string) => scope !== "main" && frameIds.has(scope);
-    const kids = new Map<string, { t: number; unit: () => Unit }[]>();
-    const adopt = (scope: string, t: number, unit: () => Unit) => {
-      const list = kids.get(scope) ?? [];
-      list.push({ t, unit });
-      kids.set(scope, list);
-    };
+    const kids = new Map<string, { t: number; ids: () => string[]; unit: (w: number) => Unit }[]>();
 
-    const queryUnit = (q: RunState["queries"][number]): Unit => {
-      const folded = isFolded(S, turn, q.status, q.doneT);
+    // a search's results as dots at the end of its second line, filled where one was read
+    const dotsOf = (q: RunState["queries"][number], w: number) => q.results.slice(0, Math.floor((w - 160) / DOT.pitch));
+    const queryUnit = (q: RunState["queries"][number], w: number): Unit => {
+      const h = 54;
       return {
-        h: folded ? 62 : 76,
-        w: QUERY_W,
+        h,
         emit: (x, y) => {
+          const isRead = (r: { url: string }) => !!S.srcByUrl.get(r.url)?.read;
           add(
             {
               id: q.id,
               type: "query",
+              from: "cursor",
               urls: q.results.map((r) => r.url),
               toolIds: [q.toolId],
               scope: q.scope,
               label: q.label,
               status: q.status,
               tool: q.tool,
+              results: q.results.length,
+              read: q.results.filter(isRead).length,
+              summary: q.summary,
+              ...(q.tokens ? { tokens: q.tokens } : {}),
             },
-            { x, y, w: WIDTH.pill, h: 30 },
+            { x, y, w, h },
           );
-          const read = q.results.filter((r) => S.srcByUrl.get(r.url)?.read);
-          q.results.forEach((r, i) => {
-            const isRead = !!S.srcByUrl.get(r.url)?.read;
-            const k = read.indexOf(r);
-            const rect = folded
-              ? { x: x + WIDTH.pill + 10 + Math.max(k, 0) * 12, y: y + 11, w: 9, h: 9 }
-              : { x: x + WIDTH.pill + 12 + (i % 5) * 17, y: y + 2 + Math.floor(i / 5) * 17, w: 9, h: 9 };
+          dotsOf(q, w).forEach((r, i, all) => {
             add(
               {
                 id: r.id,
                 type: "dot",
                 from: q.id,
                 urls: [r.url],
-                read: isRead,
-                gone: folded && !isRead,
+                read: isRead(r),
                 title: `${r.title} · ${domainOf(r.url)}`,
               },
-              rect,
+              { x: x + w - 13 - (all.length - i) * DOT.pitch, y: y + 34, w: DOT.size, h: DOT.size },
             );
           });
-          if (q.status !== "pending")
-            add(
-              {
-                id: `${q.id}:count`,
-                type: "qcount",
-                urls: [],
-                results: q.results.length,
-                read: read.length,
-                ...(q.tokens ? { tokens: q.tokens } : {}),
-                summary: q.summary,
-              },
-              { x: x + 12, y: y + 37, w: 200, h: 12 },
-            );
         },
       };
     };
 
-    const sourceUnit = (s: RunState["sources"][number]): Unit => ({
-      h: s.extract ? 92 : 54,
-      w: WIDTH.src,
-      emit: (x, y) => {
-        add(
-          {
-            id: s.id,
-            type: "source",
-            from: s.fromDot ?? "cursor",
-            urls: [s.url],
-            toolIds: s.toolIds,
-            scope: s.scope,
-            url: s.url,
-            domain: s.domain,
-            title: s.title,
-            status: s.status,
-            origin: originBadge(s.domain, s.origin),
-            ...(s.tokens ? { tokens: s.tokens } : {}),
-          },
-          { x, y, w: WIDTH.src, h: 54 },
-        );
-        if (s.extract)
+    const sourceUnit = (s: RunState["sources"][number], w: number): Unit => {
+      const h = 54;
+      return {
+        h,
+        emit: (x, y) =>
           add(
-            { id: `${s.id}:x`, type: "extract", from: s.id, urls: [s.url], text: s.extract },
-            { x: x + 14, y: y + 58, w: WIDTH.src - 14, h: 34 },
-          );
-      },
-    });
+            {
+              id: s.id,
+              type: "source",
+              from: s.fromDot ?? "cursor",
+              urls: [s.url],
+              toolIds: s.toolIds,
+              scope: s.scope,
+              url: s.url,
+              domain: s.domain,
+              title: s.title,
+              status: s.status,
+              origin: originBadge(s.domain, s.origin),
+              ...(s.extract ? { extract: s.extract } : {}),
+              ...(s.tokens ? { tokens: s.tokens } : {}),
+            },
+            { x, y, w, h },
+          ),
+      };
+    };
 
     const callNode = (w: Work, frame?: FrameInfo): Unplaced => ({
       id: w.id,
@@ -784,24 +887,22 @@ export class SceneBuilder {
       ...(w.hooks?.length ? { hooks: w.hooks } : {}),
       ...(frame ? { frame } : {}),
     });
-
-    const callUnit = (w: Work): Unit => {
-      if (w.kind === "agent") return frameUnit(w);
+    const callUnit = (w: Work, width: number): Unit => {
+      if (w.kind === "agent") return frameUnit(w, width);
       const h = callHeight(w);
-      return { h, w: WIDTH.call, emit: (x, y) => add(callNode(w), { x, y, w: WIDTH.call, h }) };
+      return { h, emit: (x, y) => add(callNode(w), { x, y, w: width, h }) };
     };
 
     /** A sub-agent's frame: its card, then its work stacked inside in arrival order, nested frames included. */
-    const frameUnit = (w: Work): Unit => {
+    const frameUnit = (w: Work, width: number): Unit => {
       const task = S.tasks.get(w.toolId);
       const children = (kids.get(w.toolId) ?? []).sort((a, b) => a.t - b.t);
       const depth = task?.depth ?? 1;
       const status: TaskStatus =
         task?.status ?? (w.status === "pending" ? "running" : w.status === "failed" ? "failed" : "completed");
       const expanded = children.length > 0 && (opts.frames?.get(w.id) ?? frameExpandedByDefault(depth, status));
-      const units = expanded ? children.map((c) => c.unit()) : [];
-      const innerW = Math.max(0, ...units.map((u) => u.w));
-      const width = Math.max(WIDTH.call, innerW + 2 * FRAME.pad);
+      const units = expanded ? children.map((c) => c.unit(width - 2 * FRAME.pad)) : [];
+      if (!expanded) for (const c of children) for (const id of c.ids()) alias.set(id, w.id);
       const h = units.length
         ? FRAME.head + units.reduce((a, u) => a + u.h + FRAME.gap, 0) - FRAME.gap + FRAME.bottom
         : FRAME.head;
@@ -818,7 +919,6 @@ export class SceneBuilder {
       };
       return {
         h,
-        w: width,
         emit: (x, y) => {
           add(callNode(w, frame), { x, y, w: width, h });
           let cy = y + FRAME.head;
@@ -829,174 +929,549 @@ export class SceneBuilder {
         },
       };
     };
+    const inside = (w: Work): string[] => [w.id, ...(kids.get(w.toolId) ?? []).flatMap((c) => c.ids())];
+    const withDots = (q: RunState["queries"][number]) => [q.id, ...q.results.map((r) => r.id)];
+    const adopt = (scope: string, t: number, ids: () => string[], unit: (w: number) => Unit) =>
+      kids.set(scope, [...(kids.get(scope) ?? []), { t, ids, unit }]);
+    for (const q of items.queries)
+      if (framed(q.scope))
+        adopt(
+          q.scope,
+          q.t,
+          () => withDots(q),
+          (w) => queryUnit(q, w),
+        );
+    for (const s of items.sources)
+      if (framed(s.scope))
+        adopt(
+          s.scope,
+          s.t ?? 0,
+          () => [s.id],
+          (w) => sourceUnit(s, w),
+        );
+    for (const w of items.work)
+      if (framed(w.scope))
+        adopt(
+          w.scope,
+          w.t,
+          () => inside(w),
+          (x) => callUnit(w, x),
+        );
 
-    // children of frames, keyed by the frame they sit in
-    for (const q of items.queries) if (framed(q.scope)) adopt(q.scope, q.t, () => queryUnit(q));
-    for (const s of items.sources) if (framed(s.scope)) adopt(s.scope, s.t ?? 0, () => sourceUnit(s));
-    for (const w of items.work) if (framed(w.scope)) adopt(w.scope, w.t, () => callUnit(w));
+    const foldUnit = (
+      n: { id: string; toggle: string; label: string; detail: string; open?: boolean },
+      w: number,
+    ): Unit => ({
+      h: n.open ? 30 : 54,
+      emit: (x, y) => add({ ...n, type: "fold", open: !!n.open, urls: [] }, { x, y, w, h: n.open ? 30 : 54 }),
+    });
 
-    // inputs: files the user attached to this turn
-    flow(
-      "inputs",
-      items.attachments.map((a) => {
-        const h = a.kind === "image" ? 118 : 46;
-        return {
-          h,
-          w: LANE.inputs.width,
-          emit: (x: number, y: number) =>
-            add(
-              {
-                id: `att:${a.id}`,
-                type: "attachment",
-                urls: [],
-                attachmentId: a.id,
-                name: a.name,
-                kind: a.kind ?? "file",
-                bytes: a.bytes,
-                path: a.path ?? "",
-                mime: a.mime,
-                ...(a.data ? { data: a.data } : {}),
-              },
-              { x, y, w: LANE.inputs.width, h },
-            ),
-        };
-      }),
-    );
+    // ---------- the actions, in order: calls, claims weighed, and where the context was compacted ----------
 
-    // gather: searches, each with its result dots. A finished search folds once a later claim is declared.
-    flow("search", items.queries.filter((q) => !framed(q.scope)).map(queryUnit));
-
-    // gather: sources read, in reading order
-    flow("read", items.sources.filter((s) => !framed(s.scope)).map(sourceUnit));
-
-    // weigh: claims
-    flow(
-      "weigh",
-      items.axes.map((a) => ({
-        h: 104,
-        w: WIDTH.axis,
-        emit: (x, y) => {
-          const tally = stanceTally(S, a.text);
-          add(
-            { id: a.id, type: "choice", from: "cursor", urls: tally.urls, text: a.text, tally },
-            { x, y, w: WIDTH.axis, h: 104 },
-          );
-        },
-      })),
-    );
-
-    // act: tool calls in arrival order; a sub-agent's call is a frame holding its work
-    // compaction dividers sit between the calls, where the context was compacted
-    flow(
-      "act",
-      [
-        ...items.work.filter((w) => !framed(w.scope)).map((w) => ({ t: w.t, unit: () => callUnit(w) })),
-        ...items.markers.map((m) => ({
-          t: m.t,
-          unit: (): Unit => ({
-            h: 22,
-            w: WIDTH.call,
-            emit: (x, y) =>
-              add({ id: m.id, type: "marker", urls: [], kind: m.kind, text: m.text }, { x, y, w: WIDTH.call, h: 22 }),
-          }),
-        })),
-      ]
-        .sort((a, b) => a.t - b.t)
-        .map((x) => x.unit()),
-    );
-
-    // results: the deliverable, key figures and presented visuals, one linear column in arrival order
-    const results: (Unit & { t: number })[] = [
-      ...items.deliverables.map((d) => {
-        const h = deliverableHeight(d);
-        return {
-          t: d.t,
-          h,
-          w: WIDTH.deliverable,
-          emit: (x: number, y: number) =>
-            add(
-              {
-                id: d.id,
-                type: "deliverable",
-                from: "cursor",
-                urls: [],
-                title: d.title,
-                goal: d.goal,
-                ...(d.preset ? { kind: findPreset(d.preset, S.presets)?.title ?? d.preset } : {}),
-                ...(d.origin === "distilled" ? { distilled: true } : {}),
-                bottom: d.bottom,
-                steps: d.steps,
-                progress: progressOf(d),
-                rev: d.rev,
-              },
-              { x, y, w: WIDTH.deliverable, h },
-            ),
-        };
-      }),
-      ...items.figures.map((f) => ({
-        t: f.t,
-        h: figureHeight(f.value),
-        w: WIDTH.figure,
-        emit: (x: number, y: number) => {
-          const trace = figureTrace(S, f);
-          add(
-            {
-              id: f.id,
-              type: "figure",
-              from: trace.target ?? "cursor",
-              urls: f.ref.startsWith("tool:") ? [] : [f.ref],
-              label: f.label,
-              value: f.value,
-              trace,
+    type Step = Item & { work: Work | null };
+    const steps: Step[] = [
+      ...items.work
+        .filter((w) => !framed(w.scope))
+        .map((w): Step => ({ id: w.id, t: w.t, work: w, ids: inside(w), unit: callUnit(w, LANE.do) })),
+      ...items.axes.map(
+        (a): Step => ({
+          id: a.id,
+          t: a.t,
+          work: null,
+          ids: [a.id],
+          unit: {
+            h: CLAIM_H,
+            emit: (x, y) => {
+              const tally = stanceTally(S, a.text);
+              add(
+                { id: a.id, type: "choice", from: "cursor", urls: tally.urls, text: a.text, tally },
+                { x, y, w: LANE.do, h: CLAIM_H },
+              );
             },
-            { x, y, w: WIDTH.figure, h: figureHeight(f.value) },
-          );
-        },
-      })),
-      ...items.visuals.map((sv) => {
-        const size = visualSize(sv.visual);
+          },
+        }),
+      ),
+      ...items.markers.map(
+        (m): Step => ({
+          id: m.id,
+          t: m.t,
+          work: null,
+          ids: [m.id],
+          unit: {
+            h: 24,
+            emit: (x, y) =>
+              add({ id: m.id, type: "marker", urls: [], kind: m.kind, text: m.text }, { x, y, w: LANE.do, h: 24 }),
+          },
+        }),
+      ),
+    ].sort((a, b) => a.t - b.t);
+
+    // ---------- what it took in: files given, searches and reads, each beside the action it fed ----------
+
+    const mainSources = items.sources.filter((s) => !framed(s.scope));
+    const fed = feeds(mainSources, steps);
+    const cited = new Set([
+      ...S.figures.map((f) => f.ref),
+      ...S.visuals.flatMap((v) => visualTrace(S, v).refs.map((r) => r.ref)),
+    ]);
+    type Intake = Item & { step: number; named: number; keep: boolean; urls: string[]; read: boolean };
+    const stepAt = (t: number) => steps.findIndex((s) => s.t >= t);
+    const intake: Intake[] = [
+      ...items.attachments.map((a): Intake => {
+        const h = a.kind === "image" ? 118 : 54;
         return {
-          t: sv.t,
-          h: size.h,
-          w: size.w,
-          emit: (x: number, y: number) => {
-            const trace = visualTrace(S, sv);
-            add(
-              {
-                id: sv.id,
-                type: "visual",
-                from: trace.refs.find((r) => r.trace.target)?.trace.target ?? "cursor",
-                urls: trace.refs.map((r) => r.ref).filter((r) => !r.startsWith("tool:")),
-                visual: sv.visual,
-                trace,
-                rev: sv.rev,
-              },
-              { x, y, ...size },
-            );
+          id: `att:${a.id}`,
+          t: Number.NEGATIVE_INFINITY,
+          ids: [`att:${a.id}`],
+          step: steps.length ? 0 : -1,
+          named: -1,
+          keep: true,
+          urls: [],
+          read: false,
+          unit: {
+            h,
+            emit: (x, y) =>
+              add(
+                {
+                  id: `att:${a.id}`,
+                  type: "attachment",
+                  urls: [],
+                  attachmentId: a.id,
+                  name: a.name,
+                  kind: a.kind ?? "file",
+                  bytes: a.bytes,
+                  path: a.path ?? "",
+                  mime: a.mime,
+                  ...(a.data ? { data: a.data } : {}),
+                },
+                { x, y, w: LANE.in, h },
+              ),
           },
         };
       }),
+      ...items.queries
+        .filter((q) => !framed(q.scope))
+        .map(
+          (q): Intake => ({
+            id: q.id,
+            t: q.t,
+            ids: withDots(q),
+            step: stepAt(q.t),
+            named: -1,
+            keep: false,
+            urls: [],
+            read: false,
+            unit: queryUnit(q, LANE.in),
+          }),
+        ),
+      ...mainSources.map(
+        (s, i): Intake => ({
+          id: s.id,
+          t: s.t ?? 0,
+          ids: [s.id],
+          step: fed[i]?.step ?? -1,
+          named: fed[i]?.named ?? -1,
+          // one the output or a claim rests on stays in sight however many there are
+          keep: cited.has(s.url) || Object.keys(s.stance).length > 0,
+          urls: [s.url],
+          read: true,
+          unit: sourceUnit(s, LANE.in),
+        }),
+      ),
     ].sort((a, b) => a.t - b.t);
-    flow("results", results);
 
-    return { placed, cols, extent, h: Math.max(bottom - y0, multi ? TURN_HEAD : 0) };
+    // ---------- folding: a whole finished turn, or the middle of a long one ----------
+
+    const unfolded = opts.frames?.get(`fold:${turn}`) ?? false;
+    const hideAll = !o.open && steps.length + intake.length > 0;
+    const long = steps.length > FOLD.over;
+    const from = hideAll ? 0 : FOLD.head;
+    const to = hideAll ? steps.length : steps.length - FOLD.tail;
+    const folding = hideAll || (long && !unfolded);
+    const shown: { step: Step | null; id: string; unit: Unit; intake: Intake[] }[] = [];
+    const seen = (i: number) => intake.filter((x) => x.step === i);
+    steps.forEach((s, i) => {
+      if (folding && i >= from && i < to) {
+        if (i > from) return;
+        const gone = steps.slice(from, to);
+        const id = `fold:${turn}`;
+        for (const g of gone) for (const x of g.ids) alias.set(x, id);
+        const inn = hideAll ? intake : intake.filter((x) => x.step >= from && x.step < to);
+        for (const x of inn) for (const k of x.ids) alias.set(k, id);
+        const reads = inn.filter((x) => x.read).length;
+        const searches = inn.length - reads - (hideAll ? items.attachments.length : 0);
+        const work = gone.flatMap((g) => (g.work ? [g.work] : []));
+        shown.push({
+          step: null,
+          id,
+          intake: [],
+          unit: foldUnit(
+            {
+              id,
+              toggle: hideAll ? `turn:${turn}` : id,
+              label: hideAll ? plural(gone.length, "action") : `${gone.length} more actions`,
+              detail: [
+                sumUp(work, gone.length - work.length),
+                reads && `read ${plural(reads, "source")}`,
+                searches > 0 && plural(searches, "search", "searches"),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            },
+            LANE.do,
+          ),
+        });
+        return;
+      }
+      shown.push({ step: s, id: s.id, unit: s.unit, intake: seen(i) });
+      if (long && unfolded && !hideAll && i === FOLD.head - 1)
+        shown.push({
+          step: null,
+          id: `fold:${turn}`,
+          intake: [],
+          unit: foldUnit(
+            { id: `fold:${turn}`, toggle: `fold:${turn}`, label: "Show fewer actions", detail: "", open: true },
+            LANE.do,
+          ),
+        });
+    });
+    // a turn that only read has nothing to fold into: its reads are the row
+    if (hideAll && !steps.length) {
+      const id = `fold:${turn}`;
+      for (const x of intake) for (const k of x.ids) alias.set(k, id);
+      shown.push({
+        step: null,
+        id,
+        intake: [],
+        unit: foldUnit(
+          { id, toggle: `turn:${turn}`, label: `Read ${plural(intake.length, "source")}`, detail: "" },
+          LANE.do,
+        ),
+      });
+    }
+
+    // ---------- left: what set it off ----------
+
+    const trigger = triggerOf(text.asked, {
+      ...(o.first && opts.startedBy ? { startedBy: opts.startedBy.title } : {}),
+      ...(text.thread ? { asker: "A teammate" } : {}),
+    });
+    const lines = wrapText(trigger.text, TRIGGER.chars, o.open ? TRIGGER.lines : 2).length;
+    const th = TRIGGER.head + lines * TRIGGER.line + TRIGGER.pad;
+    lane = "in";
+    add(
+      {
+        id: `turn:${turn}`,
+        type: "turn",
+        urls: [],
+        n: turn,
+        text: trigger.text,
+        lines,
+        trigger: trigger.kind,
+        by: trigger.label,
+        current: o.last,
+        many: o.many,
+        open: o.open,
+        ...(o.first && opts.startedBy ? { session: opts.startedBy.id } : {}),
+      },
+      { x: 0, y: y0, w: LANE.in, h: th },
+    );
+    bottom = Math.max(bottom, y0 + th);
+
+    // ---------- the rows: each action, its sources beside it ----------
+
+    let yl = y0 + th + ROW_GAP;
+    let yr = y0;
+    const placeIntake = (list: Intake[], start: number, target: string) => {
+      const over = list.length > INTAKE_MAX && !opts.frames?.get(`more:${list[0]?.id}`);
+      const visible = over
+        ? new Set([...list.filter((x) => x.keep), ...list.filter((x) => !x.keep)].slice(0, INTAKE_MAX - 1))
+        : new Set(list);
+      let y = Math.max(yl, start);
+      lane = "in";
+      const put = (u: Unit) => {
+        u.emit(0, y);
+        bottom = Math.max(bottom, y + u.h);
+        y += u.h + INTAKE_GAP;
+      };
+      for (const x of list)
+        if (visible.has(x)) {
+          put(x.unit);
+          const named = x.named >= 0 && x.named === x.step;
+          link(named ? "used" : "feed", x.id, target, x.urls);
+        }
+      if (over) {
+        const id = `more:${list[0]?.id}`;
+        const rest = list.filter((x) => !visible.has(x));
+        for (const x of rest) for (const k of x.ids) alias.set(k, id);
+        put(foldUnit({ id, toggle: id, label: `${rest.length} more sources`, detail: "" }, LANE.in));
+        link("feed", id, target);
+      }
+      yl = y - INTAKE_GAP + ROW_GAP;
+    };
+    let prev: string | null = null;
+    const at = new Map<string, number>();
+    for (const row of shown) {
+      // an action waits for the room beside it, give or take, so its sources sit next to it and not far below
+      const y = row.intake.length ? Math.max(yr, yl - INTAKE_LAG) : yr;
+      lane = "do";
+      row.unit.emit(0, y);
+      at.set(row.id, y);
+      yr = y + row.unit.h + STEP_GAP;
+      bottom = Math.max(bottom, y + row.unit.h);
+      if (prev) link("flow", prev, row.id);
+      else link("start", `turn:${turn}`, row.id);
+      prev = row.id;
+      if (row.intake.length) placeIntake(row.intake, y, row.id);
+    }
+    // a file it read and only acted on later: the action that names it
+    if (!hideAll)
+      for (const x of intake) {
+        const s = x.named >= 0 && x.named !== x.step ? steps[x.named] : undefined;
+        if (s) link("used", x.id, s.id, x.urls, ":named");
+      }
+
+    // ---------- right: what came of it ----------
+
+    let yo = y0;
+    lane = "out";
+    /** `beside`: the action it came from, to sit level with where there is room */
+    const putOut = (u: Unit & { w: number }, beside = "") => {
+      yo = Math.max(yo, at.get(alias.get(beside) ?? beside) ?? y0);
+      u.emit(0, yo);
+      extent.out = Math.max(extent.out, u.w);
+      bottom = Math.max(bottom, yo + u.h);
+      yo += u.h + OUT_GAP;
+    };
+    const answer = text.answer || (o.running ? text.saying : "");
+    const answerId = `answer:${turn}`;
+    let lead = prev ?? `turn:${turn}`;
+    const writing = o.running && !text.answer;
+    const answers = !!answer || o.running;
+    const putAnswer = (beside = "") => {
+      const h = answer ? ANSWER.head + answerHeight(answer, o.open ? ANSWER.max : ANSWER.folded) + ANSWER.pad : 64;
+      const state = text.answer ? "done" : "writing";
+      putOut(
+        {
+          w: LANE.out,
+          h,
+          emit: (x, y) =>
+            add(
+              { id: answerId, type: "answer", from: "cursor", urls: [], text: answer, state },
+              { x, y, w: LANE.out, h },
+            ),
+        },
+        beside,
+      );
+      link(writing ? "pending" : "result", prev ?? `turn:${turn}`, answerId);
+      lead = answerId;
+    };
+    // an answer leads what the turn made; one still being written is beside the action in hand, below the rest
+    if (answers && !writing) putAnswer();
+    // read after the last action: it fed the answer
+    const tail = intake.filter((x) => x.step < 0);
+    if (tail.length && !hideAll) {
+      placeIntake(tail, prev ? (at.get(prev) ?? y0) : y0, answers ? answerId : (prev ?? `turn:${turn}`));
+      lane = "out";
+    }
+
+    if (o.open) {
+      const results: { t: number; w: number; h: number; emit: Unit["emit"] }[] = [
+        ...items.deliverables.map((d) => {
+          const h = deliverableHeight(d);
+          return {
+            t: d.t,
+            h,
+            w: WIDTH.deliverable,
+            emit: (x: number, y: number) =>
+              add(
+                {
+                  id: d.id,
+                  type: "deliverable",
+                  from: "cursor",
+                  urls: [],
+                  title: d.title,
+                  goal: d.goal,
+                  ...(d.preset ? { kind: findPreset(d.preset, S.presets)?.title ?? d.preset } : {}),
+                  ...(d.origin === "distilled" ? { distilled: true } : {}),
+                  bottom: d.bottom,
+                  steps: d.steps,
+                  progress: progressOf(d),
+                  rev: d.rev,
+                },
+                { x, y, w: WIDTH.deliverable, h },
+              ),
+          };
+        }),
+        ...items.figures.map((f) => ({
+          t: f.t,
+          h: figureHeight(f.value),
+          w: WIDTH.figure,
+          emit: (x: number, y: number) => {
+            const trace = figureTrace(S, f);
+            add(
+              {
+                id: f.id,
+                type: "figure",
+                from: trace.target ?? "cursor",
+                urls: f.ref.startsWith("tool:") ? [] : [f.ref],
+                label: f.label,
+                value: f.value,
+                trace,
+              },
+              { x, y, w: WIDTH.figure, h: figureHeight(f.value) },
+            );
+          },
+        })),
+        ...items.visuals.map((sv) => {
+          const size = visualSize(sv.visual);
+          return {
+            t: sv.t,
+            ...size,
+            emit: (x: number, y: number) => {
+              const trace = visualTrace(S, sv);
+              add(
+                {
+                  id: sv.id,
+                  type: "visual",
+                  from: trace.refs.find((r) => r.trace.target)?.trace.target ?? "cursor",
+                  urls: trace.refs.map((r) => r.ref).filter((r) => !r.startsWith("tool:")),
+                  visual: sv.visual,
+                  trace,
+                  rev: sv.rev,
+                },
+                { x, y, ...size },
+              );
+            },
+          };
+        }),
+      ].sort((a, b) => a.t - b.t);
+      for (const r of results) putOut(r);
+    }
+
+    // the files it left changed, added up over every edit
+    const files = new Map<string, FileChange>();
+    let lastEdit = "";
+    for (const w of items.work) {
+      if (w.extra?.type !== "diff" || w.status !== "done") continue;
+      const f = files.get(w.extra.file) ?? { file: w.extra.file, added: 0, removed: 0, created: false };
+      files.set(w.extra.file, {
+        ...f,
+        added: f.added + w.extra.added,
+        removed: f.removed + w.extra.removed,
+        created: f.created || !!w.extra.created,
+      });
+      lastEdit = w.id;
+    }
+    if (files.size && o.open) {
+      const list = [...files.values()].sort((a, b) => b.added + b.removed - (a.added + a.removed));
+      const id = `changes:${turn}`;
+      const rows = Math.min(list.length, CHANGES.rows) + (list.length > CHANGES.rows ? 1 : 0);
+      const h = CHANGES.head + rows * CHANGES.row + CHANGES.pad;
+      putOut({
+        w: LANE.out,
+        h,
+        emit: (x, y) => add({ id, type: "changes", from: lastEdit, urls: [], files: list }, { x, y, w: LANE.out, h }),
+      });
+      link("result", lastEdit, id);
+    }
+
+    // what it set going beyond this turn
+    const ahead: { from: string; next: Next; n: number; session?: string; status?: string }[] = [];
+    for (const w of items.work) {
+      if (w.scope !== "main" && framed(w.scope)) continue;
+      const task = S.tasks.get(w.toolId);
+      const found = nextOf(w, S.tools.get(w.toolId)?.input);
+      if (w.kind === "agent" && task?.background)
+        found.push({
+          kind: "background",
+          label: task.description || w.label,
+          detail: "Sub-agent",
+          refs: [],
+        });
+      for (const next of found) {
+        const same = ahead.find((x) => x.next.kind === next.kind && x.next.label === next.label);
+        if (same) {
+          same.n++;
+          same.from = w.id;
+          same.next = { ...next, refs: [...new Set([...same.next.refs, ...next.refs])] };
+        } else ahead.push({ from: w.id, next, n: 1 });
+      }
+    }
+    for (const c of o.sessions) {
+      // the call that started it says so already: that card becomes the way to the session
+      const same = ahead.find((x) => x.next.kind === "session" && !x.session && x.next.label === c.title);
+      const from = items.work.findLast((w) => w.t <= c.t && !framed(w.scope))?.id ?? lead;
+      if (same) Object.assign(same, { session: c.id, status: c.status });
+      else
+        ahead.push({
+          from,
+          next: { kind: "session", label: c.title, detail: "Session it started", refs: [c.id] },
+          n: 1,
+          session: c.id,
+          ...(c.status ? { status: c.status } : {}),
+        });
+    }
+    for (const c of o.waiting)
+      ahead.push({
+        from: c.toolUseId ? `w:${c.toolUseId}` : lead,
+        next: { kind: "waiting", label: "Waiting for you", detail: c.tool, refs: [] },
+        n: 1,
+      });
+    // in the order of the actions they came from, so none has to reach past another
+    const order = new Map(shown.map((r, i) => [r.id, i]));
+    const place = (id: string) => order.get(alias.get(id) ?? id) ?? -1;
+    ahead.sort((a, b) => place(a.from) - place(b.from));
+    ahead.forEach((x, i) => {
+      const id = `next:${turn}:${i}`;
+      const card: Unit & { w: number } = {
+        w: LANE.out,
+        h: NEXT_H,
+        emit: (a, b) =>
+          add(
+            {
+              id,
+              type: "next",
+              from: x.from,
+              urls: [],
+              kind: x.next.kind,
+              label: x.next.label,
+              detail: x.next.detail,
+              count: x.n,
+              ...(x.session ? { session: x.session } : {}),
+              ...(x.status ? { status: x.status } : {}),
+            },
+            { x: a, y: b, w: LANE.out, h: NEXT_H },
+          ),
+      };
+      putOut(card, x.from);
+      link("spawn", x.from, id);
+      // a notice about it can name the call itself
+      next.push({ id, refs: [...x.next.refs, x.from.replace(/^w:/, "")] });
+    });
+    if (writing) putAnswer(prev ?? "");
+
+    return { placed, alias, links, last: lead, next, extent, h: bottom - y0 };
   }
 
   /** Thoughts: a bubble while fresh, then a small mark beside what the agent was doing. */
-  private addThoughts(S: RunState, vt: number, nodes: SceneNode[], byId: Map<string, SceneNode>): void {
+  private addThoughts(
+    S: RunState,
+    vt: number,
+    nodes: SceneNode[],
+    byId: Map<string, SceneNode>,
+    alias: ReadonlyMap<string, string>,
+  ): void {
     const perAnchor = new Map<string, number>();
-    const goal = byId.get("goal");
+    const start = byId.get(`turn:${S.turns || 1}`) ?? byId.get("goal");
     S.thoughts.forEach((th, i) => {
-      const anc = byId.get(th.anchor) ?? goal;
+      // what was thought at a step that is folded away is folded with it
+      if (alias.has(th.anchor)) return;
+      const anc = th.anchor === "goal" ? start : (byId.get(th.anchor) ?? start);
       if (!anc) return;
-      const k = perAnchor.get(th.anchor) ?? 0;
-      perAnchor.set(th.anchor, k + 1);
+      const k = perAnchor.get(anc.id) ?? 0;
+      perAnchor.set(anc.id, k + 1);
       const fresh = vt - th.t < THOUGHT_BUBBLE_MS && i === S.thoughts.length - 1 && S.phase !== "done";
-      const isGoal = !byId.get(th.anchor) || th.anchor === "goal";
-      const bx = isGoal ? 0 : anc.x + anc.w + 12;
-      const by = isGoal ? -104 : anc.y - 4;
-      const mx = isGoal ? -18 : anc.x - 16 - k * 11;
-      const my = isGoal ? -150 : anc.y + 4;
       const n: SceneNode = {
         id: th.id,
         type: "thought",
@@ -1004,8 +1479,8 @@ export class SceneBuilder {
         text: th.text,
         fresh,
         ...(th.tokens ? { tokens: th.tokens } : {}),
-        x: fresh ? bx : mx,
-        y: fresh ? by : my,
+        x: fresh ? anc.x + anc.w + 12 : anc.x - 14,
+        y: fresh ? anc.y - 4 : anc.y + 6 + k * 11,
         w: 0,
         h: 0,
       };
@@ -1020,7 +1495,7 @@ export function buildScene(S: RunState, vt: number, opts?: SceneOptions): Scene 
   return new SceneBuilder().build(S, vt, opts);
 }
 
-function contentBounds(nodes: SceneNode[], S: RunState): Bounds {
+function contentBounds(nodes: SceneNode[]): Bounds {
   let x0 = Number.POSITIVE_INFINITY;
   let y0 = Number.POSITIVE_INFINITY;
   let x1 = Number.NEGATIVE_INFINITY;
@@ -1032,55 +1507,125 @@ function contentBounds(nodes: SceneNode[], S: RunState): Bounds {
     x1 = Math.max(x1, p.x + p.w);
     y1 = Math.max(y1, p.y + p.h);
   }
-  if (!S.queries.length && !S.work.length) x1 = Math.min(x1, 900);
-  return { x0, y0, x1: x1 + 20, y1: y1 + 30 };
+  return { x0, y0, x1: x1 + (nodes.some((n) => n.type === "turn" && n.many) ? MARGIN : 0), y1: y1 + 30 };
 }
 
-function buildEdges(S: RunState, byId: Map<string, SceneNode>): SceneEdge[] {
+function buildEdges(
+  S: RunState,
+  byId: Map<string, SceneNode>,
+  plans: readonly { turn: number; y: number; band: Band }[],
+  texts: ReadonlyMap<number, TurnText>,
+  lanes: Scene["lanes"],
+): SceneEdge[] {
   const E: SceneEdge[] = [];
-  const push = (id: string, kind: EdgeKind, d: string | null, urls: string[]) => {
-    if (d) E.push({ id, kind, d, urls });
+  const have = new Set<string>();
+  const push = (id: string, kind: EdgeKind, d: string | null, urls: string[], a?: SceneNode, b?: SceneNode) => {
+    if (d) E.push({ id, kind, d, urls, ...(a ? { from: a.id } : {}), ...(b ? { to: b.id } : {}) });
   };
+  /** Two folded ends can meet in one card, or repeat a line already there: those say nothing. */
+  const between = (id: string, kind: EdgeKind, from: string, to: string, urls: string[]) => {
+    const a = byId.get(from);
+    const b = byId.get(to);
+    if (!a || !b || a === b || have.has(`${a.id}>${b.id}`)) return;
+    have.add(`${a.id}>${b.id}`);
+    push(id, kind, kind === "flow" ? spinePath(a, b) : edgePath(a, b), urls, a, b);
+  };
+
   // an attached file feeds every place the agent read it
   for (const a of S.attachments) {
     if (!a.path) continue;
     for (const s of S.sources)
       if (s.url.startsWith("file:") && s.url.endsWith(`/${a.path}`))
-        push(`e:att:${a.id}:${s.id}`, "feed", edgePath(byId.get(`att:${a.id}`), byId.get(s.id)), [s.url]);
+        push(`e:att:${a.id}:${s.id}`, "feed", sidePath(byId.get(`att:${a.id}`), byId.get(s.id)), [s.url]);
   }
-  for (const s of S.sources) {
-    if (s.fromDot) push(`e:feed:${s.id}`, "feed", edgePath(byId.get(s.fromDot), byId.get(s.id)), [s.url]);
+  for (const s of S.sources)
     for (const a of S.axes) {
       const v = s.stance[a.text];
-      if (v && v !== "silent") push(`e:st:${s.id}:${a.id}`, v, edgePath(byId.get(s.id), byId.get(a.id)), [s.url]);
+      if (v && v !== "silent") {
+        const [from, to] = [byId.get(s.id), byId.get(a.id)];
+        if (from && to) have.add(`${from.id}>${to.id}`);
+        push(`e:st:${s.id}:${a.id}`, v, edgePath(from, to), [s.url], from, to);
+      }
     }
-  }
+  // after the stances, whose line also says the source was read for the claim
+  for (const { band } of plans) for (const l of band.plan.links) between(l.id, l.kind, l.from, l.to, l.urls);
   for (const f of S.figures) {
-    if (f.ref.startsWith("tool:"))
-      push(`e:fig:${f.id}`, "figure", edgePath(byId.get(`w:${f.ref.slice(5)}`), byId.get(f.id)), []);
-    else if (S.srcByUrl.get(f.ref)?.read)
-      push(`e:fig:${f.id}`, "figure", edgePath(byId.get(`s:${f.ref}`), byId.get(f.id)), [f.ref]);
+    if (f.ref.startsWith("tool:")) between(`e:fig:${f.id}`, "result", `w:${f.ref.slice(5)}`, f.id, []);
+    else if (S.srcByUrl.get(f.ref)?.read) between(`e:fig:${f.id}`, "figure", `s:${f.ref}`, f.id, [f.ref]);
   }
   for (const sv of S.visuals)
     for (const { ref, trace } of visualTrace(S, sv).refs) {
       if (!trace.target || (trace.level !== "read" && trace.level !== "computed")) continue;
-      push(
-        `e:vis:${sv.id}:${ref}`,
-        "figure",
-        edgePath(byId.get(trace.target), byId.get(sv.id)),
-        ref.startsWith("tool:") ? [] : [ref],
-      );
+      const made = ref.startsWith("tool:");
+      between(`e:vis:${sv.id}:${ref}`, made ? "result" : "figure", trace.target, sv.id, made ? [] : [ref]);
     }
+
+  // from each turn to the next: what it set off, where the next trigger names it, else its output
+  plans.forEach(({ turn, band }, i) => {
+    const after = plans[i + 1];
+    if (!after) return;
+    const asked = texts.get(after.turn)?.asked ?? "";
+    const source = plans
+      .slice(0, i + 1)
+      .flatMap((p) => p.band.plan.next)
+      .findLast((n) => n.refs.some((r) => asked.includes(r)));
+    const a = byId.get(source?.id ?? band.plan.last);
+    const b = byId.get(`turn:${after.turn}`);
+    if (!a || !b) return;
+    // out past the output, or down from an action nothing came of; across between the turns; into the trigger from above
+    const out = a.x >= lanes.out.x;
+    const x1 = out ? lanes.out.x + lanes.out.w + MARGIN : a.x + 28;
+    const y1 = out ? a.y + Math.min(a.h / 2, 60) : a.y + a.h;
+    const ym = b.y - BAND_GAP / 2;
+    const x2 = b.x + 28;
+    push(
+      `e:then:${turn}`,
+      source ? "spawn" : "then",
+      `M${out ? a.x + a.w : x1},${y1} L${x1},${y1} L${x1},${ym} L${x2},${ym} L${x2},${b.y}`,
+      [],
+      a,
+      b,
+    );
+  });
   return E;
 }
 
+/** Down from one action to the next, along the left of the stream. */
+const spinePath = (a: Rect, b: Rect): string => `M${a.x + 22},${a.y + a.h} L${b.x + 22},${b.y}`;
+/** Between two cards of the same lane, out and back on the left. */
+function sidePath(a: Rect | undefined, b: Rect | undefined): string | null {
+  if (!a || !b) return null;
+  const y1 = a.y + a.h / 2;
+  const y2 = b.y + b.h / 2;
+  return `M${a.x},${y1} C${a.x - 24},${y1} ${b.x - 24},${y2} ${b.x},${y2}`;
+}
+
+/** The most of a turn that following frames at once, so its cards stay at a size you can read. */
+export const NOW_H = 820;
+/** The turn in hand: all of it where it fits, else its start once it is over, or the part being worked on. */
+function nowBounds(S: RunState, cursor: Scene["cursor"], bounds: Bounds, bands: Scene["bands"]): Bounds {
+  const band = bands.at(-1);
+  if (!band) return bounds;
+  const y0 = bands.length === 1 ? bounds.y0 : band.y - 34;
+  const y1 = band.y + band.h + 30;
+  if (y1 - bounds.y0 <= NOW_H) return { ...bounds, y1 };
+  if (y1 - y0 <= NOW_H) {
+    // it leaves room: the turns before it that fit whole are shown too
+    const first = bands.find((b) => b.y - 34 >= y1 - NOW_H) ?? band;
+    return { ...bounds, y0: first.y - 34, y1 };
+  }
+  if (S.phase === "done") return { ...bounds, y0, y1: y0 + NOW_H };
+  const top = Math.min(Math.max(y0, cursor.y - NOW_H * 0.7), y1 - NOW_H);
+  return { ...bounds, y0: top, y1: top + NOW_H };
+}
+
 /** Smallest focus area, so focusing zooms in a little rather than onto a single card. */
-export const FOCUS_MIN = { w: 960, h: 560 };
-const FOCUS_REACH = 280;
+export const FOCUS_MIN = { w: 760, h: 460 };
+const FOCUS_REACH = 260;
 
 /**
- * Where the work is happening: the lane the cursor is in (all its columns), a window around the cursor within its
- * turn, padded to at least FOCUS_MIN. Before anything happens, or while the cursor rests on the goal, the whole run.
+ * Where the work is happening: the lane the cursor is in, a window around the cursor within its turn, padded to at
+ * least FOCUS_MIN. Before anything happens, or while the cursor rests on the goal, the whole run.
  */
 export function focusBounds(
   S: RunState,
@@ -1090,17 +1635,13 @@ export function focusBounds(
   lanes: Scene["lanes"],
 ): Bounds {
   if (!cursor.visible || S.cursor === "goal" || !bands.length) return bounds;
-  // the lane under the cursor; past the last lane (an answer being written) is the results lane
-  const used = LANE_ORDER.filter((l) => lanes[l].cols > 0);
-  let lane = used[0];
-  for (const l of used) if (cursor.x >= lanes[l].x) lane = l;
-  if (!lane) return bounds;
+  let lane: LaneName = "in";
+  for (const l of LANE_ORDER) if (cursor.x >= lanes[l].x) lane = l;
   const { x, w } = lanes[lane];
-  const x1 = lane === "results" ? bounds.x1 : x + w;
   const band = bands.find((b) => cursor.y >= b.y && cursor.y <= b.y + b.h) ?? bands.at(-1);
   const top = Math.max(band?.y ?? bounds.y0, cursor.y - FOCUS_REACH);
   const bottom = Math.min(band ? band.y + band.h : bounds.y1, cursor.y + FOCUS_REACH);
-  return grow({ x0: x, y0: top, x1, y1: Math.max(bottom, top + 1) }, FOCUS_MIN, bounds);
+  return grow({ x0: x, y0: top, x1: x + w, y1: Math.max(bottom, top + 1) }, FOCUS_MIN, bounds);
 }
 
 /** Pads `b` around its centre to at least `min`, then keeps it inside `within` where it fits. */
@@ -1120,14 +1661,13 @@ function grow(b: Bounds, min: { w: number; h: number }, within: Bounds): Bounds 
   return { x0, y0, x1, y1 };
 }
 
-function cursorPos(S: RunState, byId: Map<string, SceneNode>, bounds: Bounds): Scene["cursor"] {
-  let tgt: Rect;
-  if (S.cursor === "chat") {
-    const last = S.figures.at(-1) ?? S.work.at(-1);
-    const anchor = (last && byId.get(last.id)) ?? byId.get("goal");
-    tgt = { x: bounds.x1 + 20, y: anchor?.y ?? 0, w: 0, h: 0 };
-  } else {
-    tgt = byId.get(S.cursor) ?? byId.get("goal") ?? { x: 0, y: 0, w: 0, h: 0 };
-  }
-  return { x: tgt.x + Math.min(tgt.w, 200) * 0.6, y: tgt.y + Math.min(tgt.h, 40) * 0.7, visible: S.seq > 0 };
+/** On the lower right corner of the card, where it covers none of the text. */
+function cursorPos(S: RunState, byId: Map<string, SceneNode>, turn: number): Scene["cursor"] {
+  const start = byId.get(`turn:${turn}`) ?? byId.get("goal");
+  const at =
+    (S.cursor === "chat" ? byId.get(`answer:${turn}`) : S.cursor === "goal" ? start : byId.get(S.cursor)) ?? start;
+  const r = at ?? { x: 0, y: 0, w: 0, h: 0 };
+  // a frame is as tall as its work: the cursor goes on its card
+  const h = at?.type === "call" && at.frame ? Math.min(r.h, FRAME.head) : r.h;
+  return { x: r.x + Math.max(0, r.w - 30), y: r.y + Math.max(0, h - 10), visible: S.seq > 0 };
 }

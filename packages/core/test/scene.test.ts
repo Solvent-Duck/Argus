@@ -12,7 +12,11 @@ describe("scene", () => {
   });
 
   it("does not overlap cards within a column", () => {
-    const cards = scene.nodes.filter((n) => ["query", "source", "choice", "work", "figure"].includes(n.type));
+    const cards = scene.nodes.filter((n) =>
+      ["query", "source", "choice", "call", "fold", "figure", "turn", "answer", "visual", "changes", "next"].includes(
+        n.type,
+      ),
+    );
     for (const a of cards)
       for (const b of cards) {
         if (a === b || a.x !== b.x) continue;
@@ -71,22 +75,22 @@ describe("focus", () => {
     expect(zoomed).toBe(checked);
   });
 
-  it("frames the results while the answer is written", () => {
+  it("frames the output while the answer is written", () => {
     const { S, scene } = at(run.length);
     expect(S.cursor).toBe("chat");
-    expect(scene.focus.x1).toBeGreaterThanOrEqual(scene.lanes.results.x);
-    expect(scene.focus.x0).toBeLessThanOrEqual(scene.lanes.results.x);
+    expect(scene.focus.x1).toBeGreaterThan(scene.lanes.out.x);
+    expect(inside(scene.cursor, scene.focus)).toBe(true);
   });
 });
 
 describe("figure cards", () => {
   it("grow with the lines their value wraps to, up to three", () => {
     expect(figureLines("about 50.8x")).toBe(1);
-    expect(figureLines("12345678901234")).toBe(1);
-    expect(figureLines("123456789012345")).toBe(2);
-    expect(figureLines("$96.2B, +106% YoY")).toBe(2);
-    expect(figureLines("$1.2T market cap by 2027 consensus")).toBe(3);
-    expect(figureLines("a b c d e f g h i j k l m n o p q r s t u v w x y z")).toBe(3);
-    expect(figureHeight("$96.2B, +106% YoY")).toBeGreaterThan(figureHeight("about 50.8x"));
+    expect(figureLines("$96.2B, +106% YoY")).toBe(1);
+    expect(figureLines("123456789012345678901234")).toBe(1);
+    expect(figureLines("1234567890123456789012345")).toBe(2);
+    expect(figureLines("$1.2T market cap by 2027 consensus")).toBe(2);
+    expect(figureLines("a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g h i j k l")).toBe(3);
+    expect(figureHeight("$1.2T market cap by 2027 consensus")).toBeGreaterThan(figureHeight("about 50.8x"));
   });
 });

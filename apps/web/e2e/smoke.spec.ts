@@ -3,7 +3,7 @@ import { openSample } from "./helpers.ts";
 
 test("opens on the finished sample run", async ({ page }) => {
   await openSample(page);
-  await expect(page.locator(".goal .ask")).toContainText("oil and gas");
+  await expect(page.locator(".turnhead .turntext")).toContainText("oil and gas");
   await expect(page.locator(".node.query").first()).toBeVisible();
   await expect(page.locator(".node.artifact").first()).toBeVisible();
   await expect(page.locator(".msg-answer")).toBeVisible();
@@ -65,8 +65,11 @@ test("zoom controls take the camera off follow", async ({ page }) => {
   await openSample(page);
   await expect(page.getByRole("button", { name: "Following" })).toBeVisible();
   await page.getByRole("button", { name: "Zoom in" }).click();
-  await expect(page.getByRole("button", { name: "Fit" })).toBeVisible();
-  await page.keyboard.press("Shift+Digit1");
+  const follow = page.getByRole("button", { name: "Follow", exact: true });
+  await expect(follow).toBeVisible();
+  // the whole run is a look, not a way of following it
+  await page.getByRole("button", { name: "Whole run" }).click();
+  await follow.click();
   await expect(page.getByRole("button", { name: "Following" })).toBeVisible();
 });
 

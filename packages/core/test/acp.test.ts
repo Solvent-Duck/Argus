@@ -104,7 +104,8 @@ describe("ACP session updates", () => {
       "TodoWrite:Plan:done",
       "Edit:Edit cart.ts:done",
       "Bash:npm test:failed",
-      "Delete old.ts:Delete old.ts:pending",
+      // its result never came, and the turn is over: it is not still running
+      "Delete old.ts:Delete old.ts:done",
     ]);
     expect([...T.workById.values()].at(-1)).toMatchObject({ kind: "effect" });
   });

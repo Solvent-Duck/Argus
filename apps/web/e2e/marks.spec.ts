@@ -23,6 +23,7 @@ test("the chooser draws points, a waterfall, a funnel, a timeline and small mult
   // corner of the canvas, where this card can be)
   await page.getByRole("button", { name: "Key" }).click();
   await expect(page.locator("#legend")).toHaveCount(0);
+  await page.getByRole("button", { name: "Whole run" }).click();
   await page.locator('[data-id="v:fund-flows"]').click();
   await expect(page.locator(".facts")).toContainText("wanted a Sankey");
 });

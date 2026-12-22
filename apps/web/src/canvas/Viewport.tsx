@@ -2,7 +2,9 @@ import type { Bounds, Scene, TeamScene } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../chat/agents.ts";
 import { revealControl } from "../chat/reveal.ts";
-import { play, selectAgent, viewScene, viewSelected, workspace } from "../engine/player.ts";
+import { useSessionLinks } from "../engine/links.ts";
+import { play, selectAgent, setFrame, viewScene, viewSelected, workspace } from "../engine/player.ts";
+import { openSession } from "../engine/runs.ts";
 import { get, set, setFollow, setHighlight, useApp } from "../engine/store.ts";
 import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
@@ -11,18 +13,27 @@ import { Glyph } from "./glyphs.tsx";
 import { Legend } from "./Legend.tsx";
 import { SceneView } from "./SceneView.tsx";
 
-/** What the camera frames while following: the whole run, the active work, or one agent's on the team canvas. */
+/**
+ * What the camera frames while following: the turn in hand at a size you can read, the active work, or one agent's
+ * on the team canvas. The whole run is a button away.
+ */
 function framed(s: Scene): Bounds {
   const { focus, followAgent } = get();
-  if (!focus) return s.bounds;
+  if (!focus) return s.now;
   const t = followAgent ? (s as Partial<TeamScene>).territories?.find((x) => x.agent === followAgent) : undefined;
   return t ? t.focus : s.focus;
 }
+
+/** Following uses the width it has: what it frames is made to be read. */
+const FOLLOW = { pad: 26, topPad: 52, bottomPad: 40, narrowMinK: 0.72 };
 
 /** Quantise the visible rect so panning re-renders only when it crosses a tile edge. */
 const TILE = 400;
 /** Level of detail by zoom: full cards, labelled blocks below 50%, coloured pills below 20%. */
 export const lodFor = (k: number): "full" | "block" | "pill" => (k < 0.2 ? "pill" : k < 0.5 ? "block" : "full");
+
+/** Cards that are words to read or something to press, with nothing more behind them to inspect. */
+const WORDS = new Set(["colhead", "territory", "commons", "goal", "answer", "changes", "next", "fold"]);
 
 const quantise = (b: Bounds): Bounds => ({
   x0: Math.floor(b.x0 / TILE) * TILE,
@@ -47,6 +58,10 @@ export function Viewport() {
   const camRef = useRef<CameraController | null>(null);
   const [visible, setVisible] = useState<Bounds | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [near, setNear] = useState<string | null>(null);
+  useSessionLinks();
+  const links = useApp((s) => s.links);
+  void links;
 
   // the scene is cached by rev (and frame state) in the player; vt only matters when a thought bubble expires
   const frames = useApp((s) => s.frames);
@@ -81,7 +96,7 @@ export function Viewport() {
       });
     });
     const ro = new ResizeObserver(() => {
-      if (get().follow) cam.fit(framed(viewScene()), 0);
+      if (get().follow) cam.fit(framed(viewScene()), 0, FOLLOW);
       setVisible(quantise(cam.visible));
     });
     ro.observe(vp);
@@ -99,12 +114,16 @@ export function Viewport() {
   useEffect(() => {
     if (!follow) return;
     const target = framed(scene);
-    const t = setTimeout(() => camRef.current?.fit(target, animate ? 650 : 0), animate ? 80 : 0);
+    const t = setTimeout(() => camRef.current?.fit(target, animate ? 650 : 0, FOLLOW), animate ? 80 : 0);
     return () => clearTimeout(t);
   }, [scene, follow, focus, followAgent, animate]);
 
-  const fit = useCallback(() => {
+  const followNow = useCallback(() => {
     setFollow(false);
+    camRef.current?.fit(framed(viewScene()), 650, FOLLOW);
+  }, []);
+  const fit = useCallback(() => {
+    set({ follow: false });
     camRef.current?.fit(viewScene().bounds);
   }, []);
   const focusActive = useCallback(() => {
@@ -159,6 +178,7 @@ export function Viewport() {
   };
   const onOver = (e: { target: EventTarget | null }) => {
     const n = nodeAt(e.target);
+    setNear(n?.id ?? null);
     if (!n) return setHighlight(null);
     if (n.type === "query" || n.type === "choice" || !n.urls.length) return;
     setHighlight(n.urls);
@@ -170,7 +190,12 @@ export function Viewport() {
       return;
     }
     const n = nodeAt(e.target);
-    const selectable = n && n.type !== "colhead" && n.type !== "territory" && n.type !== "commons";
+    // a folded stretch opens, and an open one folds; a session it started, or that started it, opens in its place
+    const key = (e.target as HTMLElement).closest?.<HTMLElement>("[data-toggle]")?.dataset;
+    if (key?.toggle) return setFrame(key.toggle, key.open !== "true");
+    const session = (e.target as HTMLElement).closest?.<HTMLElement>("[data-session]")?.dataset.session;
+    if (session) return void openSession(session);
+    const selectable = n && !WORDS.has(n.type);
     // on the team canvas a card belongs to an agent: select it in that agent's own terms, and address that agent
     if (n?.agent) set({ agent: n.agent, selected: selectable ? (n.ref ?? n.id) : null });
     else set({ selected: selectable ? n.id : null });
@@ -203,17 +228,21 @@ export function Viewport() {
       aria-label="Agent work canvas"
       onMouseOver={onOver}
       onFocus={onOver}
-      onMouseLeave={() => setHighlight(null)}
+      onMouseLeave={() => {
+        setNear(null);
+        setHighlight(null);
+      }}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
     >
       <div id="world" ref={worldRef}>
-        <SceneView scene={scene} visible={visible} />
+        <SceneView scene={scene} visible={visible} near={near} />
       </div>
       <CanvasControls
         zoom={zoom}
         follow={follow}
         focus={focus}
+        onFollow={followNow}
         onFit={fit}
         onFocus={focusActive}
         onZoom={(f) => {

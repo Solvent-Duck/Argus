@@ -89,7 +89,7 @@ function extent(sc: Scene): Bounds {
   return b;
 }
 
-const NO_LANES = Object.fromEntries(LANE_ORDER.map((l) => [l, { x: 0, cols: 0, w: 0 }])) as Scene["lanes"];
+const NO_LANES = Object.fromEntries(LANE_ORDER.map((l) => [l, { x: 0, w: 0 }])) as Scene["lanes"];
 
 export class TeamSceneBuilder {
   /** one builder per agent, so each territory keeps its reused bands */
@@ -172,7 +172,15 @@ export class TeamSceneBuilder {
           y: n.y + dy,
           ...(n.from && n.from !== "cursor" ? { from: teamId(agent, n.from) } : {}),
         });
-      for (const e of sc.edges) edges.push({ ...e, id: teamId(agent, e.id), d: translatePath(e.d, dx, dy), agent });
+      for (const e of sc.edges)
+        edges.push({
+          ...e,
+          id: teamId(agent, e.id),
+          d: translatePath(e.d, dx, dy),
+          agent,
+          ...(e.from ? { from: teamId(agent, e.from) } : {}),
+          ...(e.to ? { to: teamId(agent, e.to) } : {}),
+        });
       for (const c of sc.cursors) cursors.push({ ...c, x: c.x + dx, y: c.y + dy });
       territories.push({ agent, x, y: top, w, h, focus: shift(sc.focus, dx, dy), status });
       x += w + TERRITORY.gap;
@@ -209,7 +217,9 @@ export class TeamSceneBuilder {
     for (const c of opts.consults ?? []) {
       const asked = parts.find((p) => p.a.profile.id === c.to);
       if (!c.toolUseId || !asked || !parts.some((p) => p.a.profile.id === c.from)) continue;
-      const card = byId.get(teamId(c.from, `w:${c.toolUseId}`));
+      // the call may be folded away: its agent's scene knows which card stands for it
+      const asker = parts.find((p) => p.a.profile.id === c.from)?.sc.byId.get(`w:${c.toolUseId}`);
+      const card = asker && byId.get(teamId(c.from, asker.id));
       const turn = asked.a.state.threads.get(c.id);
       const target = (turn !== undefined && byId.get(teamId(c.to, `turn:${turn}`))) || byId.get(teamId(c.to, "goal"));
       const d = edgePath(card, target);
@@ -246,6 +256,7 @@ export class TeamSceneBuilder {
       bands: [],
       lanes: NO_LANES,
       focus,
+      now: bounds,
       territories,
     };
   }

@@ -21,6 +21,9 @@ export const obj = (v: unknown): Record<string, unknown> =>
 export function resultText(v: unknown): string {
   if (typeof v === "string") return v;
   if (v == null) return "";
+  // content blocks, as MCP tools answer: what they say, not how it was packed
+  if (Array.isArray(v) && v.length && v.every((b) => str(obj(b).type)))
+    return v.map((b) => str(obj(b).text) || `(${str(obj(b).type)})`).join("\n");
   try {
     return JSON.stringify(v);
   } catch {

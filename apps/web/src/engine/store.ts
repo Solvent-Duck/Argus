@@ -1,7 +1,7 @@
 // App state. The run itself lives in the Timeline (see player.ts); React subscribes to `rev`
 // and re-derives the scene, so per-frame clock ticks only re-render the timeline strip.
 
-import { type AgentProfile, DEFAULT_AGENT, DEFAULT_PROFILE, type SessionStatus } from "@argus/core";
+import { type AgentProfile, DEFAULT_AGENT, DEFAULT_PROFILE, type SceneOptions, type SessionStatus } from "@argus/core";
 import { create } from "zustand";
 
 export type Mode = "replay" | "live";
@@ -31,6 +31,9 @@ export interface LiveSession {
   id: string;
   status: SessionStatus;
 }
+
+/** The session that started the one on the canvas, and those it started, on its clock. */
+export type SessionLinks = Pick<SceneOptions, "startedBy" | "started">;
 
 export interface AppState {
   /** bumps when the run state changes */
@@ -87,6 +90,7 @@ export interface AppState {
   watching: string | null;
   /** the session looked into from the fleet, beside it */
   peek: string | null;
+  links: SessionLinks;
 }
 
 const storedTheme = (): Theme => {
@@ -134,6 +138,7 @@ export const useApp = create<AppState>(() => ({
   fleetRev: 0,
   watching: null,
   peek: null,
+  links: {},
 }));
 
 export const set = useApp.setState;

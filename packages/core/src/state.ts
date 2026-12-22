@@ -469,6 +469,22 @@ function onUsage(S: RunState, message: string, output: number): void {
 /** The turn new items belong to. Recordings without turn events count as turn 1. */
 const curTurn = (S: RunState) => Math.max(1, S.turns);
 
+/**
+ * A turn that is over has nothing running in the foreground. A call still open then is one whose result never came
+ * (a hook that did not report, a call cut off with its turn), and would otherwise say "running" for good.
+ */
+function settle(S: RunState, t: number): void {
+  const turn = curTurn(S);
+  for (const x of [...S.queries, ...S.sources, ...S.work]) {
+    if (x.status !== "pending" || x.turn !== turn) continue;
+    if ("waiting" in x && x.waiting) continue;
+    if ("toolId" in x && S.tasks.get(x.toolId)?.status === "running") continue;
+    x.status = "done";
+    x.doneT = t;
+    touch(S, x.turn);
+  }
+}
+
 /** Marks a turn's band as changed, so the scene rebuilds it. */
 export function touch(S: RunState, turn: number): void {
   S.bandRev[turn] = (S.bandRev[turn] ?? 0) + 1;
@@ -523,6 +539,7 @@ function applyEvent(S: RunState, ev: AgentEvent): void {
     const re = ev as Extract<AgentEvent, { type: "result" }>;
     S.phase = "done";
     S.endedAt = t;
+    settle(S, t);
     const result = typeof re.result === "string" ? re.result : "";
     if (re.is_error) S.error = result || "The run ended with an error.";
     if (typeof re.total_cost_usd === "number") S.costUsd = re.total_cost_usd;

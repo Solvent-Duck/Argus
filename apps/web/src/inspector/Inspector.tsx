@@ -62,10 +62,8 @@ function glyphOf(n: SceneNode): GlyphName {
       return CALL_GLYPH[n.kind];
     case "query":
     case "dot":
-    case "qcount":
       return "query";
     case "source":
-    case "extract":
       return "source";
     case "choice":
       return "choice";
@@ -141,8 +139,9 @@ function Facts({ n }: { n: SceneNode }) {
       ["In work folder", <code key="p">{n.path}</code>],
     );
   } else if (n.type === "turn") {
-    rows.push(["Asked", n.text]);
+    rows.push(["From", n.by], ["Asked", n.text]);
   }
+  if (n.tokens) rows.push(["Added to context", `${n.tokens.toLocaleString()} tokens`]);
   if (!rows.length) return null;
   return (
     <dl className="facts">

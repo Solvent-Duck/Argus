@@ -5,7 +5,6 @@ const ITEMS: [GlyphName, string][] = [
   ["attach", "Attached file"],
   ["query", "Search"],
   ["source", "Source read"],
-  ["extract", "Passage pulled"],
   ["choice", "Claim weighed"],
   ["transform", "Computation"],
   ["effect", "Changed files"],
@@ -23,7 +22,7 @@ const ITEMS: [GlyphName, string][] = [
 const KEYS: [string, string][] = [
   ["Scroll / drag", "Pan"],
   ["Pinch / ⌘ scroll", "Zoom"],
-  ["⇧1", "Fit and follow"],
+  ["⇧1", "Fit the whole run"],
   ["⇧2", "Zoom to selection"],
   ["⇧3", "Focus on active work"],
   ["⇧0", "Zoom to 100%"],

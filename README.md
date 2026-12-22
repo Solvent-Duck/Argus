@@ -52,7 +52,7 @@ Every session is recorded to `runs/` as JSONL (protocol v2, including your answe
 
 ## What you see
 
-Each user turn is a band, stacked top to bottom, with lanes for searches, sources read, claims, work and results.
+Each turn is one flow, read left to right: what set it off and what it read, its actions, then its answer and what it set going, with a line down to the next turn.
 
 | Shape | Meaning | Drawn from |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ Point at a sentence in the answer to light up the sources behind it; point at a 
 | Pinch, or ⌘/Ctrl + scroll | Zoom at the pointer |
 | Click a card | Inspect it: input, result, structured output, permission trail |
 | Space + drag, middle-drag | Pan |
-| ⇧1 | Fit the run and follow new work |
+| ⇧1 | Fit the whole run |
 | ⇧2 / double-click | Zoom to the selected card |
 | ⇧3 | Focus: zoom in a little on the active work and follow it |
 | ⇧0, ⌘0 | Zoom to 100% |

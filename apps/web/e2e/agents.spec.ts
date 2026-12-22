@@ -22,11 +22,11 @@ test("build a team, talk to two agents in one thread, and switch canvases", asyn
 
   // the Analyst works on its own while Claude waits for us
   await bar.getByRole("tab", { name: /Analyst/ }).click();
-  await expect(page.locator(".goal .ask")).toHaveText(/Waiting for a run|^$/);
+  await expect(page.locator(".turnhead")).toHaveCount(0);
   await page.getByLabel("Question").fill("What is the 2027 Brent forecast?");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.locator(".msg-user", { hasText: "to Analyst" })).toBeVisible();
-  await expect(page.locator(".goal .ask")).toContainText("2027 Brent");
+  await expect(page.locator(".turnhead .turntext").first()).toContainText("2027 Brent");
   await expect(page.locator(".speaker", { hasText: "Analyst" }).first()).toBeVisible({ timeout: 15_000 });
 
   // both agents' questions show in the shared thread, each labelled; answer both
@@ -37,7 +37,7 @@ test("build a team, talk to two agents in one thread, and switch canvases", asyn
   await expect(page.locator(".widget.input")).toHaveCount(2);
   await expect(page.locator(".board-summary")).toContainText("2 waiting for you");
   await page.locator(".widget", { hasText: "Analyst" }).getByRole("button", { name: "Analyst" }).click();
-  await expect(page.locator(".goal .ask")).toContainText("2027 Brent");
+  await expect(page.locator(".turnhead .turntext").first()).toContainText("2027 Brent");
 
   for (let i = 0; i < 2; i++) {
     const card = page.locator(".control.question.pending").first();
@@ -51,7 +51,7 @@ test("build a team, talk to two agents in one thread, and switch canvases", asyn
 
   // the canvas follows the selected agent
   await bar.getByRole("tab", { name: /Claude/ }).click();
-  await expect(page.locator(".goal .ask")).toContainText("Pick a color");
+  await expect(page.locator(".turnhead .turntext").first()).toContainText("Pick a color");
 });
 
 test("edit an agent on its card and save it to the library", async ({ page, request }) => {
