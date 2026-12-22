@@ -8,7 +8,7 @@ import { endActiveSession } from "./helpers.ts";
 // The Fleet, fed the way a real one is: hook lines appended to the bridge's inbox (under --fake, beside the
 // recordings). No agent and no hook runs; the lines are what Claude Code's hooks would have written.
 
-const INBOX = resolve("test-results/runs/inbox");
+const INBOX = resolve(process.env.PW_DIR || "test-results", "runs/inbox");
 const REPO = resolve("../..");
 /** What the fleet calls this repository: `owner/name` from its remote, or its folder where it has none. */
 const SHOWN = (() => {
@@ -63,8 +63,18 @@ test("a session started outside Argus appears on the fleet, updates live and ope
   await expect(tile.locator(".fleet-status")).toHaveText("Waiting for someone", { timeout: 10_000 });
   await expect(tile).toHaveClass(/input/);
 
+  // a click looks into it beside the fleet: what it was asked, what it is doing, and that it waits
+  await tile.click();
+  const peek = page.locator(".fleet-peek");
+  await expect(peek.getByRole("heading", { level: 2 })).toHaveText(`Fix the cart total ${stamp}`);
+  await expect(peek.locator(".peek-steps")).toContainText("Running npm test");
+  await expect(peek.locator(".peek-waiting")).toContainText("Answer it where the session runs");
+  await page.keyboard.press("Escape");
+  await expect(peek).toHaveCount(0);
+
   // opening it follows the session on the canvas, with nothing to send it
   await tile.click();
+  await peek.getByRole("button", { name: "Open canvas" }).click();
   await expect(page.locator(".chatmeta")).toContainText("watching");
   await expect(page.locator(".msg-user").first()).toContainText(`Fix the cart total ${stamp}`);
 
@@ -78,6 +88,7 @@ test("a session started outside Argus appears on the fleet, updates live and ope
   // Back returns to the fleet, where it has finished its turn
   await page.goBack();
   await expect(tile.locator(".fleet-status")).toContainText("Finished its turn");
+  await expect(peek.locator(".peek-said")).toContainText(`The total is right now ${stamp}.`);
 });
 
 test("sessions from different providers share one fleet, and their calls read the same", async ({ page }) => {
@@ -110,7 +121,7 @@ test("sessions from different providers share one fleet, and their calls read th
   await expect(c).toContainText("build-box", { timeout: 10_000 });
   await expect(page.locator(".fleet-repo", { has: c }).locator(".fleet-path")).toHaveText(`/srv/shop-${stamp}`);
 
-  await b.click();
+  await b.dblclick();
   await expect(page.locator(".chatmeta")).toContainText("watching");
   await expect(page.locator(".msg-user").first()).toContainText(`Codex task ${stamp}`);
 });
@@ -142,11 +153,23 @@ test("a second session starts while the first waits on you, and the first is reo
 
   // reopening the first brings back its question, and answering it lets it finish
   await first.click();
+  await page.locator(".fleet-peek").getByRole("button", { name: "Open to answer" }).click();
   await expect(page.locator(".msg-user").first()).toContainText(`First forecast ${stamp}`);
   const card = page.locator(".control.question.pending");
   await card.getByRole("button", { name: /Bear/ }).click();
   await card.getByRole("button", { name: "Answer" }).click();
   await expect(page.locator(".msg-answer").first()).toContainText("2027", { timeout: 15_000 });
+
+  // the second is stopped from the fleet; then it sits idle in the background, and one button ends it
+  await page.getByRole("button", { name: /Board/ }).click();
+  await page.getByRole("button", { name: "Fleet" }).click();
+  const second = page.locator(".fleet-tile", { hasText: `Second forecast ${stamp}` });
+  await second.click();
+  await page.locator(".fleet-peek").getByRole("button", { name: "Stop" }).click();
+  await expect(second).toHaveClass(/idle/, { timeout: 10_000 });
+  await page.getByRole("button", { name: "End 1 idle" }).click();
+  await expect(second.locator(".fleet-status")).toContainText("Ended", { timeout: 10_000 });
+  await expect(page.getByRole("button", { name: /End \d+ idle/ })).toHaveCount(0);
 });
 
 test("a swarm draws as a tree on the canvas, under its task, and nests on the list", async ({ page }) => {
@@ -189,9 +212,14 @@ test("a swarm draws as a tree on the canvas, under its task, and nests on the li
   const nest = page.locator(".fleet-tree", { has: top }).first().locator(".fleet-children");
   await expect(nest.locator(".fleet-tile")).toHaveCount(2);
 
-  // a tile on the canvas opens its session
+  // from a tile on the canvas you can walk the swarm, then open a session
   await page.getByRole("button", { name: "Canvas" }).click();
-  await (kids[1] as typeof top).click();
+  await top.click();
+  const peek = page.locator(".fleet-peek");
+  await peek.getByRole("button", { name: `Worker two ${stamp}` }).click();
+  await expect(peek.getByRole("heading", { level: 2 })).toHaveText(`Worker two ${stamp}`);
+  await expect(peek.locator(".peek-links")).toContainText(`Lead ${stamp}`);
+  await peek.getByRole("button", { name: "Open canvas" }).click();
   await expect(page.locator(".msg-user").first()).toContainText(`Worker two ${stamp}`);
 });
 

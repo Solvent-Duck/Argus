@@ -2,6 +2,7 @@
 // Sub-agent runs (and, once agents can ask each other, consults) appear as nested threads, collapsed by default.
 
 import type { AgentProfile, ChatItem, Control, Work } from "@argus/core";
+import { promptTitle, unwrapPrompt } from "@argus/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { CALL_GLYPH } from "../canvas/NodeView.tsx";
@@ -468,7 +469,19 @@ function peekOf(rows: Row[]): string {
 }
 
 /** A user message, with a leading slash command (a skill or command it runs) shown as a chip. */
+/** What the person wrote. What a provider wrapped around it (reminders, events) is there to open, not in the way. */
 function UserText({ text }: { text: string }) {
+  const said = unwrapPrompt(text);
+  if (said !== text.trim())
+    return (
+      <>
+        {said || <span className="muted">{promptTitle(text)}</span>}
+        <details className="msg-sent">
+          <summary>As it was sent</summary>
+          <pre>{text}</pre>
+        </details>
+      </>
+    );
   const cmd = leadingCommand(text);
   if (!cmd) return <>{text}</>;
   return (

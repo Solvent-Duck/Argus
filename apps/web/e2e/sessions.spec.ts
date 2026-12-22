@@ -66,15 +66,21 @@ test("rename, resume where it left off, fork, and delete a session", async ({ pa
 });
 
 test("zooming out drops card text to labels, then to coloured blocks", async ({ page }) => {
+  // without the animation each press lands at once, so the level of detail read after it is the one it led to
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#canvas");
   await page.locator("#runsel").selectOption("sample");
   const vp = page.locator("#viewport");
   const zoomOut = page.getByRole("button", { name: "Zoom out" });
   const zoomIn = page.getByRole("button", { name: "Zoom in" });
-  for (let i = 0; i < 4 && (await vp.getAttribute("data-lod")) !== "full"; i++) await zoomIn.click();
-  await expect(vp).toHaveAttribute("data-lod", "full");
+  // the run is framed once it has loaded, which can come after the zoom is read: zoom in until it stays
   const count = page.locator(".qcount").first();
-  await expect(count).toBeVisible();
+  await expect(count).toBeAttached();
+  await expect(async () => {
+    if ((await vp.getAttribute("data-lod")) !== "full") await zoomIn.click();
+    await expect(vp).toHaveAttribute("data-lod", "full", { timeout: 200 });
+    await expect(count).toBeVisible({ timeout: 200 });
+  }).toPass();
   for (let i = 0; i < 12 && (await vp.getAttribute("data-lod")) !== "block"; i++) await zoomOut.click();
   await expect(vp).toHaveAttribute("data-lod", "block");
   await expect(count).toBeHidden();

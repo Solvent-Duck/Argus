@@ -958,6 +958,27 @@ kbd {
   font-size: 13.5px;
   line-height: 1.4;
 }
+.msg-sent {
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+.msg-sent summary {
+  cursor: pointer;
+  opacity: 0.8;
+}
+.msg-sent pre {
+  max-height: 220px;
+  margin: 6px 0 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg-user .muted {
+  color: inherit;
+  opacity: 0.85;
+}
 .msg-status {
   display: flex;
   gap: 7px;

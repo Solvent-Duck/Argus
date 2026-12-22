@@ -85,6 +85,8 @@ export interface AppState {
   fleetRev: number;
   /** a session started outside Argus that the page is following, read-only */
   watching: string | null;
+  /** the session looked into from the fleet, beside it */
+  peek: string | null;
 }
 
 const storedTheme = (): Theme => {
@@ -131,6 +133,7 @@ export const useApp = create<AppState>(() => ({
   hidden: new Set(),
   fleetRev: 0,
   watching: null,
+  peek: null,
 }));
 
 export const set = useApp.setState;

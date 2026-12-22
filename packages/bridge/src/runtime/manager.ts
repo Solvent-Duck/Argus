@@ -168,7 +168,10 @@ export class SessionManager {
   list(): SessionSummary[] {
     return listRecordings(this.cfg.runsDir, this.inbox.summaries()).map((s) => {
       const open = this.sessions.get(s.id);
-      return open && !open.closed ? { ...s, open: true, status: open.status } : s;
+      if (!open || open.closed) return s;
+      // what it was last doing is only true while it is doing it
+      const { verb, ...rest } = s;
+      return { ...rest, open: true, status: open.status, ...(verb && open.status === "running" ? { verb } : {}) };
     });
   }
 

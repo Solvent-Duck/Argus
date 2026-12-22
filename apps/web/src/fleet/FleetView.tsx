@@ -4,12 +4,13 @@
 // by the task sessions name. It is drawn from the bridge's session summaries, so it costs the same whether a
 // session has ten events or ten thousand; a session's events load when its tile is opened.
 
-import { buildFleet, type FleetGrouping, type FleetSession, type SessionSummary } from "@argus/core";
+import { buildFleet, type Fleet, type FleetGrouping, type FleetSession, type SessionSummary } from "@argus/core";
 import { useEffect, useMemo, useState } from "react";
 import { ThemeButton } from "../canvas/CanvasControls.tsx";
 import { api } from "../engine/api.ts";
-import { setView, useApp } from "../engine/store.ts";
+import { set, setView, useApp } from "../engine/store.ts";
 import { FleetCanvas } from "./FleetCanvas.tsx";
+import { Peek } from "./Peek.tsx";
 import { BranchGlyph, Tile } from "./Tile.tsx";
 
 type Look = "canvas" | "board";
@@ -28,6 +29,19 @@ const remember = (key: string, value: string) => {
     /* still applies for this visit */
   }
 };
+
+/** A session on the fleet by id, with the one that started it. */
+function find(fleet: Fleet, id: string | null): { f: FleetSession; parent?: SessionSummary } | null {
+  const walk = (list: FleetSession[], parent?: SessionSummary): { f: FleetSession; parent?: SessionSummary } | null => {
+    for (const f of list) {
+      if (f.session.id === id) return { f, ...(parent ? { parent } : {}) };
+      const below = walk(f.children, f.session);
+      if (below) return below;
+    }
+    return null;
+  };
+  return id ? walk(fleet.groups.flatMap((g) => g.subgroups.flatMap((b) => b.roots))) : null;
+}
 
 export function FleetView() {
   const rev = useApp((s) => s.fleetRev);
@@ -56,115 +70,143 @@ export function FleetView() {
   }, []);
 
   const fleet = useMemo(() => buildFleet(list ?? [], now, grouping), [list, now, grouping]);
+  const peek = useApp((s) => s.peek);
+  const own = useApp((s) => s.session?.id);
+  const looked = useMemo(() => find(fleet, peek), [fleet, peek]);
+  // sessions that finished in the background keep their agents running until they are ended
+  const idle = (list ?? []).filter((s) => s.open && s.status === "idle" && s.id !== own);
+  const endIdle = async () => {
+    const done = await Promise.allSettled(idle.map((s) => api.close(s.id)));
+    const failed = done.filter((r) => r.status === "rejected").length;
+    if (failed) set({ notice: `Could not end ${failed} of ${idle.length} sessions.` });
+  };
   const pick = <T extends string>(key: string, value: T, apply: (v: T) => void) => {
     apply(value);
     remember(key, value);
   };
 
   return (
-    <section id="fleet" data-look={look} aria-label="Fleet: every session at once">
-      <div className="board-top">
-        <div className="fleet-lead">
-          <button className="chipbtn home-btn" type="button" onClick={() => setView("board")}>
-            <span aria-hidden="true">←</span> Board
-          </button>
-          <p className="board-summary" aria-live="polite">
-            <strong>{fleet.total === 1 ? "1 session" : `${fleet.total} sessions`}</strong>
-            {fleet.input > 0 && <span className="board-count waiting">{fleet.input} waiting</span>}
-            {fleet.active > 0 && <span className="board-count">{fleet.active} working</span>}
-            {fleet.total > 0 && !fleet.input && !fleet.active && <span className="board-count">all quiet</span>}
-          </p>
-        </div>
-        <div className="glance-actions">
-          {(fleet.tasks || grouping === "task") && (
-            // biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar
-            <div className="viewtoggle" role="group" aria-label="Group by">
+    <>
+      <section
+        id="fleet"
+        data-look={look}
+        data-peek={looked ? "" : undefined}
+        aria-label="Fleet: every session at once"
+      >
+        <div className="board-top">
+          <div className="fleet-lead">
+            <button className="chipbtn home-btn" type="button" onClick={() => setView("board")}>
+              <span aria-hidden="true">←</span> Board
+            </button>
+            <p className="board-summary" aria-live="polite">
+              <strong>{fleet.total === 1 ? "1 session" : `${fleet.total} sessions`}</strong>
+              {fleet.input > 0 && <span className="board-count waiting">{fleet.input} waiting</span>}
+              {fleet.active > 0 && <span className="board-count">{fleet.active} working</span>}
+              {fleet.total > 0 && !fleet.input && !fleet.active && <span className="board-count">all quiet</span>}
+            </p>
+          </div>
+          <div className="glance-actions">
+            {idle.length > 0 && (
               <button
                 className="chipbtn"
                 type="button"
-                aria-pressed={grouping === "repo"}
-                onClick={() => pick("argus.fleet.group", "repo", setGrouping)}
-                title="Group sessions by repository, then branch"
+                onClick={() => void endIdle()}
+                title="Ends the agents of sessions that finished in the background. They stay in your list and can be picked up again."
               >
-                By repo
+                {`End ${idle.length} idle`}
+              </button>
+            )}
+            {(fleet.tasks || grouping === "task") && (
+              // biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar
+              <div className="viewtoggle" role="group" aria-label="Group by">
+                <button
+                  className="chipbtn"
+                  type="button"
+                  aria-pressed={grouping === "repo"}
+                  onClick={() => pick("argus.fleet.group", "repo", setGrouping)}
+                  title="Group sessions by repository, then branch"
+                >
+                  By repo
+                </button>
+                <button
+                  className="chipbtn"
+                  type="button"
+                  aria-pressed={grouping === "task"}
+                  onClick={() => pick("argus.fleet.group", "task", setGrouping)}
+                  title="Group sessions by the task they name (ARGUS_TASK)"
+                >
+                  By task
+                </button>
+              </div>
+            )}
+            {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar */}
+            <div className="viewtoggle" role="group" aria-label="View">
+              <button
+                className="chipbtn"
+                type="button"
+                aria-pressed={look === "canvas"}
+                onClick={() => pick("argus.fleet.look", "canvas", setLook)}
+                title="Every session on one canvas, each swarm as a tree"
+              >
+                Canvas
               </button>
               <button
                 className="chipbtn"
                 type="button"
-                aria-pressed={grouping === "task"}
-                onClick={() => pick("argus.fleet.group", "task", setGrouping)}
-                title="Group sessions by the task they name (ARGUS_TASK)"
+                aria-pressed={look === "board"}
+                onClick={() => pick("argus.fleet.look", "board", setLook)}
+                title="The same groups as lists"
               >
-                By task
+                List
               </button>
             </div>
-          )}
-          {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar */}
-          <div className="viewtoggle" role="group" aria-label="View">
-            <button
-              className="chipbtn"
-              type="button"
-              aria-pressed={look === "canvas"}
-              onClick={() => pick("argus.fleet.look", "canvas", setLook)}
-              title="Every session on one canvas, each swarm as a tree"
-            >
-              Canvas
-            </button>
-            <button
-              className="chipbtn"
-              type="button"
-              aria-pressed={look === "board"}
-              onClick={() => pick("argus.fleet.look", "board", setLook)}
-              title="The same groups as lists"
-            >
-              List
-            </button>
+            <ThemeButton />
           </div>
-          <ThemeButton />
         </div>
-      </div>
 
-      {list === null ? (
-        <p className="fleet-note">Loading…</p>
-      ) : fleet.total === 0 ? (
-        <div className="fleet-empty">
-          <h2>No sessions running</h2>
-          <p>
-            Sessions you start in Argus appear here. To see sessions started elsewhere as well, add Argus's hooks once
-            for each agent you use (claude, codex, cursor or antigravity):
-          </p>
-          <pre>npm run hooks -- install claude</pre>
-          <p>Sessions that ended more than 12 hours ago are in Sessions, in the chat panel.</p>
-        </div>
-      ) : look === "canvas" ? (
-        <FleetCanvas fleet={fleet} now={now} />
-      ) : (
-        fleet.groups.map((g) => (
-          <section className="fleet-repo" key={g.key} aria-label={g.name}>
-            <header className="fleet-repo-head">
-              <h2>{g.name}</h2>
-              {g.detail && <span className="fleet-path">{g.detail}</span>}
-            </header>
-            {g.subgroups.map((b) => (
-              <div className="fleet-branch" key={b.key}>
-                {(b.name || g.detail) && (
-                  <h3>
-                    <BranchGlyph />
-                    {b.name || "no branch"}
-                    <span className="fleet-n">{b.count}</span>
-                  </h3>
-                )}
-                <div className="fleet-grid">
-                  {b.roots.map((f) => (
-                    <Tree key={f.session.id} f={f} now={now} within={b.name} />
-                  ))}
+        {list === null ? (
+          <p className="fleet-note">Loading…</p>
+        ) : fleet.total === 0 ? (
+          <div className="fleet-empty">
+            <h2>No sessions running</h2>
+            <p>
+              Sessions you start in Argus appear here. To see sessions started elsewhere as well, add Argus's hooks once
+              for each agent you use (claude, codex, cursor or antigravity):
+            </p>
+            <pre>npm run hooks -- install claude</pre>
+            <p>Sessions that ended more than 12 hours ago are in Sessions, in the chat panel.</p>
+          </div>
+        ) : look === "canvas" ? (
+          <FleetCanvas fleet={fleet} now={now} />
+        ) : (
+          fleet.groups.map((g) => (
+            <section className="fleet-repo" key={g.key} aria-label={g.name}>
+              <header className="fleet-repo-head">
+                <h2>{g.name}</h2>
+                {g.detail && <span className="fleet-path">{g.detail}</span>}
+              </header>
+              {g.subgroups.map((b) => (
+                <div className="fleet-branch" key={b.key}>
+                  {(b.name || g.detail) && (
+                    <h3>
+                      <BranchGlyph />
+                      {b.name || "no branch"}
+                      <span className="fleet-n">{b.count}</span>
+                    </h3>
+                  )}
+                  <div className="fleet-grid">
+                    {b.roots.map((f) => (
+                      <Tree key={f.session.id} f={f} now={now} within={b.name} />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </section>
-        ))
-      )}
-    </section>
+              ))}
+            </section>
+          ))
+        )}
+      </section>
+      {looked && <Peek f={looked.f} parent={looked.parent} now={now} />}
+    </>
   );
 }
 
