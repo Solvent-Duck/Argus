@@ -71,6 +71,8 @@ export interface ResumeInfo {
   /** turns the agent already took, and its first message (the fake runtime picks its recording by it) */
   turns: number;
   firstText: string;
+  /** what was said so far, for a runtime that cannot pick its own session up (or branch it) and starts a new one */
+  transcript?: string;
 }
 
 export interface LiveCapabilities {

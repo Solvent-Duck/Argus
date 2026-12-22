@@ -15,6 +15,8 @@ interface AcpCall {
   input: Record<string, unknown>;
   /** a diff the call carries as content: the file and its text before and after */
   diff?: { path: string; oldText: string | null; newText: string };
+  /** text the call carries as content, where a permission request puts an MCP call's arguments */
+  text?: string;
   /** the name it was written under, once written */
   name?: string;
   done?: boolean;
@@ -47,9 +49,31 @@ const HINTS: Record<string, ToolKindHint> = {
 };
 const first = (...v: unknown[]): string => v.map(str).find(Boolean) ?? "";
 
+/**
+ * A call to an MCP server's tool, under the name Claude Code gives those (`mcp__<server>__<tool>`), so the canvas
+ * draws Argus's own tools and the toolkit's entries whoever made the call. ACP has no shape for these: Cursor names
+ * the server and tool in the input, and in a permission request, which comes first, in the title.
+ */
+function mcpTool(c: AcpCall): { name: string; input: Record<string, unknown> } | null {
+  const server = str(c.input.providerIdentifier);
+  const tool = str(c.input.toolName);
+  if (server && tool) return { name: `mcp__${server}__${tool}`, input: obj(c.input.args) };
+  const m = /^([\w.-]+)-([\w.]+): \2$/.exec(c.title);
+  if (!m || (c.kind && c.kind !== "other")) return null;
+  let input: Record<string, unknown> = {};
+  try {
+    input = obj(JSON.parse((c.text ?? "").replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, "")));
+  } catch {
+    // no arguments to read: the call is still named
+  }
+  return { name: `mcp__${m[1]}__${m[2]}`, input };
+}
+
 /** An ACP call under Claude Code's name and input where there is an equivalent, else its title and a kind hint. */
 export function acpTool(id: string, c: AcpCall): ToolCall {
   const i = c.input;
+  const mcp = mcpTool(c);
+  if (mcp) return { id, ...mcp };
   const path = first(i.path, i.file_path, i.filePath, i.abs_path, c.diff?.path);
   if (c.diff)
     return c.diff.oldText === null
@@ -128,6 +152,7 @@ export function acpCall(st: AcpState, t: Record<string, unknown>): { id: string;
   if (Object.keys(obj(t.rawInput)).length) call.input = obj(t.rawInput);
   for (const p of Array.isArray(t.content) ? t.content : []) {
     const d = obj(p);
+    if (d.type === "content" && str(obj(d.content).text)) call.text = str(obj(d.content).text);
     if (d.type === "diff" && str(d.path))
       call.diff = {
         path: str(d.path),

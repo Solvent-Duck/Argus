@@ -71,9 +71,16 @@ export function resolveAgent(nameOrId: string, agents: AgentProfile[] = workspac
   return agents.find((a) => norm(a.id) === norm(nameOrId) || norm(a.name) === norm(nameOrId));
 }
 
+/** Whether an agent runs on another provider than Claude: its models are its own, and it has no effort or auto mode. */
+export const isElsewhere = (a: Pick<AgentProfile, "provider"> | undefined): boolean =>
+  !!a?.provider && a.provider !== "claude";
+/** The permission modes an agent can be given. "Auto" is Claude Code's own judgement, which others do not have. */
+export const modesFor = (a: Pick<AgentProfile, "provider"> | undefined) =>
+  isElsewhere(a) ? MODES.filter((m) => m.value !== "auto") : MODES;
+
 export const MODES: { value: PermissionModeName; label: string; hint: string }[] = [
-  { value: "default", label: "Ask before acting", hint: "Claude asks before anything beyond searching and reading" },
+  { value: "default", label: "Ask before acting", hint: "It asks before anything beyond searching and reading" },
   { value: "acceptEdits", label: "Accept edits", hint: "File edits go ahead; other actions still ask" },
-  { value: "plan", label: "Plan first", hint: "Claude researches and proposes a plan for you to approve" },
+  { value: "plan", label: "Plan first", hint: "It researches and proposes a plan for you to approve" },
   { value: "auto", label: "Auto", hint: "Claude decides what needs asking" },
 ];

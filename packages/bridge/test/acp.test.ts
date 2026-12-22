@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AgentEvent, apply, freshState, parseJsonl } from "@argus/core";
 import { describe, expect, it } from "vitest";
+import { serveArgus } from "../src/mcp/http.ts";
 import { acpRuntime } from "../src/runtime/acp.ts";
 import { SessionManager } from "../src/runtime/manager.ts";
 import { loadAcpProviders, Providers } from "../src/runtime/providers.ts";
@@ -76,6 +77,119 @@ describe("an agent run over ACP", () => {
     await waitFor(() => results(b.events).some((r) => r.is_error));
     expect(results(b.events).at(-1)?.result).toMatch(/not installed or not on the PATH/);
     missing.closeAll();
+  });
+});
+
+describe("what an ACP agent gets from Argus", () => {
+  /** The agent's last answer, once it has given `n` of them. */
+  const answer = async (s: { events: AgentEvent[]; status: string }, n: number) => {
+    await waitFor(() => results(s.events).length === n && s.status === "idle");
+    return String(results(s.events).at(-1)?.result);
+  };
+  type Echo = { opened: string; mode: string; model: string; mcp: boolean; prompt: { type: string; text?: string }[] };
+  const echo = async (s: { events: AgentEvent[]; status: string }, n: number) => JSON.parse(await answer(s, n)) as Echo;
+
+  it("draws on the canvas with Argus's own tools, without asking", async () => {
+    const mgr = manager();
+    const s = mgr.create("Please draw");
+    expect(await answer(s, 1)).toBe("asked: yes");
+    expect(s.events.some(isReq)).toBe(false);
+    const S = freshState();
+    for (const ev of parseJsonl(readFileSync(s.file, "utf8"))) apply(S, ev);
+    expect(JSON.stringify([...S.visuals.values()])).toContain("Drawn over MCP");
+    mgr.closeAll();
+  });
+
+  it("is told how to work before the first prompt only, which the transcript does not show", async () => {
+    const mgr = manager();
+    const s = mgr.create("echo one", {}, [], {
+      roster: [{ name: "Ada", role: "Reviewer", instructions: "Be kind.", color: "#000" }],
+    });
+    const one = await echo(s, 1);
+    expect(one).toMatchObject({ opened: "new", mcp: true });
+    expect(one.prompt).toHaveLength(2);
+    expect(one.prompt[0]?.text).toContain("You are Ada, reviewer.");
+    expect(one.prompt[0]?.text).toContain("Be kind.");
+    expect(one.prompt[1]?.text).toBe("echo one");
+    s.send("echo two");
+    expect((await echo(s, 2)).prompt.map((p) => p.text)).toEqual(["echo two"]);
+    const turns = s.events.filter((e) => e.type === "argus" && e.subtype === "turn") as { text?: string }[];
+    expect(turns.map((e) => e.text)).toEqual(["echo one", "echo two"]);
+    mgr.closeAll();
+  });
+
+  it("takes the model and the permission mode, when it starts and while it runs", async () => {
+    const mgr = manager();
+    const s = mgr.create("echo", { model: "m2", permissionMode: "plan" });
+    expect(await echo(s, 1)).toMatchObject({ model: "m2", mode: "plan" });
+    expect(await s.supportedModels()).toEqual([
+      { value: "m1", displayName: "Fake One" },
+      { value: "m2", displayName: "Fake Two" },
+    ]);
+    await s.setModel("m1");
+    await s.setPermissionMode("acceptEdits");
+    s.send("echo");
+    expect(await echo(s, 2)).toMatchObject({ model: "m1", mode: "agent" });
+    // edits go ahead without a card; back on "ask", they wait for one
+    s.send("edit it");
+    expect(await answer(s, 3)).toBe("edit: yes");
+    expect(s.events.some(isReq)).toBe(false);
+    await s.setPermissionMode("default");
+    s.send("edit it");
+    const req = (await waitFor(() => s.events.find(isReq))) as { id: string };
+    s.respond(req.id, { kind: "permission", behavior: "deny", message: "No" });
+    expect(await answer(s, 4)).toBe("edit: no");
+    mgr.closeAll();
+  });
+
+  it("picks its own session up again, without saying the history twice or the instructions again", async () => {
+    const mgr = manager();
+    const s = mgr.create("echo");
+    await echo(s, 1);
+    s.close();
+    const again = mgr.resume(s.id);
+    again.send("echo more");
+    const e = await echo(again, 2);
+    expect(e.opened).toBe("load fake-session");
+    expect(e.prompt.map((p) => p.text)).toEqual(["echo more"]);
+    expect(JSON.stringify(again.events)).not.toContain("Said before.");
+    mgr.closeAll();
+  });
+
+  it("starts a new session, told what was said, for a fork or a session it no longer has", async () => {
+    const mgr = manager();
+    const s = mgr.create("echo the first question");
+    await echo(s, 1);
+    s.close();
+    const fork = mgr.fork(s.id);
+    fork.send("echo branch");
+    const branched = await echo(fork, 2);
+    expect(branched.opened).toBe("new");
+    expect(branched.prompt[0]?.text).toContain("User: echo the first question");
+    fork.close();
+    process.env.FAKE_ACP_LOAD = "no";
+    try {
+      const again = mgr.resume(s.id);
+      again.send("echo more");
+      const e = await echo(again, 2);
+      expect(e.opened).toBe("new");
+      expect(e.prompt[0]?.text).toContain("User: echo the first question");
+    } finally {
+      delete process.env.FAKE_ACP_LOAD;
+    }
+    mgr.closeAll();
+  });
+
+  it("serves its tools to that agent alone", async () => {
+    const http = await serveArgus({});
+    const post = (authorization?: string) =>
+      fetch(http.url, { method: "POST", headers: authorization ? { authorization } : {}, body: "{}" }).then(
+        (r) => r.status,
+      );
+    expect(await post()).toBe(401);
+    expect(await post("Bearer wrong")).toBe(401);
+    expect(await post(`Bearer ${http.token}`)).not.toBe(401);
+    http.close();
   });
 });
 

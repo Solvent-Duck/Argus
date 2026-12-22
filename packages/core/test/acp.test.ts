@@ -128,4 +128,27 @@ describe("ACP session updates", () => {
     // and only once
     expect(acpUpdate({ sessionUpdate: "tool_call_update", toolCallId: "p1", status: "in_progress" }, st)).toEqual([]);
   });
+
+  it("names an MCP server's tool as Claude Code does, from a permission request or from the call", () => {
+    const args = { id: "a", title: "Tools work", tone: "finding" };
+    const asked = {
+      toolCallId: "m1",
+      title: "argus-present_callout: present_callout",
+      kind: "other",
+      content: [{ type: "content", content: { type: "text", text: `\`\`\`json\n${JSON.stringify(args)}\n\`\`\`` } }],
+    };
+    expect(acpPermission(freshAcp(), asked).call).toMatchObject({ name: "mcp__argus__present_callout", input: args });
+    const called = {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "m2",
+      title: "linear: create_issue",
+      rawInput: { providerIdentifier: "linear", toolName: "create_issue", args: { title: "Bug" } },
+    };
+    expect(uses(acpUpdate(called, freshAcp()))).toMatchObject([
+      { name: "mcp__linear__create_issue", input: { title: "Bug" } },
+    ]);
+    // a command that is only worded like one stays a command
+    const shell = { ...asked, kind: "execute", rawInput: { command: "ls" } };
+    expect(acpPermission(freshAcp(), shell).call.name).toBe("Bash");
+  });
 });
