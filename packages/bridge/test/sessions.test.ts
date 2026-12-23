@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type AgentEvent, apply, freshState, parseJsonl } from "@argus/core";
+import { type AgentEvent, apply, freshState, parseJsonl, type SessionSummary } from "@argus/core";
 import { describe, expect, it } from "vitest";
-import { Typing } from "../src/runtime/agent.ts";
+import { Drafts, Typing } from "../src/runtime/agent.ts";
 import { fakeRuntime } from "../src/runtime/fake.ts";
 import { SessionManager } from "../src/runtime/manager.ts";
+import { readDoc } from "../src/runtime/sessions.ts";
 import type { Runtime, RuntimeInit } from "../src/runtime/types.ts";
 import { testConfig, tmpRuns, waitFor } from "./helpers.ts";
 
@@ -149,5 +151,47 @@ describe("typing", () => {
     expect(t.add(delta("lo"), streaming, 1030)).toBeNull();
     expect(t.add(delta(" world"), streaming, 1100)).toMatchObject({ text: "Hello world" });
     expect(t.add(delta("x", "toolu_1"), streaming, 2000)).toBeNull();
+  });
+});
+
+describe("documents", () => {
+  const raw = (event: unknown) => ({ type: "stream_event", parent_tool_use_id: null, event }) as unknown as AgentEvent;
+  it("streams a file as it is typed, once the call says which", () => {
+    const d = new Drafts();
+    const type = (partial_json: string, t: number) =>
+      d.add(raw({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json } }), t);
+    d.add(raw({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "c1", name: "Write" } }));
+    expect(type('{"file_path":"/w/plan', 1000)).toBeNull();
+    expect(type('.md","content":"# Pl', 1200)).toMatchObject({
+      subtype: "drafting",
+      call: "c1",
+      input: { file_path: "/w/plan.md", content: "# Pl" },
+    });
+    expect(type("an", 1250)).toBeNull();
+    d.add(raw({ type: "content_block_stop", index: 1 }));
+    expect(type("x", 2000)).toBeNull();
+  });
+
+  it("gives out only files the session touched, inside its folder", () => {
+    const root = mkdtempSync(join(tmpdir(), "argus-doc-"));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    writeFileSync(join(repo, "plan.md"), "the plan");
+    writeFileSync(join(repo, "other.md"), "not touched");
+    writeFileSync(join(repo, ".env"), "KEY=1");
+    writeFileSync(join(root, "outside.md"), "outside");
+    symlinkSync(join(root, "outside.md"), join(repo, "link.md"));
+    symlinkSync(join(repo, ".env"), join(repo, "env.md"));
+    const docs = ["plan.md", "link.md", "env.md", ".env", "../outside.md"].map((file) => ({
+      file,
+      act: "read" as const,
+      call: file,
+      t: 0,
+    }));
+    const s = { id: "s", cwd: repo, docs } as unknown as SessionSummary;
+    expect(readDoc(s, "plan.md")).toBe("the plan");
+    for (const f of ["other.md", "link.md", "env.md", ".env", "../outside.md"]) expect(readDoc(s, f)).toBeNull();
+    expect(readDoc({ ...s, host: "far" }, "plan.md")).toBeNull();
+    rmSync(root, { recursive: true });
   });
 });

@@ -38,6 +38,7 @@ interface Stamped {
   thread?: string;
 }
 
+import type { DocMark } from "./docs.ts";
 import type { ToolkitEntry } from "./toolkit.ts";
 
 // ---------- Argus events ----------
@@ -132,6 +133,15 @@ export interface ArgusSessionState extends Stamped {
   subtype: "session";
   id: string;
   state: SessionStatus;
+  /** a watched session that waits for someone: the call it asks to make, where its hook said */
+  asks?: {
+    tool: string;
+    input: Record<string, unknown>;
+    /** where its hook waits for an answer from here: the request's id (`ask-<the hook's process>-<random>`) */
+    id?: string;
+  };
+  /** the request with this id is over: answered, there or here, or withdrawn */
+  over?: string;
   error?: string;
   /**
    * On the bridge's lifecycle stream only: this is the session the bridge last started or reopened, the one a page
@@ -321,6 +331,17 @@ export interface ArgusPartial extends Stamped {
   text: string;
 }
 /**
+ * A document being written, as it is typed: the input so far of a call that writes a file or a ticket. Sent live only,
+ * never recorded (no seq), and replaced by the call when it is whole.
+ */
+export interface ArgusDrafting extends Stamped {
+  type: "argus";
+  subtype: "drafting";
+  call: string;
+  name: string;
+  input: Record<string, unknown>;
+}
+/**
  * Where a resumed or forked session picks up: the recording it continues, and each agent's SDK session id.
  * Emitted at the start of the resumed recording.
  */
@@ -394,6 +415,14 @@ export interface SessionSummary {
   host?: string;
   /** what it was last doing ("Running npm test"), while it works */
   verb?: string;
+  /** what it waits for someone to allow or answer */
+  asks?: string;
+  /** a watched session whose request can be answered from Argus */
+  answerable?: boolean;
+  /** the titles of the commits it made, oldest first */
+  commits?: string[];
+  /** the files and tickets it read and wrote, the latest last */
+  docs?: DocMark[];
 }
 
 /** The agent single-agent recordings belong to. */
@@ -429,6 +458,7 @@ export type ArgusEvent =
   | ArgusToolkit
   | ArgusMeta
   | ArgusPartial
+  | ArgusDrafting
   | ArgusResumed
   | ArgusFleet;
 

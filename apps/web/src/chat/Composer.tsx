@@ -244,7 +244,10 @@ export function Composer() {
     const ids = files.map((f) => f.ref.id);
     try {
       if (live && session) await api.send(session.id, text, now ? "now" : "next", ids, agent);
-      else await api.startSession(text, {}, ids, team, agent, folder || undefined);
+      const to =
+        live && session ? session.id : (await api.startSession(text, {}, ids, team, agent, folder || undefined)).id;
+      // what was just asked for is what you want to watch
+      set({ following: to });
       setQ("");
       setSlash(null);
       setFiles([]);

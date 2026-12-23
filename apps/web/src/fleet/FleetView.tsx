@@ -1,18 +1,31 @@
 // The Fleet: every session at once, whoever started it (Argus, or an agent in a terminal reporting through its
-// hooks). Two ways to look at it: a canvas, where groups are frames and a session that another started hangs under
-// it, so a swarm reads as a tree; and a board, the same groups as lists. Either groups by repository and branch, or
-// by the task sessions name. It is drawn from the bridge's session summaries, so it costs the same whether a
+// hooks). It opens on a canvas of every repository as its git tree, with the sessions at the end of their branches; by
+// task, the canvas shows each swarm as a tree instead. A board has the same groups as lists. It is drawn from the bridge's session summaries, so it costs the same whether a
 // session has ten events or ten thousand; a session's events load when its tile is opened.
 
-import type { Fleet, FleetGrouping, FleetSession, SessionSummary } from "@argus/core";
-import { useMemo, useState } from "react";
+import {
+  addresses,
+  type Fleet,
+  type FleetGrouping,
+  type FleetSession,
+  repoGroups,
+  type SessionSummary,
+  whoWaits,
+  withTouched,
+} from "@argus/core";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ThemeButton } from "../canvas/CanvasControls.tsx";
+import { isTyping } from "../canvas/camera.ts";
 import { api } from "../engine/api.ts";
-import { set, setView, useApp } from "../engine/store.ts";
+import { ALL_AGENTS, lookInto, set, setView, useApp } from "../engine/store.ts";
+import { AgentsCanvas } from "./AgentsCanvas.tsx";
 import { FleetCanvas } from "./FleetCanvas.tsx";
+import { LookPanel } from "./LookPanel.tsx";
+import { Path } from "./Path.tsx";
 import { Peek } from "./Peek.tsx";
+import { RepoCanvas } from "./RepoCanvas.tsx";
 import { BranchGlyph, Tile } from "./Tile.tsx";
-import { useFleet } from "./useFleet.ts";
+import { useFleet, useHistories, useTickets } from "./useFleet.ts";
 
 type Look = "canvas" | "board";
 const stored = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
@@ -51,7 +64,65 @@ export function FleetView() {
   const { list, now, fleet } = useFleet(grouping);
   const peek = useApp((s) => s.peek);
   const own = useApp((s) => s.session?.id);
+  const at = useApp((s) => s.look);
+  const alone = useApp((s) => s.repo);
+  const groups = useMemo(() => repoGroups(fleet), [fleet]);
+  const paths = useMemo(() => addresses(groups), [groups]);
+  // what the navigator goes to is drawn by repository, on the canvas
+  const going = useApp((s) => s.going.length > 0);
+  useEffect(() => {
+    if (!going) return;
+    setLook("canvas");
+    setGrouping("repo");
+  }, [going]);
+  const histories = useHistories(groups, now);
+  // inside a repository it is always the canvas: the list and the tasks are other ways to see all of them
+  const repo = alone !== null ? groups.find((g) => g.key === alone) : undefined;
+  const byRepo = !!repo || (look === "canvas" && grouping === "repo");
+  const branch = useApp((s) => s.agents);
+  // inside its tree: the agents on one branch, or all of them
+  const crew = useMemo(
+    () =>
+      repo && branch
+        ? { ...repo, sessions: repo.sessions.filter((f) => branch === ALL_AGENTS || f.session.branch === branch) }
+        : undefined,
+    [repo, branch],
+  );
+  const inside = crew ?? repo;
+  const tracked = useTickets(repo?.path, now);
+  const tickets = useMemo(() => withTouched(tracked, repo?.sessions ?? [], now), [tracked, repo, now]);
+  // the header counts what the canvas shows
+  const seen = inside
+    ? {
+        total: inside.sessions.length,
+        input: inside.sessions.filter((f) => f.attention === "input").length,
+        active: inside.sessions.filter((f) => f.attention === "active").length,
+      }
+    : fleet;
   const looked = useMemo(() => find(fleet, peek), [fleet, peek]);
+  // one waiting session to the next: an answered one leaves the line, and the one behind it has its place
+  const waits = useMemo(() => whoWaits((inside ? [inside] : groups).flatMap((g) => g.sessions)), [inside, groups]);
+  const place = waits.findIndex((f) => f.session.id === peek);
+  const last = useRef(0);
+  if (place >= 0) last.current = place;
+  const step = (by: 1 | -1) => {
+    const to = place >= 0 ? place + by : last.current + (by > 0 ? 0 : -1);
+    const id = waits.at(to % waits.length)?.session.id;
+    if (!id) return;
+    lookInto({ session: id });
+    // the canvas goes along where it shows them on their branches; the list keeps its place
+    if (byRepo) set({ going: [paths.write({ session: id })] });
+  };
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || (e.key !== "n" && e.key !== "p")) return;
+      stepRef.current(e.key === "n" ? 1 : -1);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   // sessions that finished in the background keep their agents running until they are ended
   const idle = (list ?? []).filter((s) => s.open && s.status === "idle" && s.id !== own);
   const endIdle = async () => {
@@ -68,20 +139,28 @@ export function FleetView() {
     <>
       <section
         id="fleet"
-        data-look={look}
-        data-peek={looked ? "" : undefined}
+        data-look={repo ? "canvas" : look}
+        data-peek={looked || at ? "" : undefined}
         aria-label="Fleet: every session at once"
       >
         <div className="board-top">
           <div className="fleet-lead">
-            <button className="chipbtn home-btn" type="button" onClick={() => setView("board")}>
-              <span aria-hidden="true">←</span> Board
-            </button>
+            <Path />
+            {tickets?.note && <span className="tickets-note">{tickets.note}</span>}
             <p className="board-summary" aria-live="polite">
-              <strong>{fleet.total === 1 ? "1 session" : `${fleet.total} sessions`}</strong>
-              {fleet.input > 0 && <span className="board-count waiting">{fleet.input} waiting</span>}
-              {fleet.active > 0 && <span className="board-count">{fleet.active} working</span>}
-              {fleet.total > 0 && !fleet.input && !fleet.active && <span className="board-count">all quiet</span>}
+              <strong>{seen.total === 1 ? "1 session" : `${seen.total} sessions`}</strong>
+              {seen.input > 0 && (
+                <button
+                  className="linkbtn board-count waiting"
+                  type="button"
+                  title="Go to the next one that waits (N)"
+                  onClick={() => step(1)}
+                >
+                  {seen.input} waiting
+                </button>
+              )}
+              {seen.active > 0 && <span className="board-count">{seen.active} working</span>}
+              {seen.total > 0 && !seen.input && !seen.active && <span className="board-count">all quiet</span>}
             </p>
           </div>
           <div className="glance-actions">
@@ -95,7 +174,7 @@ export function FleetView() {
                 {`End ${idle.length} idle`}
               </button>
             )}
-            {(fleet.tasks || grouping === "task") && (
+            {!repo && (fleet.tasks || grouping === "task") && (
               // biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar
               <div className="viewtoggle" role="group" aria-label="Group by">
                 <button
@@ -118,27 +197,37 @@ export function FleetView() {
                 </button>
               </div>
             )}
-            {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar */}
-            <div className="viewtoggle" role="group" aria-label="View">
-              <button
-                className="chipbtn"
-                type="button"
-                aria-pressed={look === "canvas"}
-                onClick={() => pick("argus.fleet.look", "canvas", setLook)}
-                title="Every session on one canvas, each swarm as a tree"
-              >
-                Canvas
-              </button>
-              <button
-                className="chipbtn"
-                type="button"
-                aria-pressed={look === "board"}
-                onClick={() => pick("argus.fleet.look", "board", setLook)}
-                title="The same groups as lists"
-              >
-                List
-              </button>
-            </div>
+            {!repo && (
+              // biome-ignore lint/a11y/useSemanticElements: a fieldset would bring form semantics to a toolbar
+              <div className="viewtoggle" role="group" aria-label="View">
+                <button
+                  className="chipbtn"
+                  type="button"
+                  aria-pressed={look === "canvas"}
+                  onClick={() => pick("argus.fleet.look", "canvas", setLook)}
+                  title="Every session on one canvas"
+                >
+                  Canvas
+                </button>
+                <button
+                  className="chipbtn"
+                  type="button"
+                  aria-pressed={look === "board"}
+                  onClick={() => pick("argus.fleet.look", "board", setLook)}
+                  title="The same groups as lists"
+                >
+                  List
+                </button>
+              </div>
+            )}
+            <button
+              className="chipbtn"
+              type="button"
+              onClick={() => setView("board")}
+              title="The agents of the session open here, and what each last produced"
+            >
+              Board
+            </button>
             <ThemeButton />
           </div>
         </div>
@@ -148,6 +237,9 @@ export function FleetView() {
         ) : fleet.total === 0 ? (
           <div className="fleet-empty">
             <h2>No sessions running</h2>
+            <button className="chipbtn" type="button" onClick={() => set({ nav: false, sheetOpen: true })}>
+              Start one here
+            </button>
             <p>
               Sessions you start in Argus appear here. To see sessions started elsewhere as well, add Argus's hooks once
               for each agent you use (claude, codex, cursor or antigravity):
@@ -155,6 +247,23 @@ export function FleetView() {
             <pre>npm run hooks -- install claude</pre>
             <p>Sessions that ended more than 12 hours ago are in Sessions, in the chat panel.</p>
           </div>
+        ) : crew ? (
+          <AgentsCanvas
+            of={`${crew.key} ${branch}`}
+            group={crew}
+            history={histories.get(crew.key) ?? null}
+            tickets={tickets}
+            now={now}
+          />
+        ) : byRepo ? (
+          <RepoCanvas
+            groups={repo ? [repo] : groups}
+            histories={histories}
+            at={paths}
+            alone={!!repo}
+            tickets={tickets}
+            now={now}
+          />
         ) : look === "canvas" ? (
           <FleetCanvas fleet={fleet} now={now} />
         ) : (
@@ -184,7 +293,27 @@ export function FleetView() {
           ))
         )}
       </section>
-      {looked && <Peek f={looked.f} parent={looked.parent} now={now} />}
+      {at && <LookPanel at={at} groups={groups} histories={histories} tickets={tickets} now={now} />}
+      {looked && (
+        <Peek
+          f={looked.f}
+          parent={looked.parent}
+          now={now}
+          queue={
+            waits.length > (place >= 0 ? 1 : 0) && (
+              <nav className="peek-queue" aria-label="Sessions that wait">
+                <span>{place >= 0 ? `${place + 1} of ${waits.length} waiting` : `${waits.length} waiting`}</span>
+                <button className="chipbtn" type="button" title="The one before (P)" onClick={() => step(-1)}>
+                  Previous
+                </button>
+                <button className="chipbtn" type="button" title="The next one (N)" onClick={() => step(1)}>
+                  Next
+                </button>
+              </nav>
+            )
+          }
+        />
+      )}
     </>
   );
 }

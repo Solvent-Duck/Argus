@@ -180,7 +180,6 @@ describe("sub-agent frames", () => {
   it("replays through a timeline to the same frames as applying forward", () => {
     const tl = new Timeline();
     tl.load(loadSession("subagents"));
-    tl.seek(tl.total);
     tl.seek(tl.total / 2);
     tl.seek(tl.total);
     const a = buildScene(tl.state as RunState, Number.POSITIVE_INFINITY);

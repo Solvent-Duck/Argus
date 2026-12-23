@@ -10,7 +10,8 @@
 //
 // Providers: claude (~/.claude/settings.json), codex (~/.codex/hooks.json), cursor (~/.cursor/hooks.json) and
 // antigravity (~/.gemini/config/hooks.json). Only Argus's own entries are touched: they are recognised by the path
-// of the hook command they run. Every hook only reports; none decides whether a tool may run.
+// of the hook command they run. Every hook only reports, except Claude Code's permission hook, which also
+// passes on what you answer in Argus.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -118,12 +119,25 @@ const ANTIGRAVITY_EVENTS = ["SessionStart", "PreInvocation", "PreToolUse", "Post
 /** Antigravity names each set of hooks; this one is Argus's. */
 const ANTIGRAVITY_NAME = "argus";
 
+const claudeHooks = grouped("claude", CLAUDE_EVENTS, { async: true, timeout: 10 });
+
 export const HOOK_PROVIDERS: Record<string, HookProvider> = {
   claude: {
     file: () => join(homedir(), ".claude", "settings.json"),
     events: CLAUDE_EVENTS,
     // in the background, so it never holds up a tool call
-    ...grouped("claude", CLAUDE_EVENTS, { async: true, timeout: 10 }),
+    ...claudeHooks,
+    with: (settings, hookFile) => {
+      const next = claudeHooks.with(settings, hookFile);
+      // a project's copy runs where nobody can answer it from here
+      if (hookFile.endsWith(PROJECT_HOOK)) return next;
+      // a hook in the background cannot answer. This one waits beside the terminal's own prompt, for up to a day
+      const answer: Handler = { type: "command", command: command(hookFile, "claude", "answer"), timeout: 86_400 };
+      const hooks = next.hooks as Record<string, Group[]>;
+      hooks.PermissionRequest = [...(hooks.PermissionRequest ?? []).slice(0, -1), { hooks: [answer] }];
+      return next;
+    },
+    note: "What Claude Code asks permission for can be answered in its terminal or in Argus, whichever comes first. Sessions already open keep the hooks they started with.",
   },
   codex: {
     file: (env) => join(env.CODEX_HOME || join(homedir(), ".codex"), "hooks.json"),

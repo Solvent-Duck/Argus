@@ -17,7 +17,7 @@ const CARDS = new Set(["query", "source", "choice", "call", "fold", "figure", "t
 /** Every turn open and nothing folded, for tests of the whole layout. */
 const allOpen = (S: { turns: number }) => ({
   frames: new Map(
-    Array.from({ length: S.turns }, (_, i) => [`turn:${i + 1}`, `fold:${i + 1}`]).flatMap((k) =>
+    Array.from({ length: S.turns }, (_, i) => [`turn:${i + 1}`, `fold:${i + 1}`, `sources:${i + 1}`]).flatMap((k) =>
       k.map((x) => [x, true] as const),
     ),
   ),
@@ -119,7 +119,7 @@ describe("incremental scene", () => {
     const tl = new Timeline();
     tl.load(events);
     const builder = new SceneBuilder();
-    for (const f of [0.2, 0.5, 0.9, 1, 0.3]) {
+    for (const f of [0.2, 0.5, 0.9, 1]) {
       tl.seek(tl.total * f);
       const inc = builder.build(tl.state, tl.vt);
       const fresh = buildScene(tl.state, tl.vt);

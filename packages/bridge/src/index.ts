@@ -17,7 +17,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseJsonl } from "@argus/core";
-import { parseConfig } from "./config.ts";
+import { keysFrom, parseConfig, REPO_ROOT } from "./config.ts";
 import { createIngest, ingestToken } from "./ingest.ts";
 import { fakeRuntime } from "./runtime/fake.ts";
 import { SessionManager } from "./runtime/manager.ts";
@@ -25,7 +25,7 @@ import { RelayPuller, relayTarget } from "./runtime/relay.ts";
 import type { Runtime } from "./runtime/types.ts";
 import { createBridge } from "./server.ts";
 
-const cfg = parseConfig(process.argv.slice(2), process.env);
+const cfg = parseConfig(process.argv.slice(2), { ...keysFrom(join(REPO_ROOT, ".env")), ...process.env });
 const runtime: Runtime =
   cfg.runtime === "fake"
     ? fakeRuntime(loadScenarios(cfg.scenario), { speed: cfg.fakeSpeed })

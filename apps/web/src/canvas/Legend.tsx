@@ -26,7 +26,6 @@ const KEYS: [string, string][] = [
   ["⇧2", "Zoom to selection"],
   ["⇧3", "Focus on active work"],
   ["⇧0", "Zoom to 100%"],
-  ["K", "Play / pause"],
 ];
 
 export function Legend() {

@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type AgentEvent, apply, freshState, parseJsonl } from "@argus/core";
+import { type AgentEvent, apply, freshState, parseHookLine, parseJsonl } from "@argus/core";
 import { describe, expect, it } from "vitest";
 import { HOOK_PROVIDERS, type HookProvider } from "../src/hooks.ts";
 import { fakeRuntime } from "../src/runtime/fake.ts";
@@ -214,6 +214,102 @@ describe("the hook command", () => {
   });
 });
 
+describe("answering a session started elsewhere", () => {
+  /** Runs the permission hook as Claude Code would, and the session's other hooks beside it. */
+  function asking(tool: string, input: Record<string, unknown>, env: Record<string, string> = {}) {
+    const t = setup();
+    const inbox = new Inbox({ dir: t.dir, runsDir: t.runs, git });
+    const base = { session_id: "s1", cwd: "/x", tool_name: tool, tool_input: input };
+    const at = { ...process.env, ARGUS_INBOX: t.dir, CLAUDE_CODE_ENTRYPOINT: "cli", ARGUS_HOSTED: "", ...env };
+    const child = spawn(process.execPath, [HOOK, "claude", "answer"], { env: at });
+    let out = "";
+    child.stdout.on("data", (d) => {
+      out += d;
+    });
+    const done = new Promise<string>((r) => child.on("close", () => r(out)));
+    child.stdin.end(JSON.stringify({ ...base, hook_event_name: "PermissionRequest" }));
+    const summary = () => {
+      inbox.poll();
+      return inbox.summaries().get("claude-s1");
+    };
+    const waiting = async () => {
+      await expect.poll(() => summary()?.answerable, { timeout: 8000 }).toBe(true);
+      return readdirSync(join(t.runs, "asks"))[0]?.replace(".json", "") ?? "";
+    };
+    const hook = (event: string, more = {}) =>
+      execFileSync(process.execPath, [HOOK, "claude"], {
+        input: JSON.stringify({ ...base, hook_event_name: event, ...more }),
+        env: at,
+      });
+    return { ...t, inbox, child, done, summary, waiting, hook };
+  }
+  const decided = (out: string) => JSON.parse(out).hookSpecificOutput.decision;
+
+  it("passes on what you allow, once, and says it goes on", async () => {
+    const s = asking("Bash", { command: "npm test" });
+    const ask = await s.waiting();
+    expect(s.summary()).toMatchObject({ status: "requires_action", asks: "Asks before: npm test" });
+    expect(await s.inbox.answer("claude-other", ask, { kind: "permission", behavior: "allow" })).toBe(false);
+    expect(await s.inbox.answer("claude-s1", ask, { kind: "permission", behavior: "allow" })).toBe(true);
+    expect(decided(await s.done)).toEqual({ behavior: "allow" });
+    expect(s.summary()).toMatchObject({ status: "running" });
+    expect(s.summary()?.answerable).toBeUndefined();
+    expect(await s.inbox.answer("claude-s1", ask, { kind: "permission", behavior: "allow" })).toBe(false);
+    expect(readdirSync(join(s.runs, "asks"))).toEqual([]);
+  });
+
+  it("answers a question with all of its input, however long, and a denial with its reason", async () => {
+    const input = { questions: [{ question: "Which?", note: "x".repeat(20_000) }] };
+    const [q, deny] = [asking("AskUserQuestion", input), asking("Bash", { command: "rm x" })];
+    const [a, b] = await Promise.all([q.waiting(), deny.waiting()]);
+    await q.inbox.answer("claude-s1", a, { kind: "question", answers: { "Which?": "This" } });
+    await deny.inbox.answer("claude-s1", b, { kind: "permission", behavior: "deny", message: "Keep it" });
+    expect(decided(await q.done)).toEqual({
+      behavior: "allow",
+      updatedInput: { ...input, answers: { "Which?": "This" } },
+    });
+    expect(decided(await deny.done)).toEqual({ behavior: "deny", message: "Keep it" });
+  });
+
+  it("stops waiting, deciding nothing, when the terminal answers first", async () => {
+    const [allowed, refused] = [asking("Bash", { command: "a" }), asking("Bash", { command: "b" })];
+    const [a, b] = await Promise.all([allowed.waiting(), refused.waiting()]);
+    // a sub-agent's call, or another call of the same step, says nothing of this one
+    allowed.hook("PostToolUse", { agent_id: "sub" });
+    allowed.hook("PreToolUse", { tool_input: { command: "sibling" } });
+    expect(allowed.summary()).toMatchObject({ status: "requires_action", answerable: true });
+    allowed.hook("PostToolUse", { tool_response: "ok" });
+    refused.child.kill("SIGTERM");
+    expect(await allowed.done).toBe("");
+    expect(await refused.done).toBe("");
+    for (const [s, ask] of [
+      [allowed, a],
+      [refused, b],
+    ] as const) {
+      expect(s.summary()).toMatchObject({ status: "running" });
+      expect(await s.inbox.answer("claude-s1", ask, { kind: "permission", behavior: "allow" })).toBe(false);
+    }
+  });
+
+  it("does not hold up a run without a terminal, nor take a request from another machine", async () => {
+    const s = asking("Bash", { command: "a" }, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
+    expect(await s.done).toBe("");
+    expect(s.summary()).toMatchObject({ status: "requires_action", asks: "Asks before: a" });
+    expect(s.summary()?.answerable).toBeUndefined();
+    const line = { provider: "claude", t: NOW, ask: `ask-${process.pid}-ab`, payload: { session_id: "x" } };
+    expect(parseHookLine(JSON.stringify(line))?.ask).toBe(line.ask);
+    expect(parseHookLine(JSON.stringify({ ...line, host: "elsewhere" }))?.ask).toBeUndefined();
+  });
+
+  it("knows after a restart what still waits", async () => {
+    const s = asking("Bash", { command: "a" });
+    const ask = await s.waiting();
+    const again = new Inbox({ dir: s.dir, runsDir: s.runs, git });
+    expect(await again.answer("claude-s1", ask, { kind: "permission", behavior: "allow" })).toBe(true);
+    expect(decided(await s.done)).toEqual({ behavior: "allow" });
+  });
+});
+
 describe("installing hooks", () => {
   const at = (name: string) => HOOK_PROVIDERS[name] as HookProvider;
   const HOOK = "/argus/hook.ts";
@@ -227,6 +323,11 @@ describe("installing hooks", () => {
     expect(once.hooks.Stop?.[0]).toEqual(mine.hooks.Stop[0]);
     expect(once.model).toBe("opus");
     expect(JSON.stringify(once.hooks.PreToolUse)).toContain('"async":true');
+    // the permission hook waits for an answer, which one in the background could not give
+    const asks = JSON.stringify(once.hooks.PermissionRequest);
+    expect(asks).toContain("claude answer");
+    expect(asks).not.toContain("async");
+    expect(JSON.stringify(claude.with({}, "$CLAUDE_PROJECT_DIR/.argus/hook.mjs"))).not.toContain("claude answer");
     expect(claude.with(once, HOOK)).toEqual(once);
     expect(claude.without(once, HOOK)).toEqual(mine);
     expect(claude.without(claude.with({}, HOOK), HOOK)).toEqual({});

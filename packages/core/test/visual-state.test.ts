@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  type AgentEvent,
-  apply,
-  buildScene,
-  freshState,
-  type SceneNode,
-  Timeline,
-  tickKind,
-  visualTrace,
-} from "../src/index.ts";
+import { type AgentEvent, apply, buildScene, freshState, type SceneNode, Timeline, visualTrace } from "../src/index.ts";
 import { sampleRun } from "./fixture.ts";
 
 const call = (id: string, kind: string, input: Record<string, unknown>, t = 0): AgentEvent => ({
@@ -83,17 +74,9 @@ describe("visuals in the sample run", () => {
       if (n.type === "visual" && n.from !== "cursor") expect(scene.byId.has(n.from ?? "")).toBe(true);
   });
 
-  it("ticks visual calls as artifacts on the timeline", () => {
-    const calls = sampleRun().filter((e) => JSON.stringify(e).includes('"name":"mcp__argus__present_'));
-    expect(calls).toHaveLength(4);
-    expect(calls.every((e) => tickKind(e) === "artifact")).toBe(true);
-  });
-
-  it("rewinds cleanly: no visuals before they were presented", () => {
+  it("has no visuals before they were presented", () => {
     const tl = new Timeline();
     tl.load(sampleRun());
-    tl.seek(tl.total);
-    expect(tl.state.visuals).toHaveLength(4);
     tl.seek(tl.total * 0.5);
     expect(tl.state.visuals).toHaveLength(0);
     tl.seek(tl.total);

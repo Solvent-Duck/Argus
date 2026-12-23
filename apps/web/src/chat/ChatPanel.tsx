@@ -2,13 +2,14 @@
 // Sub-agent runs (and, once agents can ask each other, consults) appear as nested threads, collapsed by default.
 
 import type { AgentProfile, ChatItem, Control, Work } from "@argus/core";
-import { promptTitle, unwrapPrompt } from "@argus/core";
+import { isAsk, promptTitle, unwrapPrompt } from "@argus/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { CALL_GLYPH } from "../canvas/NodeView.tsx";
 import { api } from "../engine/api.ts";
+import { goTo } from "../engine/goto.ts";
 import { selectAgent, workspace } from "../engine/player.ts";
-import { newChat } from "../engine/runs.ts";
+import { newChat, selectRun } from "../engine/runs.ts";
 import { set, setHighlight, useApp } from "../engine/store.ts";
 import { AgentBar, Avatar } from "./AgentBar.tsx";
 import { Answer } from "./Answer.tsx";
@@ -16,6 +17,7 @@ import { agentName, agentStatus, resolveAgent, useRoster } from "./agents.ts";
 import { AttachmentChip } from "./attachments.tsx";
 import { Composer } from "./Composer.tsx";
 import { ControlCard } from "./ControlCard.tsx";
+import { Notice, PanelHead } from "./Panel.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { leadingCommand } from "./slash.ts";
 
@@ -101,7 +103,7 @@ function NestedThread({ agent, work, roster }: { agent: string; work: Work; rost
         : "done";
   const show = (nodeId: string) => {
     selectAgent(agent);
-    set({ selected: nodeId, follow: false });
+    goTo(nodeId);
   };
   return (
     <div className={`nested${open ? " open" : ""}`}>
@@ -163,21 +165,22 @@ function NestedThread({ agent, work, roster }: { agent: string; work: Work; rost
   );
 }
 
-export function ChatPanel() {
+export function ChatPanel({ shown }: { shown: boolean }) {
+  const view = useApp((s) => s.view);
   const rev = useApp((s) => s.rev);
-  const playing = useApp((s) => s.playing);
   const mode = useApp((s) => s.mode);
   const bridge = useApp((s) => s.bridge);
+  const runs = useApp((s) => s.runs);
   const runId = useApp((s) => s.runId);
   const session = useApp((s) => s.session);
   const watching = useApp((s) => s.watching);
+  const asked = useApp((s) => s.asks);
+  const asks = watching && mode === "live" ? asked : [];
   const highlight = useApp((s) => s.highlight);
-  const notice = useApp((s) => s.notice);
   const partial = useApp((s) => s.partial);
   const sheetOpen = useApp((s) => s.sheetOpen);
   const sessionsOpen = useApp((s) => s.sessionsOpen);
   const { agents: roster } = useRoster();
-  const drag = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: rev covers every change to the workspace
   const rows = useMemo(buildRows, [rev]);
@@ -202,9 +205,9 @@ export function ChatPanel() {
     if (!log) return;
     const answers = log.querySelectorAll<HTMLElement>(".msg-answer");
     const ans = answers[answers.length - 1];
-    if (ans && !playing && mode !== "live") log.scrollTop = Math.max(0, ans.offsetTop - log.offsetTop - 80);
+    if (ans && mode !== "live") log.scrollTop = Math.max(0, ans.offsetTop - log.offsetTop - 80);
     else log.scrollTop = log.scrollHeight;
-  }, [rows, sheetOpen]);
+  }, [rows, asked, sheetOpen, shown]);
 
   useEffect(() => {
     if (!sheetOpen) return;
@@ -217,36 +220,25 @@ export function ChatPanel() {
 
   const controlOf = (agent: string, id: string): Control | undefined => workspace.peek(agent).state.controls.get(id);
 
-  const waiting = workspace.agentIds().some((id) => agentStatus(id).status === "requires_action");
+  // beside the fleet nothing else says which session this is
+  const first = rows.find((r) => r.kind === "chat" && r.item.kind === "user");
+  const about = first?.kind === "chat" && first.item.kind === "user" ? promptTitle(first.item.text, 90) : "";
+
+  const waiting = asks.length > 0 || workspace.agentIds().some((id) => agentStatus(id).status === "requires_action");
   const peek = waiting ? "Waiting for your answer" : working.length ? "Working…" : peekOf(rows);
 
   return (
     <>
       {sheetOpen && <div className="sheet-backdrop" aria-hidden="true" onClick={() => set({ sheetOpen: false })} />}
-      <aside id="chat" data-sheet={sheetOpen ? "open" : "closed"}>
-        <header
-          // on phones, drag the header up to open the sheet and down to close it
-          onPointerDown={(e) => {
-            drag.current = e.clientY;
-          }}
-          onPointerUp={(e) => {
-            const from = drag.current;
-            drag.current = null;
-            if (from === null) return;
-            const dy = e.clientY - from;
-            if (dy < -30) set({ sheetOpen: true });
-            else if (dy > 30) set({ sheetOpen: false });
-          }}
-        >
-          <button
-            type="button"
-            className="sheet-handle"
-            aria-expanded={sheetOpen}
-            aria-controls="log"
-            aria-label={sheetOpen ? "Collapse the chat" : "Expand the chat"}
-            onClick={() => set({ sheetOpen: !sheetOpen })}
-          />
-          <h1>Chat</h1>
+      <aside id="chat" data-sheet={sheetOpen ? "open" : "closed"} hidden={!shown}>
+        <PanelHead controls="log">
+          <select id="runsel" aria-label="Run" value={runId} onChange={(e) => void selectRun(e.target.value)}>
+            {runs.map((r) => (
+              <option key={r.value} value={r.value}>
+                {r.label}
+              </option>
+            ))}
+          </select>
           <span className="chatmeta">
             {!bridge
               ? "recorded run"
@@ -282,7 +274,12 @@ export function ChatPanel() {
               </button>
             )}
           </span>
-        </header>
+        </PanelHead>
+        {view === "fleet" && about && (
+          <p className="chat-about">
+            Talking to <b>{about}</b>
+          </p>
+        )}
         {sessionsOpen && <SessionList />}
         {peek && (
           <button
@@ -384,6 +381,13 @@ export function ChatPanel() {
               </div>
             );
           })}
+          {watching &&
+            asks.map((w) => (
+              <div key={`${w.id} ${w.text}`} className="row-agent">
+                <ControlCard control={w.control} of={{ id: watching, live: isAsk(w.id) }} />
+                {!isAsk(w.id) && <p className="muted">Answer it where the session runs.</p>}
+              </div>
+            ))}
           {errors.map(({ id, e }) => (
             <p key={id} className="note error">
               {multi ? `${agentName(id, roster)}: ` : ""}
@@ -414,14 +418,7 @@ export function ChatPanel() {
             </p>
           )}
           <RateLimitNote />
-          {notice && (
-            <p className="note error" role="alert">
-              {notice}{" "}
-              <button type="button" className="linkbtn" onClick={() => set({ notice: null })}>
-                Dismiss
-              </button>
-            </p>
-          )}
+          {shown && <Notice />}
         </div>
         <Composer />
       </aside>

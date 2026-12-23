@@ -7,7 +7,6 @@ import {
   cursorStatus,
   freshState,
   type RunState,
-  Timeline,
 } from "../src/index.ts";
 import { questionSession, sampleRun } from "./fixture.ts";
 
@@ -66,19 +65,5 @@ describe("cursors", () => {
     expect(cursorStatus(S, S.lastT + CURSOR_IDLE_MS)).toBe("working");
     expect(cursorStatus(S, S.lastT + CURSOR_IDLE_MS + 1)).toBe("idle");
     expect(buildScene(S, S.lastT + CURSOR_IDLE_MS + 1).cursors[0]?.since).toBe(S.lastT);
-  });
-
-  it("is where playing forward put it after seeking back", () => {
-    const tl = new Timeline();
-    tl.load(sample);
-    const mid = tl.total / 2;
-    tl.seek(tl.total);
-    tl.seek(mid);
-    const seeked = buildScene(tl.state, mid).cursors;
-    const forward = stateAt(
-      tl.events,
-      tl.events.findIndex((e) => (e._t ?? 0) > mid),
-    );
-    expect(seeked).toEqual(buildScene(forward, mid).cursors);
   });
 });

@@ -3,12 +3,17 @@
 import type {
   AgentProfile,
   AttachmentRef,
+  CanvasView,
   ControlResponse,
   EffortName,
+  GitCommitDetail,
   PermissionModeName,
   Priority,
+  RepoHistory,
   SessionStatus,
   SessionSummary,
+  SessionTrail,
+  TicketList,
 } from "@argus/core";
 
 let token: Promise<string> | null = null;
@@ -38,6 +43,13 @@ async function send<T>(method: string, path: string, body: unknown = {}): Promis
   if (!r.ok) throw new Error((await r.text()) || `${r.status}`);
   return r.json() as Promise<T>;
 }
+
+/** What the navigator does as it answers. */
+export type NavEvent =
+  | { say: string }
+  | { looking: string }
+  | { go: { at: string; name: string }[] }
+  | { error: string };
 
 export interface SessionSettings {
   permissionMode?: PermissionModeName;
@@ -123,6 +135,55 @@ export const api = {
   sessions: async (): Promise<SessionSummary[]> => {
     const r = await fetch("/api/sessions");
     return r.ok ? r.json() : [];
+  },
+  /** A repository's branches and recent commits, by its folder; null when git has none to show. */
+  history: async (repo: string): Promise<RepoHistory | null> => {
+    const r = await fetch(`/api/history?repo=${encodeURIComponent(repo)}`);
+    return r.ok ? r.json() : null;
+  },
+  /** The tickets of a repository, by its folder; null when it has no tracker. */
+  tickets: async (repo: string): Promise<TicketList | null> => {
+    const r = await fetch(`/api/tickets?repo=${encodeURIComponent(repo)}`);
+    return r.ok ? r.json() : null;
+  },
+  /** The text a file has now that a session read or wrote; null when it is not on this machine. */
+  file: async (session: string, path: string): Promise<string | null> => {
+    const r = await fetch(`/api/file?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`);
+    return r.ok ? ((await r.json()) as { text: string }).text : null;
+  },
+  /** What a session read, did and committed. */
+  trail: async (id: string): Promise<SessionTrail | null> => {
+    const r = await fetch(`/api/trail?id=${encodeURIComponent(id)}`);
+    return r.ok ? r.json() : null;
+  },
+  commit: async (repo: string, sha: string): Promise<GitCommitDetail | null> => {
+    const r = await fetch(`/api/commit?repo=${encodeURIComponent(repo)}&sha=${sha}`);
+    return r.ok ? r.json() : null;
+  },
+  /** Asks the navigator, and hands over what it says and does as it comes. */
+  navigate: async (
+    text: string,
+    view: CanvasView,
+    fresh: boolean,
+    hear: (ev: NavEvent) => Promise<void>,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const r = await fetch("/api/navigator", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-argus-token": await getToken() },
+      body: JSON.stringify({ text, view, fresh }),
+      signal,
+    });
+    if (!r.ok || !r.body) throw new Error((await r.text()) || `${r.status}`);
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      const lines = (rest + value).split("\n");
+      rest = lines.pop() ?? "";
+      for (const l of lines) if (l) await hear(JSON.parse(l));
+    }
   },
   resume: (id: string) =>
     post<{ id: string; status?: SessionStatus }>(`/api/sessions/${encodeURIComponent(id)}/resume`),

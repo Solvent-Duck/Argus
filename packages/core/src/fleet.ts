@@ -56,7 +56,7 @@ export function fleetAttention(s: SessionSummary, now: number): FleetAttention {
   return "idle";
 }
 
-const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /**
  * `owner/name` from the address of a git remote, in any of its forms (`https://host/owner/name.git`,
@@ -77,6 +77,8 @@ export function repositoryOf(remote: string): string {
 }
 /** What a repository's `owner/name` may be made of: it is shown, and used as a key. */
 export const REPOSITORY = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+/** One repository on several machines has several paths and one remote: the remote names it, where there is one. */
+export const repoKey = (s: SessionSummary): string => s.repository?.toLowerCase() || s.repo || "";
 const size = (f: FleetSession): number => 1 + f.children.reduce((n, c) => n + size(c), 0);
 /** A tree is as urgent as the most urgent session in it, so a child that needs someone lifts its whole swarm. */
 const rank = (f: FleetSession): number => Math.min(RANK[f.attention], ...f.children.map(rank));
@@ -113,8 +115,7 @@ export function buildFleet(list: readonly SessionSummary[], now: number, groupin
   >();
   for (const f of roots) {
     const s = f.session;
-    // one repository on several machines has several paths and one remote: the remote groups, where there is one
-    const repo = s.repository?.toLowerCase() || s.repo || "";
+    const repo = repoKey(s);
     const shown = s.repository || s.repo || "";
     const where = shown ? folderName(shown) : "";
     const [key, name, detail, subKey, subName] =
@@ -272,6 +273,54 @@ function shift(p: Placed, dx: number, dy: number): Placed {
   };
 }
 
+/** The area some rectangles take up together; empty at the origin when there are none. */
+export const cover = (list: readonly { x: number; y: number; w: number; h: number }[]): Bounds =>
+  list.length
+    ? {
+        x0: Math.min(...list.map((r) => r.x)),
+        y0: Math.min(...list.map((r) => r.y)),
+        x1: Math.max(...list.map((r) => r.x + r.w)),
+        y1: Math.max(...list.map((r) => r.y + r.h)),
+      }
+    : { x0: 0, y0: 0, x1: 0, y1: 0 };
+
+/**
+ * Where to put boxes of different sizes so that the whole is drawn largest in a viewport of shape `aspect`: in however
+ * many columns that takes, each box in the column that is shortest so far. Boxes differ a lot in height, and rows
+ * would leave the space under the short ones empty.
+ */
+export function packColumns(
+  boxes: readonly { w: number; h: number }[],
+  gap: number,
+  aspect: number,
+): { x: number; y: number }[] {
+  const columns = (n: number) => {
+    const cols = Array.from({ length: n }, () => ({ w: 0, h: 0 }));
+    const put = boxes.map((g) => {
+      const c = cols.reduce((low, col, i) => (col.h < (cols[low]?.h ?? 0) ? i : low), 0);
+      const col = cols[c] as { w: number; h: number };
+      const y = col.h;
+      col.w = Math.max(col.w, g.w);
+      col.h += g.h + gap;
+      return { c, y };
+    });
+    const x = cols.map((_, i) => cols.slice(0, i).reduce((sum, col) => sum + col.w + gap, 0));
+    const w = cols.reduce((sum, col) => sum + col.w + gap, -gap);
+    const h = Math.max(...cols.map((col) => col.h)) - gap;
+    return {
+      at: put.map((p) => ({ x: x[p.c] ?? 0, y: p.y })),
+      // how large the whole would be drawn once framed in a viewport of that shape: bigger reads better
+      scale: Math.min(Math.max(0.1, aspect) / Math.max(1, w), 1 / Math.max(1, h)),
+    };
+  };
+  let best = columns(1);
+  for (let n = 2; n <= boxes.length; n++) {
+    const next = columns(n);
+    if (next.scale > best.scale) best = next;
+  }
+  return best.at;
+}
+
 /**
  * Lays the fleet out as frames within frames: each group holds its subgroups, each subgroup its trees in rows, and
  * the groups sit in rows of their own. `aspect` is the shape to fill (width over height, the viewport's): the
@@ -342,59 +391,43 @@ export function fleetScene(fleet: Fleet, aspect = 1.6): FleetScene {
     return { frames, tiles, edges, w, h };
   });
 
-  // put the groups in however many columns makes the whole closest to `aspect`, each in the column that is shortest
-  // so far: groups differ a lot in height, and rows would leave the space under the short ones empty
-  const columns = (n: number) => {
-    const cols = Array.from({ length: n }, () => ({ w: 0, h: 0 }));
-    const put = laid.map((g) => {
-      const c = cols.reduce((low, col, i) => (col.h < (cols[low]?.h ?? 0) ? i : low), 0);
-      const col = cols[c] as { w: number; h: number };
-      const y = col.h;
-      col.w = Math.max(col.w, g.w);
-      col.h += g.h + group.gap;
-      return { c, y };
-    });
-    const x = cols.map((_, i) => cols.slice(0, i).reduce((sum, col) => sum + col.w + group.gap, 0));
-    const w = cols.reduce((sum, col) => sum + col.w + group.gap, -group.gap);
-    const h = Math.max(...cols.map((col) => col.h)) - group.gap;
-    return {
-      at: put.map((p) => ({ x: x[p.c] ?? 0, y: p.y })),
-      // how large the whole would be drawn once framed in a viewport of that shape: bigger reads better
-      scale: Math.min(Math.max(0.1, aspect) / Math.max(1, w), 1 / Math.max(1, h)),
-    };
-  };
-  let best = columns(1);
-  for (let n = 2; n <= laid.length; n++) {
-    const next = columns(n);
-    if (next.scale > best.scale) best = next;
-  }
+  const at = packColumns(laid, group.gap, aspect);
   const frames: FleetFrame[] = [];
   const tiles: FleetTile[] = [];
   const edges: FleetEdge[] = [];
   laid.forEach((g, i) => {
-    const { x, y } = best.at[i] as { x: number; y: number };
+    const { x, y } = at[i] as { x: number; y: number };
     for (const f of g.frames) frames.push({ ...f, x: f.x + x, y: f.y + y });
     const moved = shift({ tiles: g.tiles, edges: g.edges, w: g.w, h: g.h }, x, y);
     tiles.push(...moved.tiles);
     edges.push(...moved.edges);
   });
 
-  const cover = (list: { x: number; y: number; w: number; h: number }[]): Bounds =>
-    list.reduce(
-      (b, r) => ({
-        x0: Math.min(b.x0, r.x),
-        y0: Math.min(b.y0, r.y),
-        x1: Math.max(b.x1, r.x + r.w),
-        y1: Math.max(b.y1, r.y + r.h),
-      }),
-      {
-        x0: Number.POSITIVE_INFINITY,
-        y0: Number.POSITIVE_INFINITY,
-        x1: Number.NEGATIVE_INFINITY,
-        y1: Number.NEGATIVE_INFINITY,
-      },
-    );
-  const bounds = frames.length ? cover(frames) : { x0: 0, y0: 0, x1: 0, y1: 0 };
+  const bounds = cover(frames);
   const busy = tiles.filter((t) => t.item.attention !== "idle");
   return { frames, tiles, edges, bounds, focus: busy.length ? cover(busy) : bounds };
+}
+
+/** "5m ago" */
+export function timeAgo(ms: number, now: number): string {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+/** The sessions that wait for someone, the one that has waited longest first. */
+export const whoWaits = (sessions: readonly FleetSession[]): FleetSession[] =>
+  sessions
+    .filter((f) => f.attention === "input")
+    .sort((a, b) => a.session.updated - b.session.updated || a.session.id.localeCompare(b.session.id));
+
+/** What the session is doing, in a line. */
+export function statusLine(f: FleetSession, now: number): string {
+  const s = f.session;
+  if (f.attention === "input") return s.asks || "Waiting for someone";
+  if (f.attention === "active") return s.verb || "Working";
+  if (s.status === "running") return `Quiet since ${timeAgo(s.updated, now)}`;
+  return `${s.status === "closed" || !s.status ? "Ended" : "Finished its turn"} ${timeAgo(s.updated, now)}`;
 }

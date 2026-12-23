@@ -1,7 +1,6 @@
 // What connects a turn to the world around it: what set it off, which of the things it read fed which of its actions,
 // and what it set off in turn. The canvas draws a turn as that flow (trigger → sources → actions → output → what comes
-// next); this reads it out of what the run already says. Nothing is guessed silently: a link is `named` when the
-// action names the source, and otherwise only says the source was read on the way to that action.
+// next); this reads it out of what the run already says. A source is linked to an action only where the action names it.
 
 import type { Source, Work } from "./state.ts";
 import { promptTitle, unwrapPrompt } from "./text.ts";
@@ -104,6 +103,19 @@ const SHELL: [RegExp, NextKind, (m: RegExpExecArray, cmd: string) => string][] =
     (m) => `Deployed with ${(m[1] ?? "").split(/\s/)[0]}`,
   ],
 ];
+const COMMIT = at(String.raw`git\s+(?:-[Cc]\s+\S+\s+)*commit\b(?![^\n;&|]*--dry-run)`);
+/** A commit's message: after `-m`, quoted or fed in as a document, or in the document given to `-F -`. */
+const MESSAGE =
+  /\s-[a-z]*m\s*(?:"\$\(cat\s*<<-?\s*['"]?\w+['"]?\n\s*([^\n]+)|"((?:[^"\\]|\\.)*)|'([^']*))|<<-?\s*['"]?\w+['"]?[^\n]*\n\s*([^\n]+)/;
+
+/** The first line of the message of the commit a call made; null when it made none. */
+export function commitOf(w: Pick<Work, "status" | "extra" | "label">): string | null {
+  if (w.status !== "done" || w.extra?.type !== "command" || !COMMIT.test(ran(w.extra.command))) return null;
+  // the last one written: an earlier mention can be inside a document the command feeds in
+  const said = w.extra.command.split(/\bgit\s[^\n;&|]*?\bcommit\b/).at(-1) ?? "";
+  const m = MESSAGE.exec(said);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? m?.[4] ?? "").trim().split("\n")[0] || w.label;
+}
 const POST =
   /\bcurl\b[^\n;|]*?(?:-X\s*(?:POST|PUT)|--data\S*|\s-d\s)[^\n;|]*?https?:\/\/([\w.-]+)|\bcurl\b[^\n;|]*?https?:\/\/([\w.-]+)[^\n;|]*?(?:-X\s*(?:POST|PUT)|--data\S*|\s-d\s)/;
 const LOCAL = /^(localhost|127\.|0\.0\.0\.0)/;
@@ -148,13 +160,6 @@ export function nextOf(
 
 // ---------- what fed what ----------
 
-export interface Feed {
-  /** the action it was read on the way to, by position; -1 when it was read after the last one, for the answer */
-  step: number;
-  /** the first action that names it, by position, or -1 */
-  named: number;
-}
-
 /** What an action names, to look for a source in: its file, its command, the addresses it points at. */
 const names = (w: Work): string =>
   [
@@ -164,21 +169,19 @@ const names = (w: Work): string =>
     ...(w.urls ?? []),
   ].join("\n");
 
-/** For each source, the action it fed. `steps` are the turn's actions in order, null where one is not a call. */
-export function feeds(
+/** For each source, the first action after it that names it, by position in `steps`, or -1. */
+export function namedBy(
   sources: readonly Pick<Source, "url" | "t">[],
   steps: readonly { t: number; work: Work | null }[],
-): Feed[] {
+): number[] {
   const hay = steps.map((s) => (s.work ? names(s.work) : ""));
   return sources.map((s) => {
     const t = s.t ?? 0;
-    const step = steps.findIndex((x) => x.t >= t);
     const path = s.url.startsWith("file:") ? s.url.slice(5) : s.url;
     const base = s.url.startsWith("file:") ? (path.split("/").pop() ?? "") : "";
     // a file is named by its path, or by its own name where that is distinctive enough to mean it
-    const named = steps.findIndex(
+    return steps.findIndex(
       (x, i) => x.t >= t && !!hay[i] && (hay[i]?.includes(path) || (base.length > 6 && hay[i]?.includes(`/${base}`))),
     );
-    return { step, named };
   });
 }

@@ -65,6 +65,16 @@ describe("a session's digest", () => {
     // a plan is not a step
     expect(d.count).toBe(0);
     expect(d.waiting.map((w) => w.text)).toEqual(["Asks before: rm x", "Asks you a question"]);
+    // a watched session says what it waits for with its status, until that changes
+    const status = (state: string, asks?: object) =>
+      ({ type: "argus", subtype: "session", id: "s", state, ...(asks ? { asks } : {}) }) as never;
+    const w = freshDigest();
+    digest(w, status("requires_action", { tool: "Bash", input: { command: "rm y" } }));
+    expect(w.waiting.map((x) => x.text)).toEqual(["Asks before: rm y"]);
+    // all of it, to read before answering
+    expect(w.waiting[0]?.control).toMatchObject({ kind: "permission", tool: "Bash", input: { command: "rm y" } });
+    digest(w, status("running"));
+    expect(w.waiting).toEqual([]);
     digest(d, { type: "argus", subtype: "control_response", id: "lead.c1", response: {} } as unknown as AgentEvent);
     expect(d.waiting.map((w) => w.id)).toEqual(["lead.c2"]);
   });

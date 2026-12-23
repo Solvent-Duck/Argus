@@ -31,7 +31,7 @@ export interface TodoItem {
   status: string;
 }
 
-/** Kind-specific data a card shows beyond its label and summary. Kept small: state is cloned for checkpoints. */
+/** Kind-specific data a card shows beyond its label and summary. Kept small. */
 export type CallExtra =
   | { type: "todos"; items: TodoItem[] }
   | { type: "questions"; questions: Question[]; answers?: Record<string, string> }
@@ -543,7 +543,7 @@ export function parseJson(text: string): unknown {
   }
 }
 
-/** Input as kept in state: long strings clipped, since state is cloned for every replay checkpoint. */
+/** Input as kept in state: long strings clipped. */
 export function liteInput(input: Input, max = 4000): Input {
   const out: Input = {};
   for (const [k, v] of Object.entries(input))

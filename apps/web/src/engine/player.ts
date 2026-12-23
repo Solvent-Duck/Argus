@@ -1,4 +1,4 @@
-// Drives the workspace: playback clock, seeking, live appends. Owns the only WorkspaceTimeline.
+// Drives the workspace: loading recordings, live appends. Owns the only WorkspaceTimeline.
 // Every agent shares the clock; the canvas shows the selected agent (`store.agent`).
 
 import {
@@ -34,30 +34,23 @@ const builderFor = (agent: string) => {
 /** The timeline of the agent the canvas and chat composer are on. */
 export const agentView = (): Timeline => workspace.peek(get().agent);
 
-let raf = 0;
-let lastFrame = 0;
-
 function publish(animate: boolean): void {
   // keep the selection on an agent that exists
   const roster = workspace.roster;
   const agent = roster.some((a) => a.id === get().agent) ? get().agent : (roster[0]?.id ?? get().agent);
-  set({ rev: workspace.rev, vt: workspace.vt, total: workspace.total, animate, agent });
+  set({ rev: workspace.rev, vt: workspace.vt, animate, agent });
 }
 
 const team = new TeamSceneBuilder();
 
-export function load(
-  events: AgentEvent[],
-  { at = "end", autoplay = false }: { at?: "end" | "start"; autoplay?: boolean } = {},
-): void {
-  pause();
+/** Shows a recorded run as it ended. */
+export function load(events: AgentEvent[]): void {
   workspace.load(events);
   builders.clear();
   team.reset();
-  workspace.seek(at === "end" ? workspace.total : 0);
+  workspace.seek(workspace.total);
   set({ follow: true, selected: null, highlight: null, seen: {}, agent: workspace.roster[0]?.id ?? get().agent });
   publish(false);
-  if (autoplay) play();
 }
 
 /** Points the canvas at another agent in the workspace. */
@@ -66,51 +59,6 @@ export function selectAgent(agent: string): void {
   set({ agent, follow: true, selected: null, highlight: null });
   publish(false);
 }
-
-export function seek(t: number): void {
-  if (get().mode === "live") return;
-  workspace.seek(t);
-  publish(false);
-}
-
-export function play(): void {
-  if (get().mode === "live" || !workspace.events.length) return;
-  if (workspace.atEnd) {
-    workspace.seek(0);
-    publish(false);
-  }
-  set({ playing: true, follow: true });
-  lastFrame = performance.now();
-  cancelAnimationFrame(raf);
-  raf = requestAnimationFrame(frame);
-}
-
-export function pause(): void {
-  cancelAnimationFrame(raf);
-  if (get().playing) set({ playing: false });
-}
-
-export const togglePlay = () => (get().playing ? pause() : play());
-
-function frame(now: number): void {
-  if (!get().playing) return;
-  const dt = now - lastFrame;
-  lastFrame = now;
-  const before = bubbleOpen();
-  const wasIdle = cursorIdle();
-  const changed = workspace.advance(dt * get().speed);
-  // thought bubbles collapse, and cursors go idle, on a timer rather than an event
-  if (changed || before !== bubbleOpen() || wasIdle !== cursorIdle()) publish(true);
-  else set({ vt: workspace.vt });
-  if (workspace.atEnd) {
-    set({ playing: false });
-    publish(true);
-    return;
-  }
-  raf = requestAnimationFrame(frame);
-}
-
-const cursorIdle = (): boolean => cursorStatus(agentView().state, workspace.vt) === "idle";
 
 function bubbleOpen(): boolean {
   const th = agentView().state.thoughts.at(-1);
@@ -123,7 +71,6 @@ let pending: AgentEvent[] = [];
 let flushQueued = false;
 
 export function goLive(): void {
-  pause();
   pending = [];
   workspace.clear();
   builders.clear();
@@ -132,8 +79,8 @@ export function goLive(): void {
   publish(false);
 }
 
-export function goReplay(): void {
-  if (get().mode === "live") set({ mode: "replay" });
+export function leaveLive(): void {
+  if (get().mode === "live") set({ mode: "recorded" });
 }
 
 /** Appends live events, batched per frame. A large batch (catching up after attach) snaps instead of animating. */
@@ -165,7 +112,7 @@ let cache: {
 
 /**
  * The selected agent's scene. Rebuilt only when the run, the agent or a frame's state changes, a bubble expires,
- * or the cursor goes idle during playback.
+ * or the cursor goes idle.
  */
 export function currentScene(): Scene {
   const { agent, frames, links } = get();

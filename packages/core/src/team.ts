@@ -111,13 +111,12 @@ export class TeamSceneBuilder {
           this.builders.set(id, b);
         }
         const sc = b.build(a.state, vt, { frames: opts.frames, actor: id });
-        // the agent's source cards by URL, for the commons
-        const sources = new Map<string, Extract<SceneNode, { type: "source" }>>();
-        for (const n of sc.nodes) if (n.type === "source" && n.url && !sources.has(n.url)) sources.set(n.url, n);
+        // what the agent read, by URL, for the commons
+        const sources = new Map(a.state.sources.filter((s) => s.turn && s.url).map((s) => [s.url, s]));
         return { a, sc, ext: extent(sc), sources };
       });
 
-    // sources two or more agents have on their canvas, in the order the first of them found it
+    // sources two or more agents read, in the order the first of them found it
     const owners = new Map<string, string[]>();
     for (const p of parts)
       for (const url of p.sources.keys()) {
@@ -207,7 +206,9 @@ export class TeamSceneBuilder {
       nodes.push(card);
       byId.set(card.id, card);
       for (const agent of who) {
-        const copy = parts.find((p) => p.a.profile.id === agent)?.sources.get(url);
+        // its card, or the box that card is folded in
+        const p = parts.find((x) => x.a.profile.id === agent);
+        const copy = p?.sc.byId.get(p.sources.get(url)?.id ?? "");
         const d = copy && edgePath(card, byId.get(teamId(agent, copy.id)), "down");
         if (d) edges.push({ id: `e:shared:${agent}:${url}`, kind: "shared", d, urls: [url], agent });
       }

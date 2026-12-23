@@ -91,10 +91,26 @@ export function begin(line: HookLine, st: IngestState, info: SessionInfo) {
       },
     );
   }
-  const status = (state: SessionStatus) => {
-    if (st.status === state) return;
+  const status = (state: SessionStatus, asks?: ToolCall) => {
+    if (asks && line.ask) {
+      st.asks.push(line.ask);
+      st.under = "running";
+    } else if (state === "closed") st.asks = [];
+    else if (st.asks.length) {
+      // it still waits for someone, whatever else it gets on with: `askOver` says when it does not
+      if (state !== "requires_action") st.under = state;
+      if (!asks) return;
+    }
+    // a second request while it still waits for the first is news
+    if (st.status === state && !asks) return;
     st.status = state;
-    out.push({ type: "argus", subtype: "session", id: st.id, state });
+    out.push({
+      type: "argus",
+      subtype: "session",
+      id: st.id,
+      state,
+      ...(asks ? { asks: { tool: asks.name, input: asks.input, ...(line.ask ? { id: line.ask } : {}) } } : {}),
+    });
   };
   return {
     out,

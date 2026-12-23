@@ -30,8 +30,11 @@ import { ElicitationForm } from "./ElicitationForm.tsx";
 import { Markdown } from "./markdown.tsx";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
-/** The agent a control belongs to, by its id prefix (`analyst.c3`). */
-const who = (c: Control) => agentName(c.id.includes(".") ? (c.id.split(".")[0] ?? "") : DEFAULT_AGENT);
+/** The agent a control belongs to, by its id prefix (`analyst.c3`). Only the session on this page has its names here. */
+const who = (c: Control, elsewhere: boolean) => {
+  const id = c.id.includes(".") ? (c.id.split(".")[0] ?? "") : DEFAULT_AGENT;
+  return !elsewhere ? agentName(id) : id === DEFAULT_AGENT ? "The agent" : id;
+};
 const clipLines = (s: string, n: number) => {
   const lines = s.split("\n");
   return lines.length > n ? `${lines.slice(0, n).join("\n")}\n… ${lines.length - n} more lines` : s;
@@ -84,24 +87,26 @@ function trustLabel(source: string): string {
   }
 }
 
-export function ControlCard({ control: c }: { control: Control }) {
+/** `of` is the session it belongs to, when that is not the one this page has open. */
+export function ControlCard({ control: c, of }: { control: Control; of?: { id: string; live: boolean } }) {
   const session = useApp((s) => s.session);
   const mode = useApp((s) => s.mode);
   const [busy, setBusy] = useState(false);
-  const live = mode === "live" && !!session && session.status !== "closed" && c.status === "pending";
+  const to = of ?? (mode === "live" && session && session.status !== "closed" ? { id: session.id, live: true } : null);
+  const live = !!to?.live && c.status === "pending";
 
   const answer = async (response: ControlResponse) => {
-    if (!session) return;
+    if (!to) return;
     setBusy(true);
     try {
-      await api.respond(session.id, c.id, response);
+      await api.respond(to.id, c.id, response);
     } catch (err) {
       set({ notice: `Could not send that answer: ${(err as Error).message}` });
     } finally {
       setBusy(false);
     }
   };
-  const props = { c, live, busy, answer };
+  const props = { c, live, busy, answer, elsewhere: !!of };
 
   return (
     <div className={`control ${c.kind} ${c.status}`} data-control={c.id}>
@@ -109,7 +114,9 @@ export function ControlCard({ control: c }: { control: Control }) {
       {c.kind === "question" && <QuestionCard {...props} />}
       {c.kind === "plan" && <PlanCard {...props} />}
       {c.kind === "elicitation" && <ElicitationCard {...props} />}
-      {!live && <div className="control-outcome">{c.status === "pending" ? "Waiting for an answer" : outcome(c)}</div>}
+      {!live && !of && (
+        <div className="control-outcome">{c.status === "pending" ? "Waiting for an answer" : outcome(c)}</div>
+      )}
     </div>
   );
 }
@@ -119,6 +126,7 @@ interface CardProps {
   live: boolean;
   busy: boolean;
   answer: (r: ControlResponse) => void;
+  elsewhere: boolean;
 }
 
 function Head({ kind, title, badge }: { kind: string; title: string; badge?: string }) {
@@ -399,12 +407,13 @@ function KeyValues({ input }: { input: Record<string, unknown> }) {
   );
 }
 
-function PermissionCard({ c, live, busy, answer }: CardProps) {
+function PermissionCard({ c, live, busy, answer, elsewhere }: CardProps) {
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState("");
   const { title, preview } = c.envelope
     ? describeSend(c.tool, c.input, c.envelope.message)
-    : describePermission(c.tool, c.input, c.status === "pending");
+    : // what it would change is known only for the session on this page
+      describePermission(c.tool, c.input, c.status === "pending" && !elsewhere);
   const server = c.meta.mcpServer as { name?: string; source?: string } | undefined;
   const why = str(c.meta.decisionReason);
   const blocked = str(c.meta.blockedPath);
@@ -479,7 +488,7 @@ function PermissionCard({ c, live, busy, answer }: CardProps) {
 
 // ---------- question ----------
 
-function QuestionCard({ c, live, busy, answer }: CardProps) {
+function QuestionCard({ c, live, busy, answer, elsewhere }: CardProps) {
   const questions = (Array.isArray(c.input.questions) ? c.input.questions : []) as Question[];
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
@@ -511,7 +520,11 @@ function QuestionCard({ c, live, busy, answer }: CardProps) {
     <>
       <Head
         kind="Question"
-        title={questions.length > 1 ? `${questions.length} questions from ${who(c)}` : `${who(c)} has a question`}
+        title={
+          questions.length > 1
+            ? `${questions.length} questions from ${who(c, elsewhere)}`
+            : `${who(c, elsewhere)} has a question`
+        }
       />
       {questions.map((q, qi) => {
         const preview = q.options.find((o) => o.label === focus[q.question])?.preview;
@@ -594,13 +607,13 @@ function QuestionCard({ c, live, busy, answer }: CardProps) {
 
 // ---------- plan ----------
 
-function PlanCard({ c, live, busy, answer }: CardProps) {
+function PlanCard({ c, live, busy, answer, elsewhere }: CardProps) {
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState("");
   const plan = str(c.input.plan);
   return (
     <>
-      <Head kind="Plan" title={`${who(c)}'s plan, for your approval`} />
+      <Head kind="Plan" title={`${who(c, elsewhere)}'s plan, for your approval`} />
       <Markdown text={plan} className="control-md control-plan" />
       {live && !revising && (
         <div className="control-actions">

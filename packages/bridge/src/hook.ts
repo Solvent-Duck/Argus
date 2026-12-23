@@ -1,11 +1,18 @@
 #!/usr/bin/env node
 // `argus hook <provider> [reply]`: what an agent's hooks run. Reads the hook's JSON from stdin and appends it,
 // untouched, as one line to today's inbox file for the bridge to read. It imports nothing but Node and always exits
-// 0: watching must never slow, change or fail the agent's work.
+// 0: watching must never slow, change or fail the agent's work on its own.
 //
 // A hook's output can reach the agent, so it prints nothing, except where a provider reads silence as an answer:
 // `continue` (Cursor's prompt hook, which holds the prompt back without it) and `object` (Antigravity, whose hooks
 // must answer in JSON; an empty object decides nothing). Neither approves or denies anything.
+//
+// The one hook that decides is Claude Code's permission hook (`answer`), and only with what a person said in Argus.
+// Claude Code asks in the terminal at the same moment and takes whichever answer comes first, so nothing waits on
+// this. The hook leaves a file for the request (`~/.argus/asks/<id>.json`) and watches for `<id>.answer` beside it,
+// which the bridge writes. It gives up when its file is gone: Claude Code does not say that the terminal answered
+// first, so the session's later hooks see that it did and take the file away. No answer is ever made up: a hook
+// that stops for any other reason prints nothing, and the terminal's prompt stands.
 //
 // It also tells the agents this session goes on to start who started them. When a session starts, the hook puts
 // `ARGUS_PARENT=<this session>` into the environment the provider gives the session's commands: Claude Code reads it
@@ -31,6 +38,7 @@
 // Argus's own inbox, whose own hook already reports. Everywhere else it does nothing.
 
 import { type ExecFileSyncOptionsWithStringEncoding, execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -38,6 +46,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -275,9 +284,96 @@ async function post(to: { url: string; token: string }, line: string, outbox: st
   }
 }
 
+/** Sibling calls of one step ask at the same moment; a call started this long after a request is the next step. */
+const NEXT_STEP_MS = 3000;
+/** A request left open this long has no hook behind it any more. */
+const ASK_MAX_MS = 2 * 86_400_000;
+const callOf = (p: Record<string, unknown>) => JSON.stringify([p.tool_name, p.tool_input]);
+
+/** Takes away the session's requests that this hook call shows were answered in the terminal. */
+function settle(dir: string, p: Record<string, unknown>): void {
+  const event = p.hook_event_name;
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).filter((f) => f.endsWith(".json"));
+  } catch {
+    return; // nothing was ever asked
+  }
+  for (const name of names) {
+    const file = join(dir, name);
+    const a = readJson(file);
+    if (!a) continue;
+    const age = Date.now() - Number(a.t);
+    const own = a.session === p.session_id;
+    const same = own && a.agent === (p.agent_id ?? "");
+    if (
+      age > ASK_MAX_MS ||
+      (own && event === "SessionEnd") ||
+      (same && /^(Stop|SubagentStop|UserPromptSubmit)$/.test(String(event))) ||
+      (same && event === "PreToolUse" && age > NEXT_STEP_MS) ||
+      (same && /^PostToolUse(Failure)?$/.test(String(event)) && a.call === callOf(p))
+    )
+      rmSync(file, { force: true });
+  }
+}
+
+/** What a person answered in Argus (core's `ControlResponse`), as the decision Claude Code reads. */
+function decision(a: Record<string, unknown>, p: Record<string, unknown>): Record<string, unknown> | null {
+  const input = (p.tool_input ?? {}) as Record<string, unknown>;
+  const deny = (message: unknown, fallback: string) => ({
+    behavior: "deny",
+    message: typeof message === "string" && message ? message : fallback,
+    ...(a.interrupt === true ? { interrupt: true } : {}),
+  });
+  if (a.kind === "permission")
+    return a.behavior === "allow" ? { behavior: "allow" } : deny(a.message, "The user denied this.");
+  if (a.kind === "question")
+    return a.answers
+      ? {
+          behavior: "allow",
+          updatedInput: { ...input, answers: a.answers, ...(a.annotations ? { annotations: a.annotations } : {}) },
+        }
+      : deny("", "The user skipped the question. Go on with your best judgement.");
+  if (a.kind === "plan")
+    return a.approve === true
+      ? {
+          behavior: "allow",
+          // Claude Code takes an approval of a plan only with its input
+          updatedInput: input,
+          ...(a.mode === "acceptEdits"
+            ? { updatedPermissions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] }
+            : {}),
+        }
+      : deny(a.feedback, "The user wants to keep planning.");
+  return null;
+}
+
+/** Waits for the answer to a request; "" when it was given elsewhere. */
+async function answered(dir: string, id: string, p: Record<string, unknown>): Promise<string> {
+  const file = join(dir, `${id}.json`);
+  const answer = join(dir, `${id}.answer`);
+  const parent = process.ppid;
+  try {
+    while (existsSync(file) && process.ppid === parent) {
+      if (existsSync(answer)) {
+        const said = readJson(answer);
+        // taking it away tells the bridge that it arrived
+        rmSync(answer, { force: true });
+        const d = said && decision(said, p);
+        return d ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: d } }) : "";
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return "";
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
 /** The environment this session's commands should run with: it is their parent, and they are not hosted by Argus. */
 const forChildren = (id: string) => ({ ARGUS_PARENT: id, ARGUS_HOSTED: "" });
 
+let given = "";
 try {
   if (/^[a-z][a-z0-9-]{0,30}$/.test(provider)) {
     let raw = "";
@@ -324,12 +420,29 @@ try {
       } else {
         // prompts and tool output pass through here: the folder and its files are the user's alone
         mkdirSync(inbox, { recursive: true, mode: 0o700 });
+        const asks = join(dirname(inbox), "asks");
+        if (provider === "claude") settle(asks, payload);
+        // a run without a terminal (`-p`, the Agent SDK) has its own way to answer, or means to go on without one;
+        // Cursor runs Claude Code's hooks too, and decides for itself
+        const ask =
+          mode === "answer" &&
+          payload.hook_event_name === "PermissionRequest" &&
+          !(env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk") &&
+          !("cursor_version" in payload)
+            ? `ask-${process.pid}-${randomBytes(8).toString("hex")}`
+            : "";
+        if (ask) {
+          mkdirSync(asks, { recursive: true, mode: 0o700 });
+          const open = { session: payload.session_id, agent: payload.agent_id ?? "", call: callOf(payload), t: line.t };
+          writeFileSync(join(asks, `${ask}.json`), JSON.stringify(open), { mode: 0o600 });
+        }
         // one append per event, so lines from agents writing at once never interleave
         appendFileSync(
           join(inbox, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`),
-          `${JSON.stringify(line)}\n`,
+          `${JSON.stringify(ask ? { ...line, ask } : line)}\n`,
           { mode: 0o600 },
         );
+        if (ask) given = await answered(asks, ask, payload);
       }
     }
   }
@@ -338,7 +451,7 @@ try {
 }
 
 const REPLY: Record<string, string> = { continue: '{"continue":true}', object: "{}" };
-let reply = REPLY[mode] ?? "";
+let reply = given || (REPLY[mode] ?? "");
 // Cursor: a session-start hook's reply can set the session's environment
 if (mode === "session-env") {
   const id = payload ? self(payload) : "";

@@ -57,6 +57,7 @@ export function RunLine({ n }: { n: Node<"goal"> }) {
     u.context > 0 ? `${formatTokens(u.context)} in context` : "",
     u.costUsd > 0 ? (u.costUsd >= 0.01 ? `$${u.costUsd.toFixed(2)}` : "<$0.01") : "",
   ].filter(Boolean);
+  if (!n.prompt && !facts.length && n.turns) return null;
   return n.prompt || !facts.length ? (
     <div className="ask">{n.prompt || "Waiting for a run"}</div>
   ) : (
@@ -170,7 +171,7 @@ const NEXT_KIND: Record<NextKind, string> = {
 export function FoldCard({ n }: { n: Node<"fold"> }) {
   return (
     <button type="button" className="fold-btn" data-toggle={n.toggle} data-open={n.open} aria-expanded={n.open}>
-      <span className="lbl">
+      <span className="lbl" title={n.label}>
         <span aria-hidden="true">{n.open ? "▾" : "▸"}</span> {n.label}
       </span>
       {n.detail && <span className="sub">{n.detail}</span>}

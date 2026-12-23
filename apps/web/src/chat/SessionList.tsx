@@ -1,4 +1,4 @@
-// Past sessions: every recording the bridge has, newest first. Open one to replay it, resume it where it left off
+// Past sessions: every recording the bridge has, newest first. Open one to look at it, resume it where it left off
 // (the agents pick up their SDK sessions), fork it into a new session, rename or tag it, or delete it.
 
 import type { SessionSummary } from "@argus/core";
@@ -148,7 +148,7 @@ function SessionRow({
         </form>
       ) : (
         <>
-          <button type="button" className="session-title" onClick={() => void openRecording(s.id)} title="Replay it">
+          <button type="button" className="session-title" onClick={() => void openRecording(s.id)} title="Open it">
             {s.title}
           </button>
           <div className="session-facts">
@@ -187,6 +187,13 @@ function SessionRow({
             <button type="button" disabled={working} onClick={() => setEditing(true)}>
               Rename
             </button>
+            <a
+              href={`/api/recordings/${encodeURIComponent(`${s.id}.jsonl`)}?embed=1`}
+              download={`${s.id}.jsonl`}
+              title="Download its recording, with attachments under 1 MB embedded"
+            >
+              Download
+            </a>
             <button type="button" className="danger" disabled={working || (s.open && busy)} onClick={remove}>
               Delete
             </button>

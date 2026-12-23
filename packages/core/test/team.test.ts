@@ -63,7 +63,7 @@ describe("team scene", () => {
     const sc = buildTeamScene([agent("a", sample), agent("b", sample), agent("c", question)], END);
     const commons = sc.nodes.filter((n) => n.type === "commons");
     const sampleSources = new Set(
-      buildScene(agent("x", sample).state, END)
+      buildScene(agent("x", sample).state, END, { frames: new Map([["sources:1", true]]) })
         .nodes.filter((n) => n.type === "source")
         .map((n) => (n.type === "source" ? n.url : "")),
     );

@@ -1,9 +1,10 @@
 // Layout + scene graph: RunState -> positioned, render-ready nodes and edges.
 // Each user turn is a horizontal band, read left to right as one flow (`flow.ts` works out its links):
-//   in: what set it off, then each thing it read beside the action that fed
-//   do: its actions in order, down one stream, the middle of a long one folded
+//   in: what set it off, then everything it searched and read, in one box that opens
+//   do: its commits in order, each a box that opens to the actions behind it, then what is not committed yet, the
+//       middle of a long stretch folded
 //   out: its answer, what it made and changed, and what it set off beyond the turn
-// and from there down to the trigger of the next. Finished turns of a long session fold to one row.
+// and from there down to the trigger of the next. Finished turns of a long session fold to their commits.
 // A sub-agent's call card is a frame: everything the sub-agent does is laid out inside it, nested to any depth,
 // and a frame can collapse to its card. A card that is folded away has another that stands for it (`byId` finds it).
 // SceneBuilder caches each band's nodes by the turn's revision counter, so unchanged bands keep their node
@@ -14,7 +15,7 @@ import type { Bounds } from "./camera.ts";
 import { type CursorStatus, cursorStatus, cursorVerb } from "./cursor.ts";
 import { type BottomLine, type Deliverable, type Progress, progressOf, type Step } from "./deliverable.ts";
 import type { AttachmentKind, Stance } from "./events.ts";
-import { feeds, type Next, type NextKind, nextOf, type TriggerKind, triggerOf } from "./flow.ts";
+import { commitOf, type Next, type NextKind, namedBy, nextOf, type TriggerKind, triggerOf } from "./flow.ts";
 import { findPreset } from "./presets.ts";
 import { SpatialIndex } from "./spatial.ts";
 import {
@@ -58,10 +59,8 @@ const STEP_GAP = 16;
 const ROW_GAP = 16;
 const INTAKE_GAP = 8;
 const OUT_GAP = 14;
-/** how far an action may sit above the first thing that fed it, so neither lane waits long for the other */
-const INTAKE_LAG = 260;
-/** the most things beside one action before the rest fold */
-const INTAKE_MAX = 6;
+/** more sources than this open in two columns, never more */
+const INTAKE_COLUMN = 8;
 /** a turn of more than `over` actions shows its first and last ones, the middle folded, so all of it stays in view */
 export const FOLD = { over: 11, head: 2, tail: 5 } as const;
 /** a session of up to this many turns shows them all open; in a longer one, only the latest is */
@@ -277,7 +276,7 @@ export type SceneNodeType = SceneNode["type"];
 type Unplaced<N = SceneNode> = N extends SceneNode ? Omit<N, keyof Rect> : never;
 
 /**
- * `start` trigger to first action · `feed` read on the way to an action · `used` read, and named by it · `flow` one
+ * `start` trigger to first action · `feed` the sources to the first action · `used` read, and named by the action · `flow` one
  * action to the next · `result` to what it made · `pending` to an answer still coming · `spawn` to what it set off,
  * and from that to the turn it caused · `then` output to the next trigger
  */
@@ -582,6 +581,15 @@ interface Item {
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const linesOf = (work: readonly Work[]): string => {
+  let [added, removed] = [0, 0];
+  for (const w of work)
+    if (w.extra?.type === "diff" && w.status === "done") {
+      added += w.extra.added;
+      removed += w.extra.removed;
+    }
+  return added || removed ? `+${added} −${removed}` : "";
+};
 /** "22 commands · 10 edits · 2 failed": what a folded stretch of actions was. */
 function sumUp(work: readonly Work[], other: number): string {
   const edits = work.filter((w) => w.extra?.type === "diff").length;
@@ -959,12 +967,13 @@ export class SceneBuilder {
         );
 
     const foldUnit = (
-      n: { id: string; toggle: string; label: string; detail: string; open?: boolean },
+      n: { id: string; toggle: string; label: string; detail: string; open?: boolean; urls?: string[] },
       w: number,
-    ): Unit => ({
-      h: n.open ? 30 : 54,
-      emit: (x, y) => add({ ...n, type: "fold", open: !!n.open, urls: [] }, { x, y, w, h: n.open ? 30 : 54 }),
-    });
+    ): Unit => {
+      // one that only closes what is open says so in a line
+      const h = n.open && !n.detail ? 30 : 54;
+      return { h, emit: (x, y) => add({ urls: [], ...n, type: "fold", open: !!n.open }, { x, y, w, h }) };
+    };
 
     // ---------- the actions, in order: calls, claims weighed, and where the context was compacted ----------
 
@@ -1006,49 +1015,40 @@ export class SceneBuilder {
       ),
     ].sort((a, b) => a.t - b.t);
 
-    // ---------- what it took in: files given, searches and reads, each beside the action it fed ----------
+    // ---------- what it took in: files given, searches and reads ----------
 
     const mainSources = items.sources.filter((s) => !framed(s.scope));
-    const fed = feeds(mainSources, steps);
-    const cited = new Set([
-      ...S.figures.map((f) => f.ref),
-      ...S.visuals.flatMap((v) => visualTrace(S, v).refs.map((r) => r.ref)),
-    ]);
-    type Intake = Item & { step: number; named: number; keep: boolean; urls: string[]; read: boolean };
-    const stepAt = (t: number) => steps.findIndex((s) => s.t >= t);
+    const named = namedBy(mainSources, steps);
+    const given = items.attachments.map((a): Item => {
+      const h = a.kind === "image" ? 118 : 54;
+      return {
+        id: `att:${a.id}`,
+        t: Number.NEGATIVE_INFINITY,
+        ids: [`att:${a.id}`],
+        unit: {
+          h,
+          emit: (x, y) =>
+            add(
+              {
+                id: `att:${a.id}`,
+                type: "attachment",
+                urls: [],
+                attachmentId: a.id,
+                name: a.name,
+                kind: a.kind ?? "file",
+                bytes: a.bytes,
+                path: a.path ?? "",
+                mime: a.mime,
+                ...(a.data ? { data: a.data } : {}),
+              },
+              { x, y, w: LANE.in, h },
+            ),
+        },
+      };
+    });
+    /** `named`: the action that names it, by position, or -1 */
+    type Intake = Item & { named: number; urls: string[]; read: boolean };
     const intake: Intake[] = [
-      ...items.attachments.map((a): Intake => {
-        const h = a.kind === "image" ? 118 : 54;
-        return {
-          id: `att:${a.id}`,
-          t: Number.NEGATIVE_INFINITY,
-          ids: [`att:${a.id}`],
-          step: steps.length ? 0 : -1,
-          named: -1,
-          keep: true,
-          urls: [],
-          read: false,
-          unit: {
-            h,
-            emit: (x, y) =>
-              add(
-                {
-                  id: `att:${a.id}`,
-                  type: "attachment",
-                  urls: [],
-                  attachmentId: a.id,
-                  name: a.name,
-                  kind: a.kind ?? "file",
-                  bytes: a.bytes,
-                  path: a.path ?? "",
-                  mime: a.mime,
-                  ...(a.data ? { data: a.data } : {}),
-                },
-                { x, y, w: LANE.in, h },
-              ),
-          },
-        };
-      }),
       ...items.queries
         .filter((q) => !framed(q.scope))
         .map(
@@ -1056,9 +1056,7 @@ export class SceneBuilder {
             id: q.id,
             t: q.t,
             ids: withDots(q),
-            step: stepAt(q.t),
             named: -1,
-            keep: false,
             urls: [],
             read: false,
             unit: queryUnit(q, LANE.in),
@@ -1069,10 +1067,7 @@ export class SceneBuilder {
           id: s.id,
           t: s.t ?? 0,
           ids: [s.id],
-          step: fed[i]?.step ?? -1,
-          named: fed[i]?.named ?? -1,
-          // one the output or a claim rests on stays in sight however many there are
-          keep: cited.has(s.url) || Object.keys(s.stance).length > 0,
+          named: named[i] ?? -1,
           urls: [s.url],
           read: true,
           unit: sourceUnit(s, LANE.in),
@@ -1080,69 +1075,68 @@ export class SceneBuilder {
       ),
     ].sort((a, b) => a.t - b.t);
 
-    // ---------- folding: a whole finished turn, or the middle of a long one ----------
+    // ---------- the actions as rows: a commit is one, and so is the rest of a finished turn; a long stretch folds its middle ----------
 
-    const unfolded = opts.frames?.get(`fold:${turn}`) ?? false;
     const hideAll = !o.open && steps.length + intake.length > 0;
-    const long = steps.length > FOLD.over;
-    const from = hideAll ? 0 : FOLD.head;
-    const to = hideAll ? steps.length : steps.length - FOLD.tail;
-    const folding = hideAll || (long && !unfolded);
-    const shown: { step: Step | null; id: string; unit: Unit; intake: Intake[] }[] = [];
-    const seen = (i: number) => intake.filter((x) => x.step === i);
+    const reads = intake.filter((x) => x.read).length;
+    const searches = intake.length - reads;
+    const shown: { id: string; unit: Unit }[] = [];
+    /** One card in place of some steps, which it stands for unless it is open. */
+    const box = (gone: readonly Step[], n: Parameters<typeof foldUnit>[0]) => {
+      if (!n.open) for (const g of gone) for (const x of g.ids) alias.set(x, n.id);
+      shown.push({ id: n.id, unit: foldUnit(n, LANE.do) });
+    };
+    const workIn = (list: readonly Step[]) => list.flatMap((g) => (g.work ? [g.work] : []));
+    let start = 0;
     steps.forEach((s, i) => {
-      if (folding && i >= from && i < to) {
-        if (i > from) return;
-        const gone = steps.slice(from, to);
-        const id = `fold:${turn}`;
-        for (const g of gone) for (const x of g.ids) alias.set(x, id);
-        const inn = hideAll ? intake : intake.filter((x) => x.step >= from && x.step < to);
-        for (const x of inn) for (const k of x.ids) alias.set(k, id);
-        const reads = inn.filter((x) => x.read).length;
-        const searches = inn.length - reads - (hideAll ? items.attachments.length : 0);
-        const work = gone.flatMap((g) => (g.work ? [g.work] : []));
-        shown.push({
-          step: null,
-          id,
-          intake: [],
-          unit: foldUnit(
-            {
-              id,
-              toggle: hideAll ? `turn:${turn}` : id,
-              label: hideAll ? plural(gone.length, "action") : `${gone.length} more actions`,
-              detail: [
-                sumUp(work, gone.length - work.length),
-                reads && `read ${plural(reads, "source")}`,
-                searches > 0 && plural(searches, "search", "searches"),
-              ]
-                .filter(Boolean)
-                .join(" · "),
-            },
-            LANE.do,
-          ),
-        });
-        return;
-      }
-      shown.push({ step: s, id: s.id, unit: s.unit, intake: seen(i) });
-      if (long && unfolded && !hideAll && i === FOLD.head - 1)
-        shown.push({
-          step: null,
-          id: `fold:${turn}`,
-          intake: [],
-          unit: foldUnit(
-            { id: `fold:${turn}`, toggle: `fold:${turn}`, label: "Show fewer actions", detail: "", open: true },
-            LANE.do,
-          ),
-        });
+      const subject = s.work && commitOf(s.work);
+      if (!subject) return;
+      const group = steps.slice(start, i + 1);
+      start = i + 1;
+      const work = workIn(group);
+      const failed = work.filter((w) => w.status === "failed").length;
+      const id = `commit:${s.id}`;
+      // one that is waiting on you is never out of sight
+      const open = opts.frames?.get(id) ?? work.some((w) => w.waiting);
+      const detail = [plural(group.length, "step"), linesOf(work), failed && `${failed} failed`];
+      box(group, { id, toggle: id, label: subject, detail: detail.filter(Boolean).join(" · "), open });
+      if (open) shown.push(...group);
     });
+    const rest = steps.slice(start);
+    const id = `fold:${turn}`;
+    const more = (list: readonly Step[], reading: (string | number)[] = []) => {
+      const work = workIn(list);
+      return {
+        label:
+          list.length < steps.length
+            ? `${list.length} more action${list.length === 1 ? "" : "s"}`
+            : plural(list.length, "action"),
+        detail: [sumUp(work, list.length - work.length), ...reading].filter(Boolean).join(" · "),
+      };
+    };
+    if (hideAll) {
+      // a finished turn: its commits, and the rest of it as one more card
+      const reading = [
+        reads && `read ${plural(reads, "source")}`,
+        searches && plural(searches, "search", "searches"),
+      ].map((x) => x || "");
+      if (rest.length) box(rest, { id, toggle: `turn:${turn}`, ...more(rest, reading) });
+      const last = shown.at(-1)?.id;
+      if (last) for (const x of intake) for (const k of x.ids) alias.set(k, last);
+    } else if (rest.length <= FOLD.over) shown.push(...rest);
+    else {
+      const middle = rest.slice(FOLD.head, -FOLD.tail);
+      const open = opts.frames?.get(id) ?? false;
+      shown.push(...rest.slice(0, FOLD.head));
+      box(middle, { id, toggle: id, ...(open ? { label: "Show fewer actions", detail: "", open } : more(middle)) });
+      if (open) shown.push(...middle);
+      shown.push(...rest.slice(-FOLD.tail));
+    }
     // a turn that only read has nothing to fold into: its reads are the row
     if (hideAll && !steps.length) {
-      const id = `fold:${turn}`;
       for (const x of intake) for (const k of x.ids) alias.set(k, id);
       shown.push({
-        step: null,
         id,
-        intake: [],
         unit: foldUnit(
           { id, toggle: `turn:${turn}`, label: `Read ${plural(intake.length, "source")}`, detail: "" },
           LANE.do,
@@ -1178,57 +1172,78 @@ export class SceneBuilder {
     );
     bottom = Math.max(bottom, y0 + th);
 
-    // ---------- the rows: each action, its sources beside it ----------
+    // ---------- under it: what you gave it, then its sources in one box ----------
 
     let yl = y0 + th + ROW_GAP;
-    let yr = y0;
-    const placeIntake = (list: Intake[], start: number, target: string) => {
-      const over = list.length > INTAKE_MAX && !opts.frames?.get(`more:${list[0]?.id}`);
-      const visible = over
-        ? new Set([...list.filter((x) => x.keep), ...list.filter((x) => !x.keep)].slice(0, INTAKE_MAX - 1))
-        : new Set(list);
-      let y = Math.max(yl, start);
-      lane = "in";
-      const put = (u: Unit) => {
-        u.emit(0, y);
-        bottom = Math.max(bottom, y + u.h);
-        y += u.h + INTAKE_GAP;
-      };
-      for (const x of list)
-        if (visible.has(x)) {
-          put(x.unit);
-          const named = x.named >= 0 && x.named === x.step;
-          link(named ? "used" : "feed", x.id, target, x.urls);
-        }
-      if (over) {
-        const id = `more:${list[0]?.id}`;
-        const rest = list.filter((x) => !visible.has(x));
-        for (const x of rest) for (const k of x.ids) alias.set(k, id);
-        put(foldUnit({ id, toggle: id, label: `${rest.length} more sources`, detail: "" }, LANE.in));
-        link("feed", id, target);
-      }
-      yl = y - INTAKE_GAP + ROW_GAP;
+    const first = shown[0]?.id;
+    const putIn = (u: Unit, x = 0, y = yl) => {
+      u.emit(x, y);
+      bottom = Math.max(bottom, y + u.h);
+      return y + u.h + INTAKE_GAP;
     };
+    if (o.open)
+      for (const x of given) {
+        yl = putIn(x.unit);
+        if (first) link("feed", x.id, first);
+      }
+    else if (first) for (const x of given) alias.set(x.id, first);
+    const sources = `sources:${turn}`;
+    if (!hideAll && intake.length) {
+      const open = opts.frames?.get(sources) ?? false;
+      const cols = open && intake.length > INTAKE_COLUMN ? 2 : 1;
+      const w = cols * LANE.in + (cols - 1) * INTAKE_GAP;
+      const detail = [reads && `${reads} read`, searches && plural(searches, "search", "searches")];
+      yl = putIn(
+        foldUnit(
+          {
+            id: sources,
+            toggle: sources,
+            label: "Sources",
+            detail: detail.filter(Boolean).join(" · "),
+            open,
+            // pointing at a sentence lights the box while what it cites is inside
+            urls: open ? [] : intake.flatMap((x) => x.urls),
+          },
+          w,
+        ),
+      );
+      if (!open) for (const x of intake) for (const k of x.ids) alias.set(k, sources);
+      else {
+        extent.in = w;
+        const rows = Math.ceil(intake.length / cols);
+        const top = yl;
+        intake.forEach((x, i) => {
+          const y = i % rows ? yl : top;
+          yl = putIn(x.unit, Math.floor(i / rows) * (LANE.in + INTAKE_GAP), y);
+        });
+        // a long list can be closed from its end too
+        yl = top + rows * (54 + INTAKE_GAP);
+        if (cols > 1)
+          putIn(foldUnit({ id: `${sources}:end`, toggle: sources, label: "Close sources", detail: "", open }, w));
+      }
+    }
+
+    // ---------- the rows ----------
+
+    let yr = y0;
     let prev: string | null = null;
     const at = new Map<string, number>();
+    lane = "do";
     for (const row of shown) {
-      // an action waits for the room beside it, give or take, so its sources sit next to it and not far below
-      const y = row.intake.length ? Math.max(yr, yl - INTAKE_LAG) : yr;
-      lane = "do";
-      row.unit.emit(0, y);
-      at.set(row.id, y);
-      yr = y + row.unit.h + STEP_GAP;
-      bottom = Math.max(bottom, y + row.unit.h);
+      row.unit.emit(0, yr);
+      at.set(row.id, yr);
+      bottom = Math.max(bottom, yr + row.unit.h);
+      yr += row.unit.h + STEP_GAP;
       if (prev) link("flow", prev, row.id);
       else link("start", `turn:${turn}`, row.id);
       prev = row.id;
-      if (row.intake.length) placeIntake(row.intake, y, row.id);
     }
-    // a file it read and only acted on later: the action that names it
+    if (first && !hideAll && intake.length) link("feed", sources, first);
+    // a file it read, to the action that names it
     if (!hideAll)
       for (const x of intake) {
-        const s = x.named >= 0 && x.named !== x.step ? steps[x.named] : undefined;
-        if (s) link("used", x.id, s.id, x.urls, ":named");
+        const s = steps[x.named];
+        if (s) link("used", x.id, s.id, x.urls);
       }
 
     // ---------- right: what came of it ----------
@@ -1263,18 +1278,11 @@ export class SceneBuilder {
         },
         beside,
       );
-      link(writing ? "pending" : "result", prev ?? `turn:${turn}`, answerId);
+      link(writing ? "pending" : "result", prev ?? (hideAll || !intake.length ? `turn:${turn}` : sources), answerId);
       lead = answerId;
     };
     // an answer leads what the turn made; one still being written is beside the action in hand, below the rest
     if (answers && !writing) putAnswer();
-    // read after the last action: it fed the answer
-    const tail = intake.filter((x) => x.step < 0);
-    if (tail.length && !hideAll) {
-      placeIntake(tail, prev ? (at.get(prev) ?? y0) : y0, answers ? answerId : (prev ?? `turn:${turn}`));
-      lane = "out";
-    }
-
     if (o.open) {
       const results: { t: number; w: number; h: number; emit: Unit["emit"] }[] = [
         ...items.deliverables.map((d) => {
@@ -1543,8 +1551,12 @@ function buildEdges(
       const v = s.stance[a.text];
       if (v && v !== "silent") {
         const [from, to] = [byId.get(s.id), byId.get(a.id)];
-        if (from && to) have.add(`${from.id}>${to.id}`);
-        push(`e:st:${s.id}:${a.id}`, v, edgePath(from, to), [s.url], from, to);
+        // from the box its source is folded in, one line says it
+        if (from?.type === "fold") between(`e:st:${from.id}:${a.id}`, "feed", from.id, a.id, []);
+        else {
+          if (from && to) have.add(`${from.id}>${to.id}`);
+          push(`e:st:${s.id}:${a.id}`, v, edgePath(from, to), [s.url], from, to);
+        }
       }
     }
   // after the stances, whose line also says the source was read for the claim

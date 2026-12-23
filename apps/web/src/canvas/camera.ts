@@ -16,9 +16,14 @@ import {
   type Size,
   sameCamera,
   visibleRect,
+  ZOOM_MIN,
   zoomAt,
   zoomTo,
 } from "@argus/core";
+import { zoomHeld } from "../engine/levels.ts";
+
+/** Zoomed out until what is drawn is this small a part of what fits, you are on your way out of it. */
+export const zoomedOut = (k: number, fit: number) => k <= Math.max(fit * 0.6, ZOOM_MIN * 1.01);
 
 type Listener = (cam: Camera, userInitiated: boolean) => void;
 
@@ -41,6 +46,9 @@ export class CameraController {
   private cleanup: (() => void)[] = [];
   /** true for one click after a drag, so the click does not also select */
   suppressClick = false;
+
+  /** told of each zoom made by hand, and where: past some point it goes into what is there, or back out */
+  onZoom: ((way: 1 | -1, at: { x: number; y: number }) => void) | null = null;
 
   constructor(viewport: HTMLElement, world: HTMLElement) {
     this.viewport = viewport;
@@ -143,7 +151,9 @@ export class CameraController {
   private apply(): void {
     const { x, y, k } = this.cam;
     this.world.style.transform = `translate3d(${x}px,${y}px,0) scale(${k})`;
-    this.viewport.style.backgroundSize = `${GRID * k}px ${GRID * k}px`;
+    // far out the dots are thinned, or they would run together into a flat tint
+    const grid = GRID * k * 2 ** Math.max(0, Math.ceil(Math.log2(10 / (GRID * k))));
+    this.viewport.style.backgroundSize = `${grid}px ${grid}px`;
     this.viewport.style.backgroundPosition = `${x}px ${y}px`;
     this.viewport.style.setProperty("--zoom", String(k));
   }
@@ -159,11 +169,13 @@ export class CameraController {
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.size.height : 1;
     const dx = e.deltaX * unit;
     const dy = e.deltaY * unit;
+    if (zoomHeld()) return;
     if (e.ctrlKey || e.metaKey) {
       const p = this.local(e);
       // pinch sends small deltas; a ctrl+wheel notch sends ~100, so cap each step
       const step = Math.max(-50, Math.min(50, dy));
       this.set(zoomAt(this.cam, p.x, p.y, Math.exp(-step * 0.01)), true);
+      if (dy) this.onZoom?.(dy < 0 ? 1 : -1, p);
     } else if (e.shiftKey && !dx) {
       this.set(panBy(this.cam, -dy, 0), true);
     } else {
@@ -172,6 +184,7 @@ export class CameraController {
   };
 
   private onPointerDown = (e: PointerEvent) => {
+    this.suppressClick = false;
     if ((e.target as HTMLElement).closest("button, a, select, input, textarea, .overlay, #legend")) return;
     if (e.button !== 0 && e.button !== 1) return;
     this.pointers.set(e.pointerId, this.local(e));
@@ -202,8 +215,10 @@ export class CameraController {
         cy,
         dist / (this.pinch.dist || dist),
       );
+      const way = dist - this.pinch.dist;
       this.pinch = { dist, cx, cy };
       this.set(zoomed, true);
+      if (way && !zoomHeld()) this.onZoom?.(way > 0 ? 1 : -1, { x: cx, y: cy });
       return;
     }
     const d = this.drag;

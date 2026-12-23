@@ -1,44 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { type AgentEvent, buildScene, Timeline } from "../src/index.ts";
+import { buildScene, Timeline } from "../src/index.ts";
 import { sampleRun } from "./fixture.ts";
 
 const snapshot = (tl: Timeline) =>
   JSON.stringify(buildScene(tl.state, tl.vt), (_k, v) => (v instanceof Map ? undefined : v));
 
 describe("Timeline", () => {
-  it("is deterministic: any seek order lands on the same scene", () => {
-    const events = sampleRun();
-    const tl = new Timeline();
-    tl.load(events);
-    const times = [0, tl.total * 0.25, tl.total * 0.5, tl.total * 0.8, tl.total];
-    const forward = times.map((t) => {
-      tl.seek(t);
-      return snapshot(tl);
-    });
-    // scramble: jump around, including backwards across checkpoints
-    for (const i of [4, 1, 3, 0, 2]) {
-      const fresh = new Timeline();
-      fresh.load(events);
-      fresh.seek(tl.total);
-      fresh.seek(times[i] as number);
-      expect(snapshot(fresh)).toBe(forward[i]);
+  it("reaches the same scene in steps as in one go", () => {
+    const steps = new Timeline();
+    steps.load(sampleRun());
+    for (const f of [0, 0.25, 0.5, 0.8, 1]) {
+      steps.seek(steps.total * f);
+      const once = new Timeline();
+      once.load(sampleRun());
+      once.seek(once.total * f);
+      expect(snapshot(steps)).toBe(snapshot(once));
     }
   });
 
-  it("rewinds across checkpoints on long runs", () => {
-    const many: AgentEvent[] = Array.from({ length: 300 }, (_, i) => ({
-      type: "assistant",
-      _t: i * 10,
-      message: { content: [{ type: "tool_use", id: `t${i}`, name: "WebSearch", input: { query: `q${i}` } }] },
-    }));
+  it("only moves forward", () => {
     const tl = new Timeline();
-    tl.load(many);
+    tl.load(sampleRun());
     tl.seek(tl.total);
-    expect(tl.state.queries).toHaveLength(300);
-    tl.seek(1000);
-    expect(tl.state.queries).toHaveLength(101);
-    tl.seek(5);
-    expect(tl.state.queries).toHaveLength(1);
+    expect(tl.seek(0)).toBe(false);
+    expect(tl.vt).toBe(tl.total);
   });
 
   it("spaces untimed events evenly", () => {

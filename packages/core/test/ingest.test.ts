@@ -62,6 +62,9 @@ describe("Claude Code hooks", () => {
 
   it("follows the session from working to waiting on a permission, to done, to closed", () => {
     expect(states(events)).toEqual(["running", "requires_action", "running", "idle", "closed"]);
+    // with all of the call it asks to make
+    const wait = events.find((e) => e.type === "argus" && e.subtype === "session" && e.state === "requires_action");
+    expect(wait).toMatchObject({ asks: { tool: expect.any(String), input: expect.any(Object) } });
   });
 
   it("draws like a session Argus ran: the prompt, each call with its result, and the answer", () => {

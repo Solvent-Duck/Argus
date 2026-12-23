@@ -143,16 +143,15 @@ describe("deliverables in RunState", () => {
     expect(cursorVerb(S)).toBe("Updating Acme diligence");
   });
 
-  it("replays to the same state when seeking back and forth", () => {
+  it("fills in as its events arrive", () => {
     const tl = new Timeline();
     tl.load(events);
     tl.seek(250);
     expect(tl.state.deliverables[0]?.steps[0]?.status).toBe("done");
     expect(tl.state.deliverables[0]?.bottom).toBeNull();
-    tl.seek(1000);
-    tl.seek(250);
-    expect(tl.state.deliverables[0]?.bottom).toBeNull();
     expect(tl.state.deliverables[0]?.panels).toEqual([]);
+    tl.seek(1000);
+    expect(tl.state.deliverables[0]?.bottom).not.toBeNull();
   });
 });
 

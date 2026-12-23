@@ -30,19 +30,9 @@ describe("v2 session recording", () => {
   });
 
   it("builds a scene", () => {
-    const scene = buildScene(S, Number.POSITIVE_INFINITY);
+    const scene = buildScene(S, Number.POSITIVE_INFINITY, { frames: new Map([["sources:1", true]]) });
     expect(scene.nodes.some((n) => n.type === "query")).toBe(true);
     expect(new Set(scene.nodes.map((n) => n.id)).size).toBe(scene.nodes.length);
-  });
-
-  it("replays deterministically through the timeline", () => {
-    const tl = new Timeline();
-    tl.load(questionSession());
-    tl.seek(tl.total);
-    const end = JSON.stringify(tl.state.chat);
-    tl.seek(0);
-    tl.seek(tl.total);
-    expect(JSON.stringify(tl.state.chat)).toBe(end);
   });
 });
 

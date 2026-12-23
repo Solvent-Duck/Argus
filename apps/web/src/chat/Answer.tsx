@@ -2,6 +2,7 @@
 // so it lights up the sources it cites on the canvas.
 
 import { useMemo } from "react";
+import { sourceClick } from "../engine/goto.ts";
 import { setHighlight } from "../engine/store.ts";
 import { type Cell, parseAnswer, type Sentence } from "./answer.ts";
 
@@ -15,8 +16,15 @@ function Sentences({ sentences, highlight }: { sentences: Cell; highlight: Reado
     >
       {s.parts.map((part, k) =>
         part.kind === "cite" ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: inline parts are positional
-          <a key={k} className="cite" href={part.url} target="_blank" rel="noopener noreferrer">
+          <a
+            // biome-ignore lint/suspicious/noArrayIndexKey: inline parts are positional
+            key={k}
+            className="cite"
+            href={part.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => sourceClick(e, part.url)}
+          >
             {part.label}
           </a>
         ) : part.kind === "strong" ? (

@@ -12,6 +12,12 @@ import { begin, resultText, str, type ToolCall, toolResult, toolUse } from "./sh
 export function claudeShaped(provider: string, tool: (call: ToolCall) => ToolCall = (c) => c) {
   return (line: HookLine, st: IngestState): AgentEvent[] => {
     const p = line.payload;
+    const named = () =>
+      tool({
+        id: str(p.tool_use_id) || `hook-${line.t}`,
+        name: str(p.tool_name),
+        input: (p.tool_input ?? {}) as Record<string, unknown>,
+      });
     const s = begin(line, st, {
       provider,
       sessionId: str(p.session_id),
@@ -28,11 +34,7 @@ export function claudeShaped(provider: string, tool: (call: ToolCall) => ToolCal
         break;
       case "PreToolUse": {
         s.working();
-        const call = tool({
-          id: str(p.tool_use_id) || `hook-${line.t}`,
-          name: str(p.tool_name),
-          input: (p.tool_input ?? {}) as Record<string, unknown>,
-        });
+        const call = named();
         if (call.name === "Agent" || call.name === "Task") st.agentCalls.push(call.id);
         s.out.push(toolUse(call, scope));
         break;
@@ -60,7 +62,7 @@ export function claudeShaped(provider: string, tool: (call: ToolCall) => ToolCal
         break;
       }
       case "PermissionRequest":
-        s.status("requires_action");
+        s.status("requires_action", p.tool_name ? named() : undefined);
         break;
       case "Notification":
         if (p.notification_type === "permission_prompt") s.status("requires_action");

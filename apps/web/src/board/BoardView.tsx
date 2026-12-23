@@ -1,4 +1,4 @@
-// The Board, home: every agent in the workspace at once, for watching them passively. One widget per agent, packed
+// The Board: every agent in the workspace at once, for watching them passively. One widget per agent, packed
 // like a masonry wall, the ones that need you biggest and first. Clicking a widget opens that agent's work.
 
 import type { BoardWidget } from "@argus/core";
@@ -8,7 +8,7 @@ import { setView, useApp } from "../engine/store.ts";
 import { useFleet } from "../fleet/useFleet.ts";
 import { Widget } from "./Widget.tsx";
 
-/** The way to the fleet, saying what is going on there: a session waiting elsewhere should not go unseen from home. */
+/** The way to the fleet, saying what is going on there: a session waiting elsewhere should not go unseen here. */
 function FleetButton() {
   const { fleet } = useFleet();
   return (
@@ -18,7 +18,7 @@ function FleetButton() {
       onClick={() => setView("fleet")}
       title="Every session at once, wherever it was started, by repository and branch"
     >
-      Fleet
+      All repositories
       {fleet.input > 0 && <span className="board-count waiting">{fleet.input} waiting</span>}
       {fleet.active > 0 && <span className="board-count">{fleet.active} working</span>}
     </button>

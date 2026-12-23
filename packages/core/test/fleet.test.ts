@@ -9,6 +9,7 @@ import {
   fleetScene,
   repositoryOf,
   type SessionSummary,
+  whoWaits,
 } from "../src/index.ts";
 
 const NOW = 1_800_000_000_000;
@@ -36,6 +37,13 @@ describe("fleet", () => {
     expect(fleetAttention(session("a", { status: "running" }), NOW)).toBe("active");
     expect(fleetAttention(session("a", { status: "idle" }), NOW)).toBe("idle");
     expect(fleetAttention(session("a"), NOW)).toBe("idle");
+  });
+
+  it("lines up who waits, the longest first", () => {
+    const at = (id: string, updated: number, status = "requires_action") => session(id, { status, updated } as never);
+    const all = buildFleet([at("b", NOW - 5), at("c", NOW - 90, "running"), at("a", NOW - 50)], NOW);
+    const list = all.groups.flatMap((g) => g.subgroups.flatMap((x) => x.roots));
+    expect(ids(whoWaits(list))).toEqual(["a", "b"]);
   });
 
   it("shows a session that stopped reporting as idle rather than working forever", () => {

@@ -7,8 +7,9 @@ import { ThemeButton } from "../canvas/CanvasControls.tsx";
 import { isTyping } from "../canvas/camera.ts";
 import { currentStages, workspace } from "../engine/player.ts";
 import { get, set, useApp } from "../engine/store.ts";
+import { Path } from "../fleet/Path.tsx";
 import { StageCard } from "./StageCard.tsx";
-import { HomeButton, ViewToggle } from "./ViewToggle.tsx";
+import { ViewToggle } from "./ViewToggle.tsx";
 
 export function GlanceView() {
   useApp((s) => s.rev);
@@ -55,7 +56,7 @@ export function GlanceView() {
       }}
     >
       <div className="glance-top">
-        <HomeButton />
+        <Path />
         <Rail sc={sc} shownId={shownId} />
         <div className="glance-actions">
           {pinned && (
@@ -119,7 +120,7 @@ function Rail({ sc, shownId }: { sc: StageScene; shownId: string | null }) {
 /** Shortest time a live step stays on screen, so quick steps can be read as they pass. */
 const MIN_STEP_MS = 1000;
 
-/** Follows the live step, but holds each one for at least MIN_STEP_MS while playing. Seeks and loads switch at once. */
+/** Follows the live step, but holds each one for at least MIN_STEP_MS while live. Loading a run switches at once. */
 function useDwell(id: string | null, animate: boolean): string | null {
   const [shown, setShown] = useState(id);
   const since = useRef(performance.now());

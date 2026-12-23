@@ -4,7 +4,11 @@
 
 import type { ReactNode } from "react";
 
-function inline(text: string): ReactNode[] {
+/** An address on the canvas (core's `place.ts`). */
+const PLACE = /^(all$|repo\/|agent\/)/;
+type OnPlace = ((at: string) => void) | undefined;
+
+function inline(text: string, onPlace: OnPlace): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g;
   let last = 0;
@@ -14,6 +18,15 @@ function inline(text: string): ReactNode[] {
     out.push(
       t.startsWith("**") ? (
         <strong key={m.index}>{t.slice(2, -2)}</strong>
+      ) : t.startsWith("[") && onPlace && PLACE.test(t.slice(t.indexOf("](") + 2)) ? (
+        <button
+          key={m.index}
+          type="button"
+          className="linkbtn"
+          onClick={() => onPlace(t.slice(t.indexOf("](") + 2, -1))}
+        >
+          {t.slice(1, t.indexOf("]("))}
+        </button>
       ) : t.startsWith("[") ? (
         <span key={m.index}>{t.slice(1, t.indexOf("]("))}</span>
       ) : (
@@ -28,7 +41,7 @@ function inline(text: string): ReactNode[] {
 
 type Block = { id: number } & (
   | { type: "h"; level: number; text: string }
-  | { type: "ul" | "ol"; items: string[] }
+  | { type: "ul" | "ol"; items: string[]; start: number }
   | { type: "code"; text: string }
   | { type: "table"; head: string[]; rows: string[][] }
   | { type: "p"; text: string }
@@ -83,7 +96,7 @@ export function parseBlocks(src: string): Block[] {
       const kind = li[1] ? "ol" : "ul";
       const prev = blocks.at(-1);
       if (prev && prev.type === kind) prev.items.push(li[2] ?? "");
-      else blocks.push({ id: blocks.length, type: kind, items: [li[2] ?? ""] });
+      else blocks.push({ id: blocks.length, type: kind, items: [li[2] ?? ""], start: Number(li[1] ?? 1) });
       continue;
     }
     if (!line.trim()) flush();
@@ -93,14 +106,24 @@ export function parseBlocks(src: string): Block[] {
   return blocks;
 }
 
-function List({ items, ordered }: { items: string[]; ordered: boolean }) {
+function List({
+  items,
+  ordered,
+  start,
+  onPlace,
+}: {
+  items: string[];
+  ordered: boolean;
+  start: number;
+  onPlace: OnPlace;
+}) {
   const lis = items.map((t, j) => ({ t, key: `${j}:${t.slice(0, 24)}` }));
-  const children = lis.map(({ t, key }) => <li key={key}>{inline(t)}</li>);
-  return ordered ? <ol>{children}</ol> : <ul>{children}</ul>;
+  const children = lis.map(({ t, key }) => <li key={key}>{inline(t, onPlace)}</li>);
+  return ordered ? <ol start={start}>{children}</ol> : <ul>{children}</ul>;
 }
 
 /** A table in its own scroll box, so a wide one scrolls rather than widening the card. */
-function Table({ head, rows }: { head: string[]; rows: string[][] }) {
+function Table({ head, rows, onPlace }: { head: string[]; rows: string[][]; onPlace: OnPlace }) {
   return (
     <div className="md-table">
       <table>
@@ -108,7 +131,7 @@ function Table({ head, rows }: { head: string[]; rows: string[][] }) {
           <tr>
             {head.map((h, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: columns are positional
-              <th key={i}>{inline(h)}</th>
+              <th key={i}>{inline(h, onPlace)}</th>
             ))}
           </tr>
         </thead>
@@ -118,7 +141,7 @@ function Table({ head, rows }: { head: string[]; rows: string[][] }) {
             <tr key={ri}>
               {head.map((_, ci) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: columns are positional
-                <td key={ci}>{inline(r[ci] ?? "")}</td>
+                <td key={ci}>{inline(r[ci] ?? "", onPlace)}</td>
               ))}
             </tr>
           ))}
@@ -128,7 +151,16 @@ function Table({ head, rows }: { head: string[]; rows: string[][] }) {
   );
 }
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({
+  text,
+  className,
+  onPlace,
+}: {
+  text: string;
+  className?: string;
+  /** makes links to places on the canvas go there */
+  onPlace?: (at: string) => void;
+}) {
   return (
     <div className={`md ${className ?? ""}`}>
       {parseBlocks(text).map((b) => {
@@ -136,18 +168,18 @@ export function Markdown({ text, className }: { text: string; className?: string
           case "h":
             return (
               <p key={b.id} className={`md-h md-h${b.level}`}>
-                {inline(b.text)}
+                {inline(b.text, onPlace)}
               </p>
             );
           case "ul":
           case "ol":
-            return <List key={b.id} items={b.items} ordered={b.type === "ol"} />;
+            return <List key={b.id} items={b.items} ordered={b.type === "ol"} start={b.start} onPlace={onPlace} />;
           case "code":
             return <pre key={b.id}>{b.text}</pre>;
           case "table":
-            return <Table key={b.id} head={b.head} rows={b.rows} />;
+            return <Table key={b.id} head={b.head} rows={b.rows} onPlace={onPlace} />;
           default:
-            return <p key={b.id}>{inline(b.text)}</p>;
+            return <p key={b.id}>{inline(b.text, onPlace)}</p>;
         }
       })}
     </div>
