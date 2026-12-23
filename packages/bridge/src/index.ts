@@ -56,6 +56,13 @@ const relayAt = cfg.runtime === "fake" && !process.env.ARGUS_RELAY_URL ? null : 
 const relay = relayAt ? new RelayPuller(relayAt, cfg.inboxDir) : null;
 relay?.start();
 
+bridge.server.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code !== "EADDRINUSE") throw err;
+  console.error(
+    `Port ${cfg.port} is in use. Argus may be running already: open http://localhost:${cfg.port}, or choose another with --port.`,
+  );
+  process.exit(1);
+});
 bridge.server.listen(cfg.port, cfg.host, () => {
   console.log(`Argus bridge: http://localhost:${cfg.port}`);
   if (!existsSync(cfg.webDist)) console.log("  web app not built; run `npm run dev` for the dev server on :5173");

@@ -1,19 +1,55 @@
 # Argus
 
-A canvas that draws what an AI agent does while it works, next to the chat. Argus reads Claude Code's event stream and turns each event into one of a small set of shapes, so you can see how an answer was put together: what was searched, what was read, which sources agreed, what was computed, and which numbers made it into the answer.
+See what every coding agent on your machine is doing, and answer the ones waiting on you. Argus watches Claude Code (and Codex, Cursor and Antigravity) and draws it as one canvas you zoom through:
 
-It grew out of the *Narrative Canvas* mockup (kept verbatim in [docs/reference/narrative-canvas](docs/reference/narrative-canvas)). This repo is where it becomes a production, Figma-grade visualizer. See [docs/ROADMAP.md](docs/ROADMAP.md) for where it is going and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
+1. **Every repository**, each as its git tree with who is on which branch.
+2. **One repository**: more of its history, the files agents have open, and its tickets.
+3. **Its agents**: a row each, with what they read, committed and did since.
+4. **One agent**: its trace, step by step, and the sources behind its answer.
+
+Click or pinch into something to go a level deeper; zoom out, press Escape or use the path at the top to go back up. Agents already in your terminals show up on their own, and you can also start new ones from the chat.
+
+It runs on your own machine, for you alone: each person runs their own copy.
 
 ## Quick start
 
-Needs Node 22.18+ (24 LTS recommended). Live sessions run on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), which ships its own Claude Code binary and uses your Claude Code login, settings, MCP servers, connectors, skills and plugins.
+You need:
+
+- macOS, Linux or WSL
+- Node 22.18 or newer (24 LTS recommended), and Git
+- [Claude Code](https://code.claude.com/docs), signed in. Sessions started in Argus and the navigator use that login and count against its usage.
 
 ```bash
+git clone https://github.com/Solvent-Duck/Argus.git && cd Argus
 npm install
-npm run dev        # bridge on :8787 + web app on :5173 (open http://localhost:5173)
+npm run hooks -- install claude   # so the agents in your terminals show up
+npm run build && npm start        # then open http://localhost:8787
 ```
 
-Without a bridge the app opens on a recorded sample run; with one, it opens on a blank chat (the sample stays in the run picker). Type in the chat box to start a session; keep typing to continue it. While Claude works, **Enter** queues your message for when it finishes and **⌘↵** sends it now (stopping the current turn). Below the box you choose the permission mode (ask before acting, accept edits, plan first, auto), the model, and the effort for new sessions.
+Want to look around first? `npm run dev:fake`, open http://localhost:5173 and send anything in Chat: recorded sessions answer instead of Claude, so it needs no login and spends no usage.
+
+**The hooks.** `install` adds Argus's entries to `~/.claude/settings.json` and leaves the rest of the file alone. Use `codex`, `cursor` or `antigravity` for those, `show` to print the change without making it, and `uninstall` to take it out. Sessions already open have to be restarted to appear. The hooks point at this folder, so run `install` again if you move it.
+
+**What is kept where.** Hook reports go to `~/.argus`, and sessions started in Argus are recorded in `runs/`, which Git ignores. Both can hold anything an agent read or typed, so look before you share a recording. The bridge listens on this machine only. Text leaves it when a model is asked something (your agents, the navigator, summaries of answers, source scoring if you turn it on), when Linear tickets are read if you add a key, and through a relay if you set one up.
+
+**If something is off**
+
+| You see | Do this |
+| --- | --- |
+| No sessions, though agents are running | Install the hooks, then restart those agents |
+| "Port 8787 is in use" | Argus is already running, or pass another: `npm start -- --port 9000` |
+| Codex sessions missing | Open Codex and run `/hooks` once to trust them |
+| Old screens after an update | `npm install && npm run build`, then restart `npm start` |
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together and [docs/ROADMAP.md](docs/ROADMAP.md) for where it is going.
+
+## Using it
+
+**Waiting agents** are counted at the top. Click the count, or press N and P, to step through them. What Claude Code asks permission for can be answered in Argus or in the terminal, whichever comes first.
+
+**Follow** goes along with agents as they work, to each document or ticket they open. Moving the canvas yourself stops it.
+
+**Starting an agent.** Type in the chat to start a session; keep typing to continue it. While Claude works, **Enter** queues your message for when it finishes and **⌘↵** sends it now (stopping the current turn). Below the box you choose the folder, the permission mode (ask before acting, accept edits, plan first, auto), the model, and the effort for new sessions.
 
 Attach files with the paperclip, by pasting, or by dropping them anywhere on the page (a dropped `.jsonl` opens as a run instead). Images and PDFs go to Claude directly; text, CSV, code and Office files are saved in the session's work folder for Claude to read. Attachments appear in an Inputs lane at the start of their turn, linked to wherever Claude read them.
 
@@ -23,10 +59,11 @@ When Claude needs permission, asks you a question, or wants a plan approved, a c
 
 Each step on the canvas shows the tokens it consumed: what a search, read or tool result added to Claude's context, and a thought's output. The header shows the run's output and current context size.
 
-Other entry points:
+## Commands
 
 | Command | What it does |
 | --- | --- |
+| `npm run dev` | For working on Argus: bridge on :8787 and web app on :5173, both reloading as you edit |
 | `npm run dev:fake` | Same as `dev`, but the bridge replays recordings from `fixtures/sessions` instead of calling Claude. No tokens spent. Start your message with a recording's name (`permission-queue: …`, `plan-approve: …`) to pick it; otherwise you get the question session. |
 | `npm run build && npm start` | Production: the bridge serves the built app and API on http://localhost:8787 |
 | `npm start -- "your question"` | Serve and start a session immediately |
@@ -79,27 +116,46 @@ Point at a sentence in the answer to light up the sources behind it; point at a 
 
 ## Canvas controls
 
+Shift shortcuts and + / − work on an agent's canvas; the rest work everywhere.
+
 | Input | Action |
 | --- | --- |
 | Scroll, or drag | Pan |
 | Pinch, or ⌘/Ctrl + scroll | Zoom at the pointer |
-| Click a card | Inspect it: input, result, structured output, permission trail |
+| Click | Go into it, or open it: every repository, agent, commit, file, ticket and step |
 | Space + drag, middle-drag | Pan |
 | ⇧1 | Fit the whole run |
 | ⇧2 / double-click | Zoom to the selected card |
 | ⇧3 | Focus: zoom in a little on the active work and follow it |
 | ⇧0, ⌘0 | Zoom to 100% |
 | + / − | Zoom in / out |
-| K, J, L | Play/pause, back 5s, forward 5s |
-| ← → (on the timeline) | Step 1s (⇧ for 5s) |
+| Escape | Close what is open, then go up a level |
+| N, P | The next or previous agent waiting on you |
 
 ## Repo layout
 
 ```
-packages/core     @argus/core    event types, adapter (events → state), layout + scene graph, timeline, camera math. No DOM.
+packages/core     @argus/core    event types, adapter (events → state), layouts, camera math. No DOM.
 packages/bridge   @argus/bridge  local Node server: Agent SDK sessions, controls (permissions, questions, plans), SSE, recording, stance scoring
+packages/relay    @argus/relay   optional: collects reports from agents in the cloud or on other networks
 apps/web          @argus/web     React app: canvas renderer, chat
 fixtures/         recorded runs (v1) and sessions (v2) used by the app and tests
 scripts/          scrub-recording.ts
 docs/             architecture, roadmap, and the original mockup
 ```
+
+## Contributing
+
+Work on a branch and open a pull request against `main`; CI runs lint, typecheck, unit tests, the build and the browser tests. Before you push:
+
+```bash
+npm run format
+npm run ci
+npm run test:e2e
+```
+
+`npx playwright install chromium` gets the browser the last one needs, or put `PW_CHANNEL=chrome` in front to use your own Chrome. Use `npm run dev:fake` for interface work, and never let a test call a real model. [CLAUDE.md](CLAUDE.md) has the conventions, for people and for agents. Turn recordings into fixtures only through `scripts/scrub-recording.ts`, and read the result before committing it.
+
+This repository carries its own Argus hook (`.claude/settings.json`, `.argus/hook.mjs`). It does nothing on your machine unless `ARGUS_URL` and `ARGUS_TOKEN` are set in your environment.
+
+The canvas grew out of the *Narrative Canvas* mockup, kept in [docs/reference/narrative-canvas](docs/reference/narrative-canvas).
