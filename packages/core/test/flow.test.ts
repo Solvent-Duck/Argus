@@ -4,6 +4,7 @@ import {
   answerHeight,
   apply,
   buildScene,
+  commitOf,
   type EdgeKind,
   FOLD,
   freshState,
@@ -15,7 +16,6 @@ import {
   syntheticSession,
   triggerOf,
 } from "../src/index.ts";
-import { sampleRun } from "./fixture.ts";
 
 let clock = 0;
 const turn = (n: number, text: string): AgentEvent =>
@@ -112,6 +112,28 @@ describe("what a turn set off", () => {
   });
 });
 
+describe("commits", () => {
+  const of = (command: string, status: "done" | "failed" = "done") =>
+    commitOf({ status, label: "Commit it", extra: { type: "command", command } });
+  it("reads the first line of the message, however it was given", () => {
+    expect(of('git add -A && git commit -q -m "Fix the total"')).toBe("Fix the total");
+    expect(of("git -C /w commit -am 'Fix it'")).toBe("Fix it");
+    expect(of("git commit -m \"$(cat <<'EOF'\nFix the total\n\nBecause it was wrong.\nEOF\n)\"")).toBe("Fix the total");
+    expect(of("python3 - <<'PY'\nprint(1)\nPY\ngit commit -q -F - <<'EOF'\nFix the docs\n\nMore.\nEOF")).toBe(
+      "Fix the docs",
+    );
+    // no message in sight: what the call said it was doing
+    expect(of("git commit --amend --no-edit")).toBe("Commit it");
+  });
+  it("is not one that failed, or one only written about", () => {
+    expect(of("git commit -m x", "failed")).toBeNull();
+    expect(of("git commit --dry-run")).toBeNull();
+    expect(of("git log --oneline")).toBeNull();
+    expect(of("echo 'then git commit it'")).toBeNull();
+    expect(of("cat > notes.md <<'EOF'\ngit commit -m x\nEOF\nls")).toBeNull();
+  });
+});
+
 describe("a turn as a flow", () => {
   const events = [
     turn(1, "Fix the total"),
@@ -138,21 +160,40 @@ describe("a turn as a flow", () => {
     expect(x("w:b1")).toBeLessThan(x("answer:1"));
   });
 
-  it("links each source to the action it led to, and says when the action names it", () => {
-    // both were read on the way to the first command, which names neither
-    expect(links(scene, "feed")).toEqual([
-      "s:file:/w/src/cart.ts > w:b1",
-      "s:file:/w/README.md > w:b1",
-      // read after the last action: it fed the answer
-      "s:file:/w/CHANGELOG.md > answer:1",
-    ]);
+  it("keeps what it read in one box, which opens to a card for each", () => {
+    const box = scene.byId.get("sources:1");
+    expect(box).toMatchObject({ type: "fold", label: "Sources", detail: "3 read", open: false });
+    expect(node(scene, "source")).toHaveLength(0);
+    // the box stands for them, and lights up for a sentence that cites one
+    expect(scene.byId.get("s:file:/w/README.md")).toBe(box);
+    expect(box?.urls).toContain("file:/w/README.md");
+    expect(links(scene, "feed")).toEqual(["sources:1 > w:b1"]);
+
+    const open = build(events, { frames: new Map([["sources:1", true]]) });
+    expect(node(open, "source")).toHaveLength(3);
+    expect(open.byId.get("sources:1")).toMatchObject({ open: true, urls: [] });
     // the edit is of a file it had read
-    expect(links(scene, "used")).toEqual(["s:file:/w/src/cart.ts > w:e1"]);
+    expect(links(open, "used")).toEqual(["s:file:/w/src/cart.ts > w:e1"]);
   });
 
-  it("puts sources level with their action", () => {
-    const at = (id: string) => scene.byId.get(id) as SceneNode;
-    expect(Math.abs(at("s:file:/w/src/cart.ts").y - at("w:b1").y)).toBeLessThan(260);
+  it("opens many sources in two columns, never more, and can close them from their end", () => {
+    const reads = (n: number) =>
+      build(
+        [
+          turn(1, "Read"),
+          ...Array.from({ length: n }, (_, i) => call(`r${i}`, "Read", { file_path: `/w/${i}.ts` })).flat(),
+          ...call("b", "Bash", { command: "ls" }),
+        ],
+        { frames: new Map([["sources:1", true]]) },
+      );
+    const columns = (s: Scene) => new Set(node(s, "source").map((x) => x.x)).size;
+    expect([8, 9, 200].map((n) => columns(reads(n)))).toEqual([1, 2, 2]);
+    const s = reads(200);
+    const last = Math.max(...node(s, "source").map((x) => x.y));
+    expect(s.byId.get("sources:1:end")).toMatchObject({ toggle: "sources:1", open: true });
+    expect(s.byId.get("sources:1:end")?.y).toBeGreaterThan(last);
+    // the actions make room
+    expect(s.lanes.do.x).toBeGreaterThan(Math.max(...node(s, "source").map((x) => x.x + x.w)));
   });
 
   it("adds up the files it changed, and shows what it set off beside the action that did", () => {
@@ -224,16 +265,55 @@ describe("folding", () => {
   it("folds the middle of a long turn into one card that stands for it", () => {
     const s = build(long);
     expect(node(s, "call")).toHaveLength(FOLD.head + FOLD.tail);
-    const [fold] = node(s, "fold");
+    const fold = s.byId.get("fold:1") as Extract<SceneNode, { type: "fold" }>;
     expect(fold).toMatchObject({ toggle: "fold:1", label: "23 more actions" });
-    expect(fold?.detail).toBe("23 commands · read 1 source");
+    expect(fold?.detail).toBe("23 commands");
     expect(s.byId.get("w:b9")).toBe(fold);
-    expect(s.byId.get("s:file:/w/nine.ts")).toBe(fold);
+    expect(s.byId.get("s:file:/w/nine.ts")?.id).toBe("sources:1");
     // and all of it fits what following shows
     expect(s.now.y1 - s.now.y0).toBeLessThanOrEqual(NOW_H);
     expect(s.now.y0).toBe(s.bounds.y0);
     // opened, everything is there
     expect(node(build(long, { frames: new Map([["fold:1", true]]) }), "call")).toHaveLength(30);
+  });
+
+  const edit = (id: string, file: string, lines: string[]) =>
+    call(id, "Edit", { file_path: file, old_string: "a", new_string: "b" }, "ok", { structuredPatch: [{ lines }] });
+  const commits = [
+    turn(1, "Fix it"),
+    ...edit("e1", "/w/a.ts", ["-a", "+b", "+c"]),
+    ...call("t1", "Bash", { command: "npm test" }),
+    ...call("c1", "Bash", { command: 'git add -A && git commit -q -m "Fix the total"' }),
+    ...edit("e2", "/w/b.ts", ["+b"]),
+    ...call("c2", "Bash", { command: "git commit -am 'Test the total'" }),
+    ...edit("e3", "/w/c.ts", ["+b"]),
+  ];
+
+  it("folds the actions behind each commit into its box, and shows what is not committed yet", () => {
+    const s = build(commits);
+    expect(node(s, "fold").map((n) => [n.label, n.detail])).toEqual([
+      ["Fix the total", "3 steps · +2 −1"],
+      ["Test the total", "2 steps · +1 −0"],
+    ]);
+    expect(node(s, "call").map((n) => n.id)).toEqual(["w:e3"]);
+    expect(links(s, "flow")).toEqual(["commit:w:c1 > commit:w:c2", "commit:w:c2 > w:e3"]);
+    expect(s.byId.get("w:t1")?.id).toBe("commit:w:c1");
+
+    // each opens by itself, to its actions in order
+    const open = build(commits, { frames: new Map([["commit:w:c1", true]]) });
+    expect(node(open, "call").map((n) => n.id)).toEqual(["w:e1", "w:t1", "w:c1", "w:e3"]);
+    expect(open.byId.get("commit:w:c1")).toMatchObject({ label: "Fix the total", open: true });
+  });
+
+  it("keeps the commits of a finished turn in sight when the turn folds", () => {
+    const later = Array.from({ length: 4 }, (_, i) => [turn(i + 2, `Ask ${i}`), end("Done.")]).flat();
+    const s = build([...commits, end("Done."), ...later]);
+    expect(node(s, "fold").map((n) => [n.label, n.toggle])).toEqual([
+      ["Fix the total", "commit:w:c1"],
+      ["Test the total", "commit:w:c2"],
+      ["1 more action", "turn:1"],
+    ]);
+    expect(node(s, "call")).toHaveLength(0);
   });
 
   it("folds the finished turns of a long session to a row each, and opens one when asked", () => {
@@ -254,12 +334,6 @@ describe("folding", () => {
       "w:t5",
     ]);
   });
-
-  it("keeps the sources the output rests on in sight when it folds the rest", () => {
-    const s = build(sampleRun());
-    const shown = new Set(node(s, "source").map((n) => n.url));
-    for (const f of node(s, "figure")) if (f.urls[0]) expect(shown.has(f.urls[0]), f.label).toBe(true);
-  });
 });
 
 describe("the layout", () => {
@@ -271,6 +345,8 @@ describe("the layout", () => {
       new Map([
         ["turn:2", true],
         ["fold:2", true],
+        ["sources:2", true],
+        ["sources:5", true],
         ["turn:4", true],
       ] as const),
     ]) {

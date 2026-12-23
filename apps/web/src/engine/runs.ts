@@ -12,8 +12,8 @@ import {
 } from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
 import { api } from "./api.ts";
-import { appendLive, goLive, goReplay, load } from "./player.ts";
-import { addRun, type BridgeInfo, get, preferredAgentView, set, setView } from "./store.ts";
+import { appendLive, goLive, leaveLive, load } from "./player.ts";
+import { type AgentView, addRun, type BridgeInfo, get, preferredAgentView, set, setView } from "./store.ts";
 
 const local = new Map<string, () => AgentEvent[]>([
   ["new", () => []],
@@ -31,7 +31,7 @@ export function initRuns(): void {
   started = true;
   addRun({ value: "sample", label: "Sample · oil & gas (Oct 14)" }, true);
   addRun({ value: "synthetic", label: "Stress test · 10 turns, 1.3k events" });
-  load(local.get("sample")?.() ?? [], { at: "end" });
+  load(local.get("sample")?.() ?? []);
   void connectBridge();
 }
 
@@ -41,14 +41,14 @@ export async function selectRun(value: string): Promise<void> {
     if (s) attach(s.id);
     return;
   }
-  goReplay();
+  leaveLive();
   set({ runId: value });
   const fromMemory = local.get(value);
-  if (fromMemory) return load(fromMemory(), { at: "end" });
+  if (fromMemory) return load(fromMemory());
   if (value.startsWith("rec:")) {
     const r = await fetch(`/api/recordings/${encodeURIComponent(value.slice(4))}`);
     if (!r.ok) return set({ notice: `Could not load that recording (${r.status}).` });
-    load(parseJsonl(await r.text()), { at: "end" });
+    load(parseJsonl(await r.text()));
   }
 }
 
@@ -80,8 +80,8 @@ export async function openFile(f: File): Promise<void> {
   const key = `file:${f.name}`;
   local.set(key, () => structuredClone(list));
   addRun({ value: key, label: f.name }, true);
-  goReplay();
-  load(structuredClone(list), { at: "start", autoplay: true });
+  leaveLive();
+  load(structuredClone(list));
 }
 
 // ---------- bridge ----------
@@ -93,7 +93,7 @@ async function connectBridge(): Promise<void> {
     if (!r.ok) return;
     info = await r.json();
   } catch {
-    return; // static hosting: replay only
+    return; // static hosting: recordings only
   }
   set({ bridge: info });
   // with a bridge you can ask your own questions, so open on a blank chat unless you already picked a run
@@ -143,7 +143,7 @@ async function connectBridge(): Promise<void> {
 let stream: EventSource | null = null;
 
 /**
- * Shows a live session on the canvas, replaying what already happened, then following along. `watching` is a
+ * Shows a live session on the canvas, catching up on what already happened, then following along. `watching` is a
  * session started outside Argus: followed the same way, but with no session here to send messages to.
  */
 function attach(id: string, watching = false): void {
@@ -191,15 +191,22 @@ async function refreshRecordings(): Promise<void> {
 
 const isMain = (ev: AgentEvent) => !(ev as { parent_tool_use_id?: unknown }).parent_tool_use_id;
 
-/** Opens a session from the fleet: followed live if it is running somewhere, replayed if it is over. */
-export async function openFleetSession(s: SessionSummary): Promise<void> {
+/** Opens a session from the fleet: followed live if it is running somewhere, as it ended if it is over. */
+export async function openFleetSession(s: SessionSummary, view: AgentView = preferredAgentView()): Promise<void> {
   if (s.origin === "external") attach(s.id, true);
   else if (s.open) await reopen(s.id, "resume");
   else await openRecording(s.id);
-  setView(preferredAgentView());
+  setView(view);
+  set({ nav: null });
 }
 
-/** Opens a recorded session read-only, as a replay. */
+/** Turns the panel to a session's chat, picking the session up again if it had ended; the canvas stays where it is. */
+export async function talkTo(s: SessionSummary): Promise<void> {
+  await reopen(s.id, "resume");
+  set({ nav: false, sheetOpen: true });
+}
+
+/** Opens a recorded session read-only. */
 export async function openRecording(id: string): Promise<void> {
   const value = `rec:${id}.jsonl`;
   addRun({ value, label: id });

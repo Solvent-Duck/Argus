@@ -50,7 +50,7 @@ export function AgentBar() {
   const expanded = useApp((s) => s.expandedAgent);
   const bridge = useApp((s) => s.bridge);
   const [adding, setAdding] = useState(false);
-  const canEdit = mode !== "replay";
+  const canEdit = mode !== "recorded";
   const showBar = agents.length > 1 || canEdit;
   if (!showBar) return null;
 
@@ -198,7 +198,7 @@ function AgentCard({
   const [form, setForm] = useState<AgentProfile>(agent);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const readOnly = mode === "replay";
+  const readOnly = mode === "recorded";
   const providers = useProviders();
   /** an agent on another provider: its models are its own, and are known once it has started */
   const elsewhere = isElsewhere(form);

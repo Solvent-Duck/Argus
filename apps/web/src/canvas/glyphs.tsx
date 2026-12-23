@@ -59,9 +59,6 @@ export const GLYPH = {
   bell: '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3 8.5V5.5a3 3 0 0 1 6 0v3l1 1H2z"/><path d="M5 10.5h2" stroke-linecap="round"/></svg>',
   slash:
     '<svg class="glyph" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 1.5 4 10.5"/></svg>',
-  play: '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8v8.4L10 6z"/></svg>',
-  pause:
-    '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2.5" y="2" width="2.6" height="8" rx=".6"/><rect x="6.9" y="2" width="2.6" height="8" rx=".6"/></svg>',
   replay:
     '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 7a4.5 4.5 0 1 0 1.4-3.3"/><path d="M2.5 1.8v2.4h2.4"/></svg>',
   stop: '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2.5" y="2.5" width="7" height="7" rx="1.2"/></svg>',
@@ -85,7 +82,7 @@ export function Glyph({ name, className }: { name: GlyphName; className?: string
   );
 }
 
-/** CSS colour token for each kind, shared by the legend and timeline ticks. */
+/** CSS colour token for each kind, for the legend. */
 export const KIND_COLOR: Record<string, string> = {
   query: "--agent",
   source: "--ink",

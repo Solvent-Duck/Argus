@@ -1,9 +1,24 @@
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/**
+ * `LINEAR_API_KEY` from the repository's `.env`. Only that one: anything else in there would reach the agents, and an
+ * Anthropic key among it would change how their runs are paid for.
+ */
+export function keysFrom(file: string): { LINEAR_API_KEY?: string } {
+  try {
+    const { LINEAR_API_KEY } = parseEnv(readFileSync(file, "utf8"));
+    return LINEAR_API_KEY ? { LINEAR_API_KEY } : {};
+  } catch {
+    return {}; // there is no .env
+  }
+}
 
 export interface Config {
   port: number;
@@ -21,6 +36,8 @@ export interface Config {
   /** build a deliverable from the answer when a turn ends without one (distill.ts) */
   distillModel: string;
   distillOn: boolean;
+  /** finds things on the canvas and moves you to them (navigator.ts) */
+  navigatorModel: string;
   /** how many of a session's agents may work at once */
   maxBusy: number;
   /** use this Claude Code binary instead of the one bundled with the SDK */
@@ -45,6 +62,9 @@ export interface Config {
   presetsFile: string;
   /** the project's presets, which win over the user's by id (argus.presets.json in the working folder) */
   projectPresets: string;
+  /** reads tickets from Linear; empty leaves them out. Under --fake a recorded answer is read instead */
+  linearKey: string;
+  linearFile: string;
   /** the Argus plugin (brings the `setup` skill) */
   pluginDir: string;
   webDist: string;
@@ -56,6 +76,7 @@ const VALUE_FLAGS = new Set([
   "--host",
   "--stance-model",
   "--distill-model",
+  "--navigator-model",
   "--runs-dir",
   "--model",
   "--permission-mode",
@@ -108,6 +129,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     maxBusy: Math.max(1, Number(opt("--max-busy", env.ARGUS_MAX_BUSY || "4")) || 4),
     stanceOn: !fake && !flag("--no-stance") && !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
     distillModel: opt("--distill-model", env.ARGUS_DISTILL_MODEL || "claude-haiku-5-5"),
+    navigatorModel: opt("--navigator-model", env.ARGUS_NAVIGATOR_MODEL || "claude-haiku-5-5"),
     // runs on the Agent SDK's Claude Code login, like the agents, so it needs no API key; never under --fake
     distillOn: !fake && !flag("--no-distill") && env.ARGUS_DISTILL !== "0",
     claudePath: env.ARGUS_CLAUDE_PATH ? resolve(env.ARGUS_CLAUDE_PATH) : undefined,
@@ -129,6 +151,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
       env.ARGUS_PRESETS || (fake ? join(runsDir, "presets.fake.json") : join(argusHome, "presets.json")),
     ),
     projectPresets: resolve(env.ARGUS_PROJECT_PRESETS || "argus.presets.json"),
+    linearKey: fake ? "" : env.LINEAR_API_KEY || "",
+    linearFile: fake ? join(runsDir, "linear.json") : "",
     pluginDir: join(REPO_ROOT, "packages/bridge/plugin"),
     webDist: join(REPO_ROOT, "apps/web/dist"),
     firstPrompt,

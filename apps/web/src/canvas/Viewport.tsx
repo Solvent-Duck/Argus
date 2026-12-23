@@ -1,15 +1,15 @@
-import type { Bounds, Scene, TeamScene } from "@argus/core";
+import { type Bounds, type Scene, type TeamScene, teamId } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../chat/agents.ts";
 import { revealControl } from "../chat/reveal.ts";
+import { goTo, sourceClick } from "../engine/goto.ts";
 import { useSessionLinks } from "../engine/links.ts";
-import { play, selectAgent, setFrame, viewScene, viewSelected, workspace } from "../engine/player.ts";
+import { selectAgent, setFrame, viewScene, viewSelected, workspace } from "../engine/player.ts";
 import { openSession } from "../engine/runs.ts";
-import { get, set, setFollow, setHighlight, useApp } from "../engine/store.ts";
+import { followAgent as followOnTeam, get, set, setFollow, setHighlight, useApp } from "../engine/store.ts";
 import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
 import { CameraController, isTyping } from "./camera.ts";
-import { Glyph } from "./glyphs.tsx";
 import { Legend } from "./Legend.tsx";
 import { SceneView } from "./SceneView.tsx";
 
@@ -18,9 +18,9 @@ import { SceneView } from "./SceneView.tsx";
  * on the team canvas. The whole run is a button away.
  */
 function framed(s: Scene): Bounds {
-  const { focus, followAgent } = get();
+  const { focus, followAgent: followed } = get();
   if (!focus) return s.now;
-  const t = followAgent ? (s as Partial<TeamScene>).territories?.find((x) => x.agent === followAgent) : undefined;
+  const t = followed ? (s as Partial<TeamScene>).territories?.find((x) => x.agent === followed) : undefined;
   return t ? t.focus : s.focus;
 }
 
@@ -32,8 +32,8 @@ const TILE = 400;
 /** Level of detail by zoom: full cards, labelled blocks below 50%, coloured pills below 20%. */
 export const lodFor = (k: number): "full" | "block" | "pill" => (k < 0.2 ? "pill" : k < 0.5 ? "block" : "full");
 
-/** Cards that are words to read or something to press, with nothing more behind them to inspect. */
-const WORDS = new Set(["colhead", "territory", "commons", "goal", "answer", "changes", "next", "fold"]);
+/** Cards that do something of their own when pressed, or head a column; every other card shows itself in full. */
+const WORDS = new Set(["colhead", "territory", "commons", "fold"]);
 
 const quantise = (b: Bounds): Bounds => ({
   x0: Math.floor(b.x0 / TILE) * TILE,
@@ -50,9 +50,7 @@ export function Viewport() {
   const animate = useApp((s) => s.animate);
   const follow = useApp((s) => s.follow);
   const focus = useApp((s) => s.focus);
-  const playing = useApp((s) => s.playing);
   const mode = useApp((s) => s.mode);
-  const total = useApp((s) => s.total);
   const vpRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const camRef = useRef<CameraController | null>(null);
@@ -117,6 +115,20 @@ export function Viewport() {
     const t = setTimeout(() => camRef.current?.fit(target, animate ? 650 : 0, FOLLOW), animate ? 80 : 0);
     return () => clearTimeout(t);
   }, [scene, follow, focus, followAgent, animate]);
+
+  // bring a card that was gone to into the part of the canvas the inspector leaves clear
+  const reveal = useApp((s) => s.reveal);
+  useEffect(() => {
+    const cam = camRef.current;
+    if (!reveal || !cam) return;
+    const id = get().view === "team" ? teamId(get().agent, reveal.id) : reveal.id;
+    const n = viewScene().byId.get(id);
+    if (!n) return;
+    const { width, height } = cam.size;
+    const k = Math.max(cam.cam.k, 0.75);
+    const clear = width > 700 ? width - 400 : width;
+    cam.animateTo({ k, x: clear / 2 - (n.x + n.w / 2) * k, y: height * 0.4 - (n.y + Math.min(n.h, 200) / 2) * k }, 450);
+  }, [reveal]);
 
   const followNow = useCallback(() => {
     setFollow(false);
@@ -192,9 +204,30 @@ export function Viewport() {
     const n = nodeAt(e.target);
     // a folded stretch opens, and an open one folds; a session it started, or that started it, opens in its place
     const key = (e.target as HTMLElement).closest?.<HTMLElement>("[data-toggle]")?.dataset;
-    if (key?.toggle) return setFrame(key.toggle, key.open !== "true");
+    if (key?.toggle) {
+      setFrame(key.toggle, key.open !== "true");
+      // closed from the end of a long list, its card is somewhere above: go back to it
+      const card = viewScene().byId.get(key.toggle);
+      if (cam && card && key.open === "true" && !get().follow) {
+        const top = card.y * cam.cam.k + cam.cam.y;
+        if (top < 0) cam.animateTo({ ...cam.cam, y: cam.cam.y - top + 80 }, 250);
+      }
+      return;
+    }
     const session = (e.target as HTMLElement).closest?.<HTMLElement>("[data-session]")?.dataset.session;
     if (session) return void openSession(session);
+    const link = (e.target as HTMLElement).closest?.<HTMLAnchorElement>("a[href]");
+    if (link) return sourceClick(e, link.getAttribute("href") ?? "");
+    // the panel over the canvas has its own controls: a click there is not one beside every card
+    if ((e.target as HTMLElement).closest?.(".inspector")) return;
+    if (n?.type === "territory") return followOnTeam(n.agent);
+    if (n?.type === "commons") {
+      // the source, in the work of the first agent that read it
+      const owner = n.owners[0] ?? get().agent;
+      set({ agent: owner });
+      const s = workspace.peek(owner).state.srcByUrl.get(n.url);
+      return void (s && goTo(s.id));
+    }
     const selectable = n && !WORDS.has(n.type);
     // on the team canvas a card belongs to an agent: select it in that agent's own terms, and address that agent
     if (n?.agent) set({ agent: n.agent, selected: selectable ? (n.ref ?? n.id) : null });
@@ -206,7 +239,6 @@ export function Viewport() {
     if (nodeAt(e.target)) zoomToSelection();
   };
 
-  const showCta = !playing && mode !== "live" && total > 0 && vt >= total;
   // every agent's open requests, not just the one on the canvas
   const waiting =
     mode === "live"
@@ -271,12 +303,6 @@ export function Viewport() {
             Review
           </button>
         </div>
-      )}
-      {showCta && (
-        <button id="playcta" type="button" onClick={play}>
-          <Glyph name="replay" />
-          <span>Replay this run</span>
-        </button>
       )}
     </section>
   );

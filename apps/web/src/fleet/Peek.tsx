@@ -7,15 +7,19 @@ import {
   type FleetSession,
   freshDigest,
   parseJsonl,
+  repoKey,
   type SessionDigest,
   type SessionSummary,
+  statusLine,
   upgradeEvent,
 } from "@argus/core";
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/markdown.tsx";
 import { api } from "../engine/api.ts";
-import { set } from "../engine/store.ts";
-import { openTile, startedBy, statusLine } from "./Tile.tsx";
+import { openAt } from "../engine/goto.ts";
+import { talkTo } from "../engine/runs.ts";
+import { lookInto, openRepo, set } from "../engine/store.ts";
+import { openTile, startedBy } from "./Tile.tsx";
 
 /** Follows a session's events into a digest: live where the bridge has it, from its recording where it is over. */
 function useDigest(s: SessionSummary): SessionDigest | null {
@@ -90,7 +94,7 @@ export function Peek({
     body.current?.scrollTo(0, 0);
   }, [s.id]);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && set({ peek: null });
+    const key = (e: KeyboardEvent) => e.key === "Escape" && lookInto(null);
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
@@ -105,9 +109,8 @@ export function Peek({
   };
   const working = f.attention !== "idle";
   const planned = d?.plan.filter((p) => p.status === "completed").length ?? 0;
+  const key = repoKey(s);
   const facts = [
-    s.repository || s.repo,
-    s.branch,
     s.host && `on ${s.host}`,
     `${s.turns} turn${s.turns === 1 ? "" : "s"}`,
     s.costUsd > 0 && `$${s.costUsd.toFixed(2)}`,
@@ -117,7 +120,7 @@ export function Peek({
     <aside className="fleet-peek" aria-label={`Session: ${s.title}`}>
       <header>
         <span className={`fleet-by${s.origin === "external" ? " external" : ""}`}>{startedBy(s)}</span>
-        <button type="button" className="peek-close" aria-label="Close" onClick={() => set({ peek: null })}>
+        <button type="button" className="peek-close" aria-label="Close" onClick={() => lookInto(null)}>
           ×
         </button>
         <h2>{s.title}</h2>
@@ -125,7 +128,32 @@ export function Peek({
           <span className="fleet-dot" aria-hidden="true" />
           {statusLine(f, now)}
         </p>
-        <p className="peek-facts">{facts.join(" · ")}</p>
+        <p className="peek-facts">
+          {key && (
+            <>
+              <button type="button" className="linkbtn" onClick={() => openRepo(key)}>
+                {s.repository || s.repo}
+              </button>
+              {" · "}
+            </>
+          )}
+          {key && s.branch && (
+            <>
+              <button
+                type="button"
+                className="linkbtn"
+                onClick={() => {
+                  const { branch } = s;
+                  if (branch) lookInto({ repo: key, branch });
+                }}
+              >
+                {s.branch}
+              </button>
+              {" · "}
+            </>
+          )}
+          {facts.join(" · ")}
+        </p>
       </header>
       <div className="peek-body" ref={body}>
         {!d ? (
@@ -140,7 +168,9 @@ export function Peek({
                   <p>It is waiting for an answer.</p>
                 )}
                 <p className="muted">
-                  {s.origin === "external" ? "Answer it where the session runs." : "Open the session to answer."}
+                  {s.origin === "external"
+                    ? "Answer it where the session runs."
+                    : "Talk to it, or open the session, to answer."}
                 </p>
               </section>
             )}
@@ -177,7 +207,15 @@ export function Peek({
                     return (
                       <li key={x.id} className={status} aria-label={`${x.label}, ${status}`}>
                         <span aria-hidden="true">{MARK[status]}</span>
-                        <span className="peek-step">{x.label}</span>
+                        <button
+                          type="button"
+                          className="peek-step"
+                          title="Go to this step on its canvas"
+                          disabled={busy}
+                          onClick={() => void act(() => openAt(s, { step: x.id }), "open")}
+                        >
+                          {x.label}
+                        </button>
                       </li>
                     );
                   })}
@@ -198,7 +236,7 @@ export function Peek({
                   {parent && (
                     <li>
                       <span className="muted">Started by</span>
-                      <button type="button" className="linkbtn" onClick={() => set({ peek: parent.id })}>
+                      <button type="button" className="linkbtn" onClick={() => lookInto({ session: parent.id })}>
                         {parent.title}
                       </button>
                     </li>
@@ -206,7 +244,7 @@ export function Peek({
                   {f.children.map((c) => (
                     <li key={c.session.id}>
                       <span className="muted">Started</span>
-                      <button type="button" className="linkbtn" onClick={() => set({ peek: c.session.id })}>
+                      <button type="button" className="linkbtn" onClick={() => lookInto({ session: c.session.id })}>
                         {c.session.title}
                       </button>
                     </li>
@@ -226,6 +264,17 @@ export function Peek({
         >
           {f.attention === "input" && s.origin !== "external" ? "Open to answer" : "Open canvas"}
         </button>
+        {s.origin !== "external" && (s.open || s.resumable) && (
+          <button
+            type="button"
+            className="chipbtn"
+            disabled={busy}
+            title="Its chat, beside the fleet"
+            onClick={() => void act(() => talkTo(s), "talk to")}
+          >
+            Talk to it
+          </button>
+        )}
         {s.open && working && (
           <button
             type="button"

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   type AgentEvent,
   type ArgusHeader,
+  commitOf,
   DEFAULT_AGENT,
   isPlaceholderTurn,
   parseJsonl,
@@ -14,8 +15,10 @@ import {
   repositoryOf,
   type SessionStatus,
   type SessionSummary,
+  type SessionTrail,
   saidIn,
   toolVerb,
+  trailOf,
 } from "@argus/core";
 import { rosterOf } from "./workspace.ts";
 
@@ -64,6 +67,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
   const repository = header?.repository ?? (header?.repo && !header.host ? repositoryAt(header.repo) : "");
   let status: SessionStatus | undefined;
   let verb = "";
+  const commits: string[] = [];
   for (const e of events) {
     if (e.type === "argus" && e.subtype === "meta") {
       if (typeof e.title === "string") title = e.title;
@@ -74,7 +78,15 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     if (e.type === "assistant") {
       const content = (e.message as { content?: unknown } | undefined)?.content;
       for (const b of Array.isArray(content) ? content : [])
-        if (b?.type === "tool_use" && typeof b.name === "string") verb = toolVerb(b.name, b.input ?? {});
+        if (b?.type === "tool_use" && typeof b.name === "string") {
+          verb = toolVerb(b.name, b.input ?? {});
+          // by title: one that failed matches nothing in the repository's history
+          const command = b.name === "Bash" ? b.input?.command : undefined;
+          const made =
+            typeof command === "string" &&
+            commitOf({ status: "done", label: "", extra: { type: "command", command: command } });
+          if (made && !commits.includes(made)) commits.push(made);
+        }
     }
     if (e.type === "argus" && e.subtype === "resumed" && e.fork) {
       forkedFrom = String(e.from);
@@ -121,7 +133,20 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     ...(status ? { status } : {}),
     // whether a session run here is working is for the manager to say; one that is watched says so itself
     ...(verb && (!watched || status === "running") ? { verb } : {}),
+    ...(commits.length ? { commits: commits.slice(-100) } : {}),
   };
+}
+
+const trails = new Map<string, { key: string; trail: SessionTrail }>();
+/** What a session read, did and committed, from its recording; read again only when that has grown. */
+export function readTrail(file: string): SessionTrail {
+  const st = statSync(file);
+  const key = `${st.size}:${st.mtimeMs}`;
+  const known = trails.get(file);
+  if (known?.key === key) return known.trail;
+  const trail = trailOf(parseJsonl(readFileSync(file, "utf8")));
+  trails.set(file, { key, trail });
+  return trail;
 }
 
 /**

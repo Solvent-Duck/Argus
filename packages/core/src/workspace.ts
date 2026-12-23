@@ -68,10 +68,6 @@ export class WorkspaceTimeline {
     return r;
   }
 
-  get atEnd(): boolean {
-    return this.vt >= this.total;
-  }
-
   /** The roster as of the current time. Agents seen in events but missing from it get a plain profile. */
   get roster(): AgentProfile[] {
     const known = new Set(this.rosterAt.map((a) => a.id));
@@ -139,16 +135,13 @@ export class WorkspaceTimeline {
     return true;
   }
 
+  /** Moves every agent forward to `t`. */
   seek(t: number): boolean {
     const before = this.rev;
-    this.vt = Math.max(0, Math.min(this.total, t));
+    this.vt = Math.max(this.vt, Math.min(this.total, t));
     for (const tl of this.agents.values()) tl.seek(this.vt);
     this.refresh();
     return this.rev !== before;
-  }
-
-  advance(dt: number): boolean {
-    return this.seek(this.vt + dt);
   }
 
   /** Every agent's chat, merged in time order: one shared thread. Turns taken to answer a consult nest under it. */

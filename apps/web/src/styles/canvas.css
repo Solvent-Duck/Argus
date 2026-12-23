@@ -403,8 +403,11 @@
 }
 .fold .fold-btn > * {
   max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.fold.open .fold-btn {
+.fold.open .fold-btn:not(:has(.sub)) {
   padding-block: 0;
   font-size: 13px;
   color: var(--muted);

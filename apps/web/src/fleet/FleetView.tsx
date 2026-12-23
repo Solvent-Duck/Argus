@@ -1,18 +1,26 @@
 // The Fleet: every session at once, whoever started it (Argus, or an agent in a terminal reporting through its
-// hooks). Two ways to look at it: a canvas, where groups are frames and a session that another started hangs under
-// it, so a swarm reads as a tree; and a board, the same groups as lists. Either groups by repository and branch, or
-// by the task sessions name. It is drawn from the bridge's session summaries, so it costs the same whether a
+// hooks). It opens on a canvas of every repository as its git tree, with the sessions at the end of their branches; by
+// task, the canvas shows each swarm as a tree instead. A board has the same groups as lists. It is drawn from the bridge's session summaries, so it costs the same whether a
 // session has ten events or ten thousand; a session's events load when its tile is opened.
 
-import type { Fleet, FleetGrouping, FleetSession, SessionSummary } from "@argus/core";
-import { useMemo, useState } from "react";
+import {
+  addresses,
+  type Fleet,
+  type FleetGrouping,
+  type FleetSession,
+  repoGroups,
+  type SessionSummary,
+} from "@argus/core";
+import { useEffect, useMemo, useState } from "react";
 import { ThemeButton } from "../canvas/CanvasControls.tsx";
 import { api } from "../engine/api.ts";
-import { set, setView, useApp } from "../engine/store.ts";
+import { openRepo, set, setView, useApp } from "../engine/store.ts";
 import { FleetCanvas } from "./FleetCanvas.tsx";
+import { LookPanel } from "./LookPanel.tsx";
 import { Peek } from "./Peek.tsx";
+import { RepoCanvas } from "./RepoCanvas.tsx";
 import { BranchGlyph, Tile } from "./Tile.tsx";
-import { useFleet } from "./useFleet.ts";
+import { useFleet, useHistories, useTickets } from "./useFleet.ts";
 
 type Look = "canvas" | "board";
 const stored = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
@@ -51,6 +59,28 @@ export function FleetView() {
   const { list, now, fleet } = useFleet(grouping);
   const peek = useApp((s) => s.peek);
   const own = useApp((s) => s.session?.id);
+  const at = useApp((s) => s.look);
+  const alone = useApp((s) => s.repo);
+  const groups = useMemo(() => repoGroups(fleet), [fleet]);
+  const paths = useMemo(() => addresses(groups), [groups]);
+  // what the navigator goes to is drawn by repository, on the canvas
+  const going = useApp((s) => s.going.length > 0);
+  useEffect(() => {
+    if (!going) return;
+    setLook("canvas");
+    setGrouping("repo");
+  }, [going]);
+  const histories = useHistories(groups, now);
+  const repo = look === "canvas" && grouping === "repo" && alone ? groups.find((g) => g.key === alone) : undefined;
+  const tickets = useTickets(repo?.path, now);
+  // the header counts what the canvas shows
+  const seen = repo
+    ? {
+        total: repo.sessions.length,
+        input: repo.sessions.filter((f) => f.attention === "input").length,
+        active: repo.sessions.filter((f) => f.attention === "active").length,
+      }
+    : fleet;
   const looked = useMemo(() => find(fleet, peek), [fleet, peek]);
   // sessions that finished in the background keep their agents running until they are ended
   const idle = (list ?? []).filter((s) => s.open && s.status === "idle" && s.id !== own);
@@ -69,7 +99,7 @@ export function FleetView() {
       <section
         id="fleet"
         data-look={look}
-        data-peek={looked ? "" : undefined}
+        data-peek={looked || at ? "" : undefined}
         aria-label="Fleet: every session at once"
       >
         <div className="board-top">
@@ -77,11 +107,21 @@ export function FleetView() {
             <button className="chipbtn home-btn" type="button" onClick={() => setView("board")}>
               <span aria-hidden="true">←</span> Board
             </button>
+            {repo && (
+              <nav className="fleet-crumbs" aria-label="Where you are">
+                <button className="linkbtn" type="button" onClick={() => openRepo(null)}>
+                  All repositories
+                </button>
+                <span aria-hidden="true">/</span>
+                <strong>{repo.name}</strong>
+              </nav>
+            )}
+            {tickets?.note && <span className="tickets-note">{tickets.note}</span>}
             <p className="board-summary" aria-live="polite">
-              <strong>{fleet.total === 1 ? "1 session" : `${fleet.total} sessions`}</strong>
-              {fleet.input > 0 && <span className="board-count waiting">{fleet.input} waiting</span>}
-              {fleet.active > 0 && <span className="board-count">{fleet.active} working</span>}
-              {fleet.total > 0 && !fleet.input && !fleet.active && <span className="board-count">all quiet</span>}
+              <strong>{seen.total === 1 ? "1 session" : `${seen.total} sessions`}</strong>
+              {seen.input > 0 && <span className="board-count waiting">{seen.input} waiting</span>}
+              {seen.active > 0 && <span className="board-count">{seen.active} working</span>}
+              {seen.total > 0 && !seen.input && !seen.active && <span className="board-count">all quiet</span>}
             </p>
           </div>
           <div className="glance-actions">
@@ -125,7 +165,7 @@ export function FleetView() {
                 type="button"
                 aria-pressed={look === "canvas"}
                 onClick={() => pick("argus.fleet.look", "canvas", setLook)}
-                title="Every session on one canvas, each swarm as a tree"
+                title="Every session on one canvas"
               >
                 Canvas
               </button>
@@ -155,6 +195,15 @@ export function FleetView() {
             <pre>npm run hooks -- install claude</pre>
             <p>Sessions that ended more than 12 hours ago are in Sessions, in the chat panel.</p>
           </div>
+        ) : look === "canvas" && grouping === "repo" ? (
+          <RepoCanvas
+            groups={repo ? [repo] : groups}
+            histories={histories}
+            at={paths}
+            alone={!!repo}
+            tickets={tickets}
+            now={now}
+          />
         ) : look === "canvas" ? (
           <FleetCanvas fleet={fleet} now={now} />
         ) : (
@@ -184,6 +233,7 @@ export function FleetView() {
           ))
         )}
       </section>
+      {at && <LookPanel at={at} groups={groups} histories={histories} tickets={tickets} now={now} />}
       {looked && <Peek f={looked.f} parent={looked.parent} now={now} />}
     </>
   );

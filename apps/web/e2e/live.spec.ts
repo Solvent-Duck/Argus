@@ -13,7 +13,7 @@ test("a live session asks a question, takes the answer, then a follow-up", async
   await page.getByLabel("Question").fill("What is the 2027 Brent forecast?");
   await page.getByRole("button", { name: "Ask" }).click();
 
-  await expect(page.locator(".live.on")).toBeVisible();
+  await expect(page.locator("#runsel")).toHaveValue("live");
   await expect(page.locator(".msg-user").first()).toHaveText("What is the 2027 Brent forecast?");
 
   // the recorded AskUserQuestion comes back to the UI as a question card

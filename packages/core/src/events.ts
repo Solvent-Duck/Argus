@@ -394,6 +394,8 @@ export interface SessionSummary {
   host?: string;
   /** what it was last doing ("Running npm test"), while it works */
   verb?: string;
+  /** the titles of the commits it made, oldest first */
+  commits?: string[];
 }
 
 /** The agent single-agent recordings belong to. */

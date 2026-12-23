@@ -51,7 +51,7 @@ describe("WorkspaceTimeline", () => {
     ]);
   });
 
-  it("scrubs every agent together", () => {
+  it("moves every agent together", () => {
     const ws = new WorkspaceTimeline();
     ws.load([roster, turn("lead", 10, "a"), turn("analyst", 30, "b"), say("analyst", 40, "c")]);
     ws.seek(20);

@@ -37,6 +37,13 @@ test("rename, resume where it left off, fork, and delete a session", async ({ pa
   await expect(renamed.locator(".session-tags")).toHaveText("oileia");
   await expect(renamed.locator(".session-live")).toHaveText("open here");
 
+  // its recording downloads as a file
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    renamed.getByRole("link", { name: "Download" }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe(`${id}.jsonl`);
+
   // end it, then resume it: the thread comes back and the next message is its second turn
   await page.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "New chat" }).click();
@@ -74,7 +81,7 @@ test("zooming out drops card text to labels, then to coloured blocks", async ({ 
   const zoomOut = page.getByRole("button", { name: "Zoom out" });
   const zoomIn = page.getByRole("button", { name: "Zoom in" });
   // the run is framed once it has loaded, which can come after the zoom is read: zoom in until it stays
-  const count = page.locator(".query .sub").first();
+  const count = page.locator(".fold .sub").first();
   await expect(count).toBeAttached();
   await expect(async () => {
     if ((await vp.getAttribute("data-lod")) !== "full") await zoomIn.click();

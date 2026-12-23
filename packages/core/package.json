@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Stream-event adapter, layout, scene graph, replay timeline and camera math for the Argus canvas. No DOM.",
+  "description": "Stream-event adapter, layout, scene graph, timeline and camera math for the Argus canvas. No DOM.",
   "exports": {
     ".": "./src/index.ts"
   },

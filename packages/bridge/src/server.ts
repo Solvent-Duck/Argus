@@ -23,6 +23,8 @@
 //   PUT/DELETE /api/sessions/:id/agents/:a   edit or remove an agent; POST …/:a/save saves it to the library
 //   GET/POST /api/agents, PUT/DELETE /api/agents/:id             the agent library
 //   GET  /api/providers                                          who an agent can run as (Claude, and ACP agents)
+//   GET  /api/canvas?at=&find=&page=                            the canvas as text
+//   POST /api/navigator                      {text, view, fresh?}         ask the navigator; its answer as JSON lines
 //   GET  /*                                                      the built web app
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -32,11 +34,16 @@ import { homedir } from "node:os";
 import { extname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, AgentProfile } from "@argus/core";
+import { z } from "zod";
 import { AttachmentStore } from "./attachments.ts";
 import type { Config } from "./config.ts";
 import { ControlResponseSchema } from "./control/schema.ts";
+import { readCommit, readHistory } from "./git.ts";
+import { Linear } from "./linear.ts";
+import { Navigator, readCanvas, sdkBrain, ticketsOf, type WorldSource, wordBrain } from "./navigator.ts";
 import { AGENT_ID, fieldsOf, ProfileFields } from "./runtime/library.ts";
 import type { SessionManager, SessionSettings } from "./runtime/manager.ts";
+import { readTrail } from "./runtime/sessions.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -104,6 +111,10 @@ export function embedAttachments(jsonl: string, store: AttachmentStore): string 
 const stripUndefined = <T extends object>(o: T): Partial<T> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
+/** What the page says it shows: addresses. */
+const Address = z.string().max(2000);
+const CanvasViewSchema = z.object({ at: Address, looked: Address.optional(), seen: z.array(Address).max(500) });
+
 export interface Bridge {
   server: Server;
   token: string;
@@ -111,6 +122,17 @@ export interface Bridge {
 
 export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
   const attachments = new AttachmentStore(join(cfg.runsDir, "uploads"));
+  const linear = new Linear(cfg.linearKey, cfg.linearFile);
+  const world: WorldSource = {
+    list: () => sessions.list(),
+    live: (id) => (sessions.get(id) ?? sessions.inbox.get(id))?.events,
+    runsDir: cfg.runsDir,
+    linear,
+  };
+  const navigator = new Navigator(
+    cfg.runtime === "fake" ? wordBrain : sdkBrain(cfg.navigatorModel, cfg.claudePath),
+    () => readCanvas(world),
+  );
   const token = randomBytes(24).toString("base64url");
   const tokenBuf = Buffer.from(token);
   const lifecycleClients = new Set<ServerResponse>();
@@ -313,6 +335,57 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
       }
       if (req.method === "GET" && path === "/api/providers") return json(res, 200, sessions.providers.list());
       if (req.method === "GET" && path === "/api/sessions") return json(res, 200, sessions.list());
+      if (req.method === "GET" && (path === "/api/history" || path === "/api/commit")) {
+        // only repositories a session on this machine worked in: the page cannot point git at any other folder
+        const repo = url.searchParams.get("repo") ?? "";
+        if (!sessions.list().some((s) => s.repo === repo && !s.host)) throw new HttpError(404, "No such repository.");
+        const found =
+          path === "/api/history" ? await readHistory(repo) : await readCommit(repo, url.searchParams.get("sha") ?? "");
+        if (!found) throw new HttpError(404, "Git has nothing to show for that.");
+        return json(res, 200, found);
+      }
+      if (req.method === "GET" && path === "/api/tickets") {
+        const repo = url.searchParams.get("repo") ?? "";
+        const here = sessions.list().filter((s) => s.repo === repo && !s.host);
+        if (!here.length) throw new HttpError(404, "No such repository.");
+        return json(res, 200, await ticketsOf(linear, repo, here));
+      }
+      if (req.method === "GET" && path === "/api/canvas") {
+        // the canvas as text: `at` an address, or `find` words, `page` by page
+        const q = (name: string) => url.searchParams.get(name) ?? "";
+        const page = Number(q("page")) || 1;
+        const canvas = readCanvas(world);
+        return text(
+          res,
+          200,
+          q("find") ? await canvas.find(q("find"), q("at") || "all", page) : await canvas.look(q("at") || "all", page),
+        );
+      }
+      if (req.method === "POST" && path === "/api/navigator") {
+        checkWrite(req);
+        const body = await readJson(req);
+        const message = promptFrom(body, "text");
+        const view = CanvasViewSchema.safeParse(body.view);
+        if (!view.success) throw new HttpError(400, "Say what the canvas shows.");
+        const gone = new AbortController();
+        res.on("close", () => gone.abort());
+        res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-cache" });
+        const { looked, ...rest } = view.data;
+        await navigator.ask(
+          message,
+          { ...rest, ...(looked ? { looked } : {}) },
+          body.fresh === true,
+          (ev) => !gone.signal.aborted && res.write(`${JSON.stringify(ev)}\n`),
+          gone.signal,
+        );
+        return res.end();
+      }
+      if (req.method === "GET" && path === "/api/trail") {
+        const name = `${url.searchParams.get("id") ?? ""}.jsonl`;
+        const file = join(cfg.runsDir, name);
+        if (!safeRunName(name) || !existsSync(file)) throw new HttpError(404, "No such session.");
+        return json(res, 200, readTrail(file));
+      }
       if (req.method === "POST" && path === "/api/sessions") {
         checkWrite(req);
         const body = await readJson(req);

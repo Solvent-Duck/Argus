@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { repositoryOf } from "@argus/core";
 import { expect, test } from "@playwright/test";
@@ -49,7 +49,7 @@ test("a session started outside Argus appears on the fleet, updates live and ope
   await page.goto("/");
   await page.getByRole("button", { name: "Fleet" }).click();
   await page.getByRole("button", { name: "List" }).click();
-  const tile = page.locator(`.fleet-tile[data-session="claude-e2e-${stamp}"]`);
+  const tile = page.locator(`.fleet-tile[data-at="agent/claude-e2e-${stamp}"]`);
   await expect(tile).toBeVisible({ timeout: 10_000 });
   await expect(tile).toContainText(`Fix the cart total ${stamp}`);
   await expect(tile).toContainText("Claude Code");
@@ -106,8 +106,8 @@ test("sessions from different providers share one fleet, and their calls read th
 
   await page.goto("/#fleet");
   await page.getByRole("button", { name: "List" }).click();
-  const a = page.locator(`.fleet-tile[data-session="claude-mix-a-${stamp}"]`);
-  const b = page.locator(`.fleet-tile[data-session="codex-mix-b-${stamp}"]`);
+  const a = page.locator(`.fleet-tile[data-at="agent/claude-mix-a-${stamp}"]`);
+  const b = page.locator(`.fleet-tile[data-at="agent/codex-mix-b-${stamp}"]`);
   await expect(a).toContainText("Claude Code", { timeout: 10_000 });
   await expect(b).toContainText("Codex");
   await expect(b.locator(".fleet-status")).toHaveText("Edit cart.ts");
@@ -117,7 +117,7 @@ test("sessions from different providers share one fleet, and their calls read th
   // a session on another machine says which, and sits under the repository its own hook reported
   const far = hooks(`mix-c-${stamp}`, "claude", { host: "build-box", repo: `/srv/shop-${stamp}`, branch: "main" });
   far("UserPromptSubmit", { prompt: `Remote task ${stamp}` });
-  const c = page.locator(`.fleet-tile[data-session="claude-mix-c-${stamp}"]`);
+  const c = page.locator(`.fleet-tile[data-at="agent/claude-mix-c-${stamp}"]`);
   await expect(c).toContainText("build-box", { timeout: 10_000 });
   await expect(page.locator(".fleet-repo", { has: c }).locator(".fleet-path")).toHaveText(`/srv/shop-${stamp}`);
 
@@ -148,6 +148,7 @@ test("a second session starts while the first waits on you, and the first is reo
   // both are on the fleet, each waiting on an answer
   await page.getByRole("button", { name: /Board/ }).click();
   await page.getByRole("button", { name: "Fleet" }).click();
+  await page.getByRole("button", { name: "List" }).click();
   const first = page.locator(".fleet-tile", { hasText: `First forecast ${stamp}` });
   await expect(first).toHaveClass(/input/, { timeout: 10_000 });
   await expect(page.locator(".fleet-tile", { hasText: `Second forecast ${stamp}` })).toHaveClass(/input/);
@@ -187,9 +188,10 @@ test("a swarm draws as a tree on the canvas, under its task, and nests on the li
   const two = hooks(`two-${stamp}`, "claude", { task, parent });
   two("UserPromptSubmit", { prompt: `Worker two ${stamp}` });
 
-  // the canvas is how the fleet opens
+  // the canvas is how the fleet opens; by task, a swarm is a tree
   await page.goto("/#fleet");
-  const tile = (id: string) => page.locator(`.fleet-tile[data-session="${id}"]`);
+  await page.getByRole("button", { name: "By task" }).click();
+  const tile = (id: string) => page.locator(`.fleet-tile[data-at="agent/${id}"]`);
   const top = tile(parent);
   const kids = [tile(`codex-one-${stamp}`), tile(`claude-two-${stamp}`)];
   await expect(top).toBeVisible({ timeout: 10_000 });
@@ -204,8 +206,7 @@ test("a swarm draws as a tree on the canvas, under its task, and nests on the li
   await expect(kids[0] as typeof top).toHaveClass(/input/);
   await expect(top).toContainText("started 2");
 
-  // by task: the swarm has a frame of its own, named for the task
-  await page.getByRole("button", { name: "By task" }).click();
+  // the swarm has a frame of its own, named for the task
   await expect(page.locator(".fleet-frame.level-0", { hasText: task })).toBeVisible();
 
   // the list shows the same tree, the children nested under the lead
@@ -253,4 +254,151 @@ test("a session started in Argus works in the folder you pick, and the fleet gro
   const tile = page.locator(".fleet-tile", { hasText: `In the repo ${stamp}` });
   await expect(tile).toContainText("Argus", { timeout: 10_000 });
   await expect(page.locator(".fleet-repo", { has: tile }).locator(".fleet-path")).toHaveText(SHOWN);
+});
+
+test("the fleet opens on each repository's git tree, and every part of it leads on", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `shop-${stamp}`;
+  const repo = resolve(process.env.PW_DIR || "test-results", name);
+  mkdirSync(repo, { recursive: true });
+  const id = ["-c", "user.name=Test", "-c", "user.email=t@example.com"];
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...id, ...args], { stdio: "ignore" });
+  const commit = (file: string, message: string) => {
+    writeFileSync(join(repo, file), `${message}\n`);
+    git("add", ".");
+    git("commit", "-m", message);
+  };
+  git("init", "-b", "main");
+  commit("a.ts", `Start ${stamp}`);
+  git("checkout", "-b", "cart-total");
+  commit("cart.ts", `Add totals ${stamp}`);
+  const hook = hooks(`tree-${stamp}`);
+  const say = (event: string, more: Record<string, unknown> = {}) => hook(event, { cwd: repo, ...more });
+  const command = `git commit -m "Add totals ${stamp}"`;
+  say("UserPromptSubmit", { prompt: `Total the cart ${stamp}` });
+  say("PreToolUse", { tool_name: "Bash", tool_input: { command }, tool_use_id: "c1" });
+  say("PostToolUse", { tool_name: "Bash", tool_input: { command }, tool_use_id: "c1", tool_response: {} });
+  say("PreToolUse", { tool_name: "Bash", tool_input: { command: "npm test" }, tool_use_id: "c2" });
+  say("PermissionRequest", { tool_name: "Bash", tool_input: { command: "npm test" } });
+
+  await page.goto("/#fleet");
+  const tree = page.locator(".repo", { has: page.getByRole("button", { name, exact: true }) });
+  const row = tree.locator(`[data-at="agent/claude-tree-${stamp}"]`);
+  await expect(row).toHaveClass(/input/, { timeout: 10_000 });
+
+  // the repository opens on its own, at an address Back leaves again
+  await tree.getByRole("button", { name, exact: true }).click();
+  await expect(page.locator(".repo")).toHaveCount(1);
+  await expect(page.locator(".board-summary")).toContainText("1 session");
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Where you are" })).toContainText(name);
+
+  // below the tree, a row says what the agent did: the commit opens into its steps, where it is
+  const agent = page.getByRole("region", { name: `Total the cart ${stamp}` });
+  await expect(agent.locator(".fleet-status")).toContainText("Waiting for someone");
+  await expect(agent.getByRole("button", { name: /Since then/ })).toContainText("1 step");
+  const made = agent.getByRole("button", { name: new RegExp(`Add totals ${stamp}`) }).first();
+  await made.click();
+  await expect(made).toHaveAttribute("aria-expanded", "true");
+  await expect(agent.locator(".row-item")).toHaveCount(1);
+  // a step inside goes to it on the agent's canvas, and Back comes back
+  await agent.locator(".row-item").click();
+  await expect(page.locator(".node.selected")).toContainText(`Add totals ${stamp}`);
+  await page.goBack();
+
+  // the branch says who is on it and what they committed
+  const panel = page.locator(".fleet-peek");
+  await tree.getByRole("button", { name: "cart-total" }).click();
+  await expect(panel.locator(".peek-facts")).toHaveText("Not merged into main");
+  await expect(panel).toContainText(`Total the cart ${stamp}`);
+  // its commit shows the diff, and who made it
+  await panel.getByRole("button", { name: `Add totals ${stamp}` }).click();
+  await panel.locator("summary", { hasText: "cart.ts" }).click();
+  await expect(panel.locator(".diff")).toContainText(`+Add totals ${stamp}`);
+  await panel.getByRole("button", { name: `Start ${stamp}` }).click();
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(`Start ${stamp}`);
+  await page.keyboard.press("Escape");
+
+  // a session is looked into; its repository and branch lead back
+  await row.click();
+  await expect(panel.locator(".peek-waiting")).toBeVisible();
+  await panel.getByRole("button", { name: "cart-total" }).click();
+  await panel.getByRole("button", { name: `Add totals ${stamp}` }).click();
+  // and the commit goes to the session that made it, at that commit
+  await panel.getByRole("button", { name: `Total the cart ${stamp}` }).click();
+  await expect(page.locator(".msg-user").first()).toContainText(`Total the cart ${stamp}`);
+  await expect(page.locator(".node.selected")).toContainText(`Add totals ${stamp}`);
+
+  await page.goBack();
+  await expect(page.locator(".repo")).toHaveCount(1);
+  await page.goBack();
+  await expect(page).toHaveURL(/#fleet$/);
+});
+
+test("a repository's tickets flow beside its agents, and one an agent is on goes to that agent", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  // a team of its own, so that no other test's branch is one of its tickets
+  const team = `T${stamp.slice(-6)}`.toUpperCase();
+  const issue = (n: number, title: string, type: string, blockers: number[] = []) => ({
+    identifier: `${team}-${n}`,
+    title,
+    url: `https://linear.app/x/issue/${team}-${n}`,
+    description: n === 3 ? "Refund to the **same card**." : "",
+    state: { name: { completed: "Done", started: "In Progress", unstarted: "Todo" }[type], type },
+    cycle: { number: 14, name: "Sprint 14", isActive: true },
+    inverseRelations: { nodes: blockers.map((b) => ({ type: "blocks", issue: { identifier: `${team}-${b}` } })) },
+  });
+  const nodes = [
+    issue(1, "Payment intents", "completed"),
+    issue(2, "Wallet buttons", "started", [1]),
+    issue(3, "Refunds", "unstarted", [2]),
+  ];
+  writeFileSync(
+    resolve(INBOX, "../linear.json"),
+    JSON.stringify({ data: { issues: { pageInfo: { hasNextPage: false }, nodes } } }),
+  );
+  const name = `store-${stamp}`;
+  const repo = resolve(process.env.PW_DIR || "test-results", name);
+  mkdirSync(repo, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+  git("init", "-b", `me/${team.toLowerCase()}-2-wallet`);
+  git("-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "Start");
+  const hook = hooks(`ticket-${stamp}`);
+  hook("UserPromptSubmit", { cwd: repo, prompt: `Build the wallet ${stamp}` });
+  hook("PreToolUse", { cwd: repo, tool_name: "Bash", tool_input: { command: "npm test" }, tool_use_id: "w1" });
+
+  await page.goto("/#fleet");
+  await page.getByRole("button", { name, exact: true }).click({ timeout: 10_000 });
+  const tickets = page.getByRole("region", { name: "Tickets" });
+  await expect(tickets.getByRole("heading")).toContainText("Sprint 14 in Linear, 1 of 3 done");
+  await expect(tickets.locator(".lines path")).toHaveCount(2);
+
+  // the one being worked on says what its agent is doing, and goes to it
+  const wallet = tickets.getByRole("button", { name: /^Wallet buttons/ });
+  await expect(wallet).toContainText("Running npm test");
+  await wallet.click();
+  const panel = page.locator(".fleet-peek");
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(`Build the wallet ${stamp}`);
+
+  await page.keyboard.press("Escape");
+
+  // one nobody is on opens itself, clear of the panel, and leads to the tickets around it
+  await tickets.getByRole("button", { name: /^Refunds/ }).click();
+  await expect(panel).toContainText("No agent is on it.");
+  await expect
+    .poll(async () => {
+      const [card, over] = [await tickets.locator(".ticket.selected").boundingBox(), await panel.boundingBox()];
+      return !!card && !!over && card.x + card.width <= over.x;
+    })
+    .toBe(true);
+  await expect(panel).toContainText("Refund to the same card.");
+  await expect(panel.getByRole("link", { name: "Open in Linear" })).toHaveAttribute("href", new RegExp(`${team}-3$`));
+  await panel.getByRole("button", { name: "Wallet buttons" }).click();
+  await expect(panel).toContainText(`Build the wallet ${stamp}`);
+  await expect(panel).toContainText("Payment intents");
+  // the agent's row leads back to its ticket
+  await page.keyboard.press("Escape");
+  const agent = page.getByRole("region", { name: `Build the wallet ${stamp}` });
+  await agent.getByRole("button", { name: `${team}-2`, exact: true }).click();
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("Wallet buttons");
 });

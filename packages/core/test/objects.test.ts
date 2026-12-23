@@ -312,9 +312,6 @@ describe("the sourcing fixture", () => {
     tl.seek(11_000);
     expect(messageIn(tl.state).status).toBe("needs-approval");
     expect(tl.state.controls.get("c1")?.status).toBe("pending");
-    tl.seek(20_000);
-    tl.seek(11_000);
-    expect(messageIn(tl.state).status).toBe("needs-approval");
     const refused = run(
       events.map((e) =>
         e.type === "user" && JSON.stringify(e).includes('"toolu_send"')

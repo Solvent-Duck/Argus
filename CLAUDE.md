@@ -14,6 +14,7 @@ Visualizer for Claude Code runs. Monorepo (npm workspaces): `packages/core` (pur
 - Relative imports use `.ts`/`.tsx` extensions. Node runs bridge and core TypeScript directly, so only erasable syntax: no `enum`, no constructor parameter properties, no `namespace`.
 - `@argus/core` must stay DOM-free and deterministic; add a test for any adapter or layout change (the sample run in `fixtures/runs` is the main fixture).
 - Renderers consume `Scene`, never `RunState`.
+- Everything drawn can be clicked: it opens in place, shows itself in full, or goes to the next thing (a ticket to the agent on it, a commit to the session that made it). Nothing on a canvas is a dead end; see "Everything is clickable" in docs/ROADMAP.md.
 - Camera motion goes through `CameraController`, not React state.
 - `docs/reference/narrative-canvas` is the original mockup, kept for reference. Do not edit it.
 - Biome formats and lints; run `npm run format` before committing.

@@ -1,7 +1,6 @@
 // The adapter: folds stream events into canvas state.
 // Pure bookkeeping, nothing here knows about pixels. `apply` mutates in place for speed;
-// the Timeline takes structured clones as checkpoints, so state must stay structured-cloneable
-// (plain objects, arrays and Maps only).
+// state stays plain objects, arrays and Maps.
 
 import { chooseView } from "./chooser.ts";
 import {
@@ -1374,7 +1373,7 @@ export function scopeChain(S: RunState, scope: string): string[] {
   return out;
 }
 
-/** A result small enough to keep in state, which is cloned for every checkpoint. */
+/** A result small enough to keep in state. */
 function keepResult(r: { text: string; structured: unknown; isError: boolean }) {
   let structured: unknown;
   try {

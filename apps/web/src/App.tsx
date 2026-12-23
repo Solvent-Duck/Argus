@@ -1,20 +1,21 @@
 import { useEffect, useState } from "react";
 import { BoardView } from "./board/BoardView.tsx";
-import { isTyping } from "./canvas/camera.ts";
 import { Viewport } from "./canvas/Viewport.tsx";
 import { loadDraft } from "./chat/agents.ts";
 import { ChatPanel } from "./chat/ChatPanel.tsx";
-import { markSeen, seek, togglePlay, workspace } from "./engine/player.ts";
+import { useNavigator } from "./chat/Panel.tsx";
+import { markSeen, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { set, useApp } from "./engine/store.ts";
 import { FleetView } from "./fleet/FleetView.tsx";
 import { GlanceView } from "./glance/GlanceView.tsx";
-import { Strip } from "./timeline/Strip.tsx";
+import { Navigator } from "./navigator/Navigator.tsx";
 import { TipLayer } from "./visuals/tip.tsx";
 
 export function App() {
   const theme = useApp((s) => s.theme);
   const view = useApp((s) => s.view);
+  const nav = useNavigator();
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -46,21 +47,7 @@ export function App() {
     else root.dataset.theme = theme;
   }, [theme]);
 
-  // playback shortcuts (video-editor convention: J/K/L)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "k" || e.key === "K") togglePlay();
-      else if (e.key === "j" || e.key === "J") seek(workspace.vt - 5000);
-      else if (e.key === "l" || e.key === "L") seek(workspace.vt + 5000);
-      else return;
-      e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  // drop a stream-json recording anywhere to replay it
+  // drop a stream-json recording anywhere to open it
   useEffect(() => {
     let depth = 0;
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
@@ -80,7 +67,7 @@ export function App() {
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      // a recording replays; anything else is attached to the next message
+      // a recording opens; anything else is attached to the next message
       const all = [...(e.dataTransfer?.files ?? [])];
       const run = all.find((f) => f.name.endsWith(".jsonl"));
       if (run) void openFile(run);
@@ -109,12 +96,12 @@ export function App() {
       ) : (
         <Viewport />
       )}
-      <Strip />
-      <ChatPanel />
+      <ChatPanel shown={!nav} />
+      <Navigator shown={nav} />
       <TipLayer />
       {dragging && (
         <div className="dropzone" aria-hidden="true">
-          Drop a <code>.jsonl</code> run to replay it, or files to attach
+          Drop a <code>.jsonl</code> run to open it, or files to attach
         </div>
       )}
     </div>

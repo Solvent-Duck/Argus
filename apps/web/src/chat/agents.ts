@@ -28,7 +28,7 @@ export function saveDraft(team: AgentProfile[]): void {
   }
 }
 
-export type RosterMode = "live" | "draft" | "replay";
+export type RosterMode = "live" | "draft" | "recorded";
 
 /**
  * The agents the chat panel shows. Live sessions show their roster; a recording with several agents shows its
@@ -42,7 +42,7 @@ export function useRoster(): { mode: RosterMode; agents: AgentProfile[]; session
   const bridge = useApp((s) => s.bridge);
   if (mode === "live" && session && session.status !== "closed")
     return { mode: "live", agents: workspace.roster, sessionId: session.id };
-  if (workspace.roster.length > 1 || !bridge) return { mode: "replay", agents: workspace.roster, sessionId: null };
+  if (workspace.roster.length > 1 || !bridge) return { mode: "recorded", agents: workspace.roster, sessionId: null };
   return { mode: "draft", agents: draft, sessionId: null };
 }
 

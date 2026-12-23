@@ -170,7 +170,7 @@ const NEXT_KIND: Record<NextKind, string> = {
 export function FoldCard({ n }: { n: Node<"fold"> }) {
   return (
     <button type="button" className="fold-btn" data-toggle={n.toggle} data-open={n.open} aria-expanded={n.open}>
-      <span className="lbl">
+      <span className="lbl" title={n.label}>
         <span aria-hidden="true">{n.open ? "▾" : "▸"}</span> {n.label}
       </span>
       {n.detail && <span className="sub">{n.detail}</span>}

@@ -119,7 +119,7 @@ function Rail({ sc, shownId }: { sc: StageScene; shownId: string | null }) {
 /** Shortest time a live step stays on screen, so quick steps can be read as they pass. */
 const MIN_STEP_MS = 1000;
 
-/** Follows the live step, but holds each one for at least MIN_STEP_MS while playing. Seeks and loads switch at once. */
+/** Follows the live step, but holds each one for at least MIN_STEP_MS while live. Loading a run switches at once. */
 function useDwell(id: string | null, animate: boolean): string | null {
   const [shown, setShown] = useState(id);
   const since = useRef(performance.now());
