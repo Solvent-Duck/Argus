@@ -87,7 +87,7 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [x] Parent links for children of Codex and Antigravity sessions, from the process tree (any provider). Checked with real sessions three deep: Claude Code started Codex, which started Claude Code, and each hung under the one that started it. A child of a sandboxed Codex session cannot report at all (no network, no writes to `~/.argus`). Not yet checked with Antigravity
 - [~] P5: other machines and cloud
   - [x] HTTP ingest: a token-protected listener (`--ingest-port`) and the hook's HTTP mode, with the machine, repository and branch on each line
-  - [x] Reports outlive an outage: the hook keeps what did not get through and sends it with the next report that does; the relay keeps lines on disk when given a folder (`ARGUS_RELAY_DATA`)
+  - [x] Reports outlive an outage: the hook keeps what did not get through and sends it with the next report that does; the relay keeps lines on disk when given a folder (`ARGUS_RELAY_DATA`), which the deployed one is: a Railway volume at `/data`, checked across a restart (2026-12-22)
   - [ ] Encryption for the bridge's own listener (today: the relay, which is behind HTTPS, or a tunnel)
   - [x] A relay the cloud can reach (`packages/relay`, deployed on Railway) that the bridge collects from; checked end to end from this machine
   - [x] Hooks a cloud sandbox can run: `npm run hooks -- install claude|cursor --project <folder>` writes a plain-JavaScript copy of the hook and the project's hook settings; checked as a sandbox would run it, through the relay
@@ -119,20 +119,24 @@ Every task gets a work product with a visual shape that fills in as the agent wo
 
 ## The canvas, top to bottom
 
-Argus answers two questions as fast as it can: what is every agent doing, and which one needs me. You start at every repository, go into one, then into an agent, and never leave the canvas.
+Argus answers two questions as fast as it can: what is every agent doing, and which one needs me. It is one place at four distances: every repository, one as its git tree, the agents in it, and one agent's trace and sources. Clicking or zooming in goes one level deeper into what is under the pointer; zooming out, Escape or the path goes back up to where you were. It is not literally one canvas, but it has to feel like one: a new view is a level in this or something at a level, never a separate page.
 
 **Everything is clickable.** Whatever is drawn does one of three things when clicked: it opens where it is, it shows itself in full, or it takes you to the next thing. A new kind of card is not done until its row here is true.
 
 | Click | You get |
 |---|---|
-| A repository | that repository alone, with every branch and commit |
-| A branch | its commits, the sessions on it, and where it merged |
+| A repository, anywhere in its outline | that repository alone, with its branches and commits; what merged long ago is folded into a line that opens |
+| The tree itself, or its count of agents | the agents in it, a row each |
+| A branch | the agents on it; with nobody on it, its commits and where it merged |
 | A commit | its message, files and diff, and from there the session that made it, at that commit |
-| A session | what it is doing and what it waits for, and from there its canvas |
+| "26 waiting" | the one that has waited longest, then the next |
+| A session | its canvas, with what it waits for. Whatever has a view of its own goes there, never to a card |
 | An agent's sources or a commit in its row | what it read, or the steps behind the commit, in place |
 | A step, in a row or a session's summary | that step on its canvas |
 | A pull request | its page, or the merge it became |
-| A ticket | the agent working on it; with none, the ticket itself: what it says, and what it waits for and blocks |
+| A ticket | the canvas of the agent working on it; with none, the ticket itself: what it says, and what it waits for and blocks |
+| A ticket being written | the ticket itself, as it is rewritten |
+| A file in a repository | its text, as it is rewritten, and the step of the agent that has it |
 | What set a turn off | the instructions in full, and the session they came from |
 | Sources, a commit box, a folded stretch | what is inside, in place |
 | A source | the page or file as the agent read it, and every action and claim that used it |
@@ -145,11 +149,18 @@ Argus answers two questions as fast as it can: what is every agent doing, and wh
 
 - [x] The run canvas follows the table
 - [x] **All repositories**: each one a thin outline around its git tree, left to right, with the sessions at the end of their branches; merged work in grey, what needs you in colour
-- [x] **One repository**: the same tree with every branch, commit and session
+- [x] **One repository**: the same tree with room for its commits, a row for each agent, and what merged long ago folded
 - [x] **Agents in the repository view** as rows of sources, commits, what came since and pull request, under the tree; each opens in place
 - [x] **Tickets** as a flow beside the agents, from Linear. Clicking one goes to the agent on it; its number opens the ticket
+- [x] **Files** agents write, and the documents they read, in their repository's outline and on no branch
+- [x] **Follow**: the canvas goes to each document and ticket as an agent turns to it, and shows it being rewritten beside the canvas. Moving about yourself stops it; "Follow" takes it up again
+- [ ] Text as it is typed for sessions in a terminal: their hooks report a call only when it is whole, so it is written out from there
 - [ ] Tickets from other trackers (GitHub Issues first)
 - [x] **Navigator**: a chat that finds what you mean and moves the canvas there, reading the canvas as text. It never acts; "Talk to it" on an agent turns the panel to that agent's chat
+- [x] **500 agents in 3 repositories** read at a glance: whoever waits is always drawn, then the busiest branches; the rest fold into a line that counts who is working. What an agent waits for is said where it is drawn
+- [x] Step through everyone who waits, the longest first ("N waiting", or N and P), see all each asks for, and answer those Argus runs, without leaving the fleet
+- [x] Answer a Claude Code session in a terminal from the fleet: whichever comes first, there or here
+- [ ] The same for Codex, whose permission hook may hold its own prompt back, and for sessions on other machines
 - [ ] Reach every card by keyboard, in reading order
 
 ## M1 · Canvas engine

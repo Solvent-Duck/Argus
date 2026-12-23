@@ -417,10 +417,16 @@ export function timeAgo(ms: number, now: number): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+/** The sessions that wait for someone, the one that has waited longest first. */
+export const whoWaits = (sessions: readonly FleetSession[]): FleetSession[] =>
+  sessions
+    .filter((f) => f.attention === "input")
+    .sort((a, b) => a.session.updated - b.session.updated || a.session.id.localeCompare(b.session.id));
+
 /** What the session is doing, in a line. */
 export function statusLine(f: FleetSession, now: number): string {
   const s = f.session;
-  if (f.attention === "input") return "Waiting for someone";
+  if (f.attention === "input") return s.asks || "Waiting for someone";
   if (f.attention === "active") return s.verb || "Working";
   if (s.status === "running") return `Quiet since ${timeAgo(s.updated, now)}`;
   return `${s.status === "closed" || !s.status ? "Ended" : "Finished its turn"} ${timeAgo(s.updated, now)}`;

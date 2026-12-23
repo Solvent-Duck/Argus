@@ -7,6 +7,7 @@ export * from "./degrade.ts";
 export * from "./deliverable.ts";
 export * from "./digest.ts";
 export * from "./distill.ts";
+export * from "./docs.ts";
 export * from "./events.ts";
 export * from "./fleet.ts";
 export * from "./flow.ts";

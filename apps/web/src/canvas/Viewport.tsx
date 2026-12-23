@@ -1,15 +1,17 @@
-import { type Bounds, type Scene, type TeamScene, teamId } from "@argus/core";
+import { type Bounds, fitBounds, type Scene, type TeamScene, teamId } from "@argus/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../chat/agents.ts";
 import { revealControl } from "../chat/reveal.ts";
 import { goTo, sourceClick } from "../engine/goto.ts";
+import { arrival } from "../engine/levels.ts";
 import { useSessionLinks } from "../engine/links.ts";
 import { selectAgent, setFrame, viewScene, viewSelected, workspace } from "../engine/player.ts";
 import { openSession } from "../engine/runs.ts";
 import { followAgent as followOnTeam, get, set, setFollow, setHighlight, useApp } from "../engine/store.ts";
+import { goOut, useWhere } from "../fleet/Path.tsx";
 import { Inspector } from "../inspector/Inspector.tsx";
 import { CanvasControls } from "./CanvasControls.tsx";
-import { CameraController, isTyping } from "./camera.ts";
+import { CameraController, isTyping, zoomedOut } from "./camera.ts";
 import { Legend } from "./Legend.tsx";
 import { SceneView } from "./SceneView.tsx";
 
@@ -51,12 +53,18 @@ export function Viewport() {
   const follow = useApp((s) => s.follow);
   const focus = useApp((s) => s.focus);
   const mode = useApp((s) => s.mode);
+  const watching = useApp((s) => s.watching);
+  const asks = useApp((s) => s.asks);
   const vpRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const camRef = useRef<CameraController | null>(null);
   const [visible, setVisible] = useState<Bounds | null>(null);
   const [zoom, setZoom] = useState(1);
   const [near, setNear] = useState<string | null>(null);
+  const [came] = useState(() => arrival()?.way);
+  const { steps } = useWhere();
+  const stepsRef = useRef(steps);
+  stepsRef.current = steps;
   useSessionLinks();
   const links = useApp((s) => s.links);
   void links;
@@ -79,6 +87,10 @@ export function Viewport() {
     if (!vp || !world) return;
     const cam = new CameraController(vp, world);
     camRef.current = cam;
+    // zoomed out past the whole run, you are back among the agents it is one of
+    cam.onZoom = (way) => {
+      if (way < 0 && zoomedOut(cam.cam.k, fitBounds(viewScene().bounds, cam.size).k)) goOut(stepsRef.current);
+    };
     let raf = 0;
     const off = cam.subscribe((c, user) => {
       if (user && get().follow) set({ follow: false });
@@ -250,12 +262,14 @@ export function Viewport() {
               .map((c) => ({ agent, id: c.id })),
           )
       : [];
+  if (mode === "live" && watching) for (const w of asks) waiting.push({ agent: get().agent, id: w.id });
   const waitingWho = [...new Set(waiting.map((w) => agentName(w.agent)))];
 
   return (
     <section
       id="viewport"
       ref={vpRef}
+      data-came={came}
       aria-roledescription="canvas"
       aria-label="Agent work canvas"
       onMouseOver={onOver}

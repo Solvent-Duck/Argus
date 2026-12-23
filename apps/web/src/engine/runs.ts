@@ -9,6 +9,7 @@ import {
   type SessionSummary,
   syntheticSession,
   upgradeEvent,
+  waitingAfter,
 } from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
 import { api } from "./api.ts";
@@ -90,10 +91,12 @@ async function connectBridge(): Promise<void> {
   let info: BridgeInfo;
   try {
     const r = await fetch("/api/health");
-    if (!r.ok) return;
+    if (!r.ok) throw new Error(r.statusText);
     info = await r.json();
   } catch {
-    return; // static hosting: recordings only
+    // static hosting: recordings only, so there is no fleet to look at
+    if (get().view === "fleet") set({ view: "board" });
+    return;
   }
   set({ bridge: info });
   // with a bridge you can ask your own questions, so open on a blank chat unless you already picked a run
@@ -149,7 +152,7 @@ let stream: EventSource | null = null;
 function attach(id: string, watching = false): void {
   stream?.close();
   left.delete(id);
-  set(watching ? { watching: id, session: null, partial: null } : { watching: null });
+  set({ asks: [], ...(watching ? { watching: id, session: null, partial: null } : { watching: null }) });
   addRun({ value: "live", label: "Live session" });
   goLive();
   // EventSource resends Last-Event-ID on reconnect, so drops resume without gaps.
@@ -165,6 +168,8 @@ function attach(id: string, watching = false): void {
       set({ partial: { agent: t.agent ?? DEFAULT_AGENT, message: t.message, text: t.text } });
       return;
     }
+    // a document as it types is shown on the document
+    if (ev.type === "argus" && ev.subtype === "drafting") return;
     const p = get().partial;
     if (
       p &&
@@ -172,6 +177,11 @@ function attach(id: string, watching = false): void {
       (ev.type === "result" || (ev.type === "assistant" && isMain(ev)))
     )
       set({ partial: null });
+    // its hooks report a request with its status, which is no part of the run itself
+    if (watching) {
+      const asks = waitingAfter(get().asks, ev);
+      if (asks !== get().asks) set({ asks });
+    }
     appendLive(ev);
   };
   es.onerror = () => {

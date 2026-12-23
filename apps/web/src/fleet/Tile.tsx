@@ -1,9 +1,10 @@
 // One session on the fleet, as the list and the canvas both draw it: who runs it, its task, what it was asked and
-// what it is doing. Clicking it looks into the session beside the fleet, from where it can be opened.
+// what it is doing. Clicking it goes into the session, on its own canvas.
 
 import { type FleetSession, type SessionSummary, statusLine } from "@argus/core";
 import { openFleetSession } from "../engine/runs.ts";
-import { lookInto, set, useApp } from "../engine/store.ts";
+import { set, useApp } from "../engine/store.ts";
+import { zoomInto } from "./Stage.tsx";
 
 const PROVIDER: Record<string, string> = {
   claude: "Claude Code",
@@ -22,10 +23,16 @@ export function startedBy(s: SessionSummary): string {
 /** Opens a session's canvas; says so if it cannot. */
 export async function openTile(s: SessionSummary): Promise<void> {
   try {
-    await openFleetSession(s);
+    await openFleetSession(s, "canvas");
   } catch (err) {
     set({ notice: `Could not open that session: ${(err as Error).message}` });
   }
+}
+
+/** Goes into a session from where it is drawn: the camera moves in on it, and its canvas takes over. */
+export async function enterSession(s: SessionSummary, from: Element): Promise<void> {
+  await zoomInto(from);
+  await openTile(s);
 }
 
 export function Tile({ f, now, within }: { f: FleetSession; now: number; within: string }) {
@@ -40,7 +47,7 @@ export function Tile({ f, now, within }: { f: FleetSession; now: number; within:
       data-at={`agent/${s.id}`}
       aria-pressed={peeked}
       title={s.title}
-      onClick={() => lookInto({ session: s.id })}
+      onClick={(e) => void enterSession(s, e.currentTarget)}
     >
       <span className="fleet-tile-top">
         <span className={`fleet-by${s.origin === "external" ? " external" : ""}`}>{startedBy(s)}</span>

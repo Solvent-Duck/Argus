@@ -1,6 +1,6 @@
 // A commit, a branch or a ticket looked into from a repository's tree, beside it. A commit shows its message and its diff, and
 // leads to the session that made it, at that commit; a branch leads to its commits and the sessions on it, and a
-// ticket to its agents and the tickets around it.
+// ticket to its text as agents rewrite it (`DocPanel`), its agents and the tickets around it.
 
 import {
   type FleetSession,
@@ -11,6 +11,7 @@ import {
   type Ticket,
   type TicketList,
   ticketsBySession,
+  ticketsOn,
   timeAgo,
 } from "@argus/core";
 import { type ReactNode, useEffect, useState } from "react";
@@ -19,6 +20,8 @@ import { api } from "../engine/api.ts";
 import { openAt } from "../engine/goto.ts";
 import { type Look, lookInto, set } from "../engine/store.ts";
 import { Diff } from "../inspector/Inspector.tsx";
+import { DocBy, FilePanel, LiveDoc } from "./DocPanel.tsx";
+import { openTile } from "./Tile.tsx";
 
 interface Props {
   at: Look;
@@ -37,6 +40,7 @@ export function LookPanel({ at, groups, histories, tickets, now }: Props) {
     return () => window.removeEventListener("keydown", key);
   }, []);
   if (!group) return null;
+  if ("file" in at) return <FilePanel key={at.file} path={at.file} group={group} now={now} />;
   if ("ticket" in at) {
     const t = tickets?.tickets.find((x) => x.id === at.ticket);
     return t && tickets ? <TicketPanel key={t.id} t={t} list={tickets} group={group} now={now} /> : null;
@@ -48,9 +52,22 @@ export function LookPanel({ at, groups, histories, tickets, now }: Props) {
   );
 }
 
-function Panel({ kind, title, facts, children }: { kind: string; title: string; facts: string; children: ReactNode }) {
+export function Panel({
+  kind,
+  title,
+  facts,
+  children,
+  doc,
+}: {
+  kind: string;
+  title: string;
+  facts: ReactNode;
+  children: ReactNode;
+  /** it is something to read: wider, and it keeps its own scroll */
+  doc?: boolean;
+}) {
   return (
-    <aside className="fleet-peek" aria-label={`${kind}: ${title}`}>
+    <aside className={`fleet-peek${doc ? " doc" : ""}`} aria-label={`${kind}: ${title}`}>
       <header>
         <span className="fleet-by">{kind}</span>
         <button type="button" className="peek-close" aria-label="Close" onClick={() => lookInto(null)}>
@@ -206,7 +223,7 @@ function BranchPanel({
         <List title="Sessions on it">
           {sessions.map((f) => (
             <li key={f.session.id}>
-              <button type="button" className="linkbtn" onClick={() => lookInto({ session: f.session.id })}>
+              <button type="button" className="linkbtn" onClick={() => void openTile(f.session)}>
                 {f.session.title}
               </button>
               <span className="muted">{statusLine(f, now)}</span>
@@ -243,6 +260,7 @@ function BranchPanel({
 function TicketPanel({ t, list, group, now }: { t: Ticket; list: TicketList; group: RepoGroup; now: number }) {
   const on = ticketsBySession(list, group.sessions);
   const agents = group.sessions.filter((f) => on.get(f.session.id) === t.id);
+  const touched = ticketsOn(group.sessions, now).get(t.id);
   const near = (title: string, tickets: Ticket[]) =>
     tickets.length > 0 && (
       <List title={title}>
@@ -258,12 +276,27 @@ function TicketPanel({ t, list, group, now }: { t: Ticket; list: TicketList; gro
       </List>
     );
   return (
-    <Panel kind={`Ticket ${t.id}`} title={t.title} facts={[t.state, t.assignee].filter(Boolean).join(" · ")}>
+    <Panel
+      doc
+      kind={`Ticket ${t.id}`}
+      title={t.title}
+      facts={
+        <>
+          {[t.state, t.assignee].filter(Boolean).join(", ")}
+          {touched && <DocBy d={touched} now={now} />}
+        </>
+      }
+    >
+      {touched ? (
+        <LiveDoc key={touched.f.session.id} d={touched} text={t.description} />
+      ) : (
+        t.description && <Markdown text={t.description} className="reader" />
+      )}
       {agents.length > 0 ? (
         <List title="Agents on it">
           {agents.map((f) => (
             <li key={f.session.id}>
-              <button type="button" className="linkbtn" onClick={() => lookInto({ session: f.session.id })}>
+              <button type="button" className="linkbtn" onClick={() => void openTile(f.session)}>
                 {f.session.title}
               </button>
               <span className="muted">{statusLine(f, now)}</span>
@@ -271,9 +304,8 @@ function TicketPanel({ t, list, group, now }: { t: Ticket; list: TicketList; gro
           ))}
         </List>
       ) : (
-        <p className="muted">No agent is on it.</p>
+        !touched && <p className="muted">No agent is on it.</p>
       )}
-      {t.description && <Markdown text={t.description} className="reader" />}
       {near(
         "Waits for",
         list.tickets.filter((x) => t.blockedBy.includes(x.id)),
@@ -282,11 +314,13 @@ function TicketPanel({ t, list, group, now }: { t: Ticket; list: TicketList; gro
         "Blocks",
         list.tickets.filter((x) => x.blockedBy.includes(t.id)),
       )}
-      <p>
-        <a className="chipbtn" href={t.url} target="_blank" rel="noopener noreferrer">
-          Open in {list.source}
-        </a>
-      </p>
+      {t.url && (
+        <p>
+          <a className="chipbtn" href={t.url} target="_blank" rel="noopener noreferrer">
+            Open in {list.source || new URL(t.url).hostname}
+          </a>
+        </p>
+      )}
     </Panel>
   );
 }

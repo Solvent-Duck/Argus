@@ -35,6 +35,8 @@ test("elicitation form, capability rail, /setup with toolkit review, and the can
   await expect(panel.locator(".caprail-list")).not.toContainText("argus");
   await expect(panel).toContainText("3 tools use the default look");
   await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(page).toHaveURL(/#canvas$/); // it closes the panel, and does not leave the agent
 
   // slash autocomplete completes /se to /setup; Enter then sends it
   const box = page.getByLabel("Question");

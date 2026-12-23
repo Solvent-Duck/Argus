@@ -1,15 +1,19 @@
 // Sessions started outside Argus. Their hooks append lines to the inbox folder (`hook.ts`); this reads the new
 // lines, turns them into events (core `ingest.ts`) and keeps one recording per session in the runs folder, like a
-// session Argus ran. Nothing here talks to the agent: a watched session can only be watched.
+// session Argus ran. A watched session can only be watched, but for one
+// thing: a request its hook holds open (`<asks>/<id>.json`, see `hook.ts`) can be answered, by leaving the answer
+// beside it.
 //
 // The inbox is read by polling from a saved offset per file, so lines written while the bridge was down are picked
 // up when it starts, and a restart never records a line twice.
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
   existsSync,
+  linkSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -24,6 +28,8 @@ import { basename, dirname, join } from "node:path";
 import {
   type AgentEvent,
   type ArgusHeader,
+  askOver,
+  type ControlResponse,
   hookSession,
   type IngestState,
   ingestHook,
@@ -101,6 +107,8 @@ export interface InboxOptions {
 const READ_MAX = 8 * 1024 * 1024;
 /** A session with no line for this long leaves memory; its recording stays, and a new line brings it back. */
 const EVICT_MS = 60 * 60_000;
+/** How long a hook gets to take its answer; it looks four times a second. */
+const TAKE_MS = 2000;
 
 export class Inbox {
   private sessions = new Map<string, Live>();
@@ -221,8 +229,57 @@ export class Inbox {
       }
     }
     if (moved) this.saveOffsets();
-    for (const [id, s] of this.sessions) if (now - s.touched > EVICT_MS && !s.listeners.size) this.sessions.delete(id);
+    for (const [id, s] of this.sessions) {
+      for (const ask of s.ingest.asks)
+        if (!this.holds(ask)) {
+          this.add(s, askOver(ask, s.ingest), now, now);
+          changed = true;
+        }
+      if (now - s.touched > EVICT_MS && !s.listeners.size && !s.ingest.asks.length) this.sessions.delete(id);
+    }
     if (changed) this.opts.onChange?.();
+  }
+
+  /** Whether a request still has its hook waiting behind it. */
+  private holds(ask: string): boolean {
+    const file = join(this.asks, `${ask}.json`);
+    if (!existsSync(file)) return false;
+    try {
+      process.kill(Number(ask.split("-")[1]), 0);
+      return true;
+    } catch {
+      rmSync(file, { force: true }); // it was stopped: refused in the terminal, or the session was
+      return false;
+    }
+  }
+
+  private get asks(): string {
+    return join(dirname(this.opts.dir), "asks");
+  }
+
+  /** Answers a request of a watched session. False when its hook no longer waits for one. */
+  async answer(id: string, ask: string, response: ControlResponse): Promise<boolean> {
+    if (!this.get(id) || !this.sessions.get(id)?.ingest.asks.includes(ask) || !this.holds(ask)) return false;
+    const file = join(this.asks, `${ask}.answer`);
+    // whole or not at all, and never over one that is already there
+    const tmp = `${file}.${randomUUID()}`;
+    writeFileSync(tmp, JSON.stringify(response), { mode: 0o600 });
+    try {
+      linkSync(tmp, file);
+    } catch {
+      return false;
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+    for (const until = Date.now() + TAKE_MS; Date.now() < until; ) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (!existsSync(file)) {
+        this.poll();
+        return true;
+      }
+    }
+    rmSync(file, { force: true });
+    return false;
   }
 
   private saveOffsets(): void {
@@ -269,14 +326,19 @@ export class Inbox {
         }
       }
     }
-    const stamped = out.map((e) => ({ ...e, _t: Math.max(0, line.t - s.start), seq: ++s.seq }) as AgentEvent);
+    this.add(s, out, line.t, now);
+    return true;
+  }
+
+  /** Records events that happened at `t`, and passes them on. */
+  private add(s: Live, events: readonly AgentEvent[], t: number, now: number): void {
+    const stamped = events.map((e) => ({ ...e, _t: Math.max(0, t - s.start), seq: ++s.seq }) as AgentEvent);
     appendFileSync(s.file, stamped.map((e) => `${JSON.stringify(e)}\n`).join(""));
     s.touched = now;
     for (const e of stamped) {
       s.events.push(e);
       for (const fn of s.listeners) fn(e);
     }
-    return true;
   }
 
   /** The session's state in memory: carried on from its recording if it has one, else new. */

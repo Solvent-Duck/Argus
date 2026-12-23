@@ -13,7 +13,7 @@ import {
 import { api } from "./api.ts";
 import { openAt } from "./goto.ts";
 import { workspace } from "./player.ts";
-import { get, lookInto, openRepo, set, setView } from "./store.ts";
+import { get, lookInto, openRepo, sessionShown, set } from "./store.ts";
 
 async function readFleet(): Promise<{ groups: RepoGroup[]; at: Addresses }> {
   const groups = repoGroups(buildFleet(await api.sessions(), Date.now()));
@@ -23,9 +23,9 @@ async function readFleet(): Promise<{ groups: RepoGroup[]; at: Addresses }> {
 /**
  * Shows these places. One is opened: a repository on its own, a commit, branch, ticket or agent beside it, a card on
  * its agent's canvas. Several are framed together and lit up. The canvas unfolds whatever they are in (`RepoCanvas`)
- * and moves to them (`Stage`).
+ * and moves to them (`Stage`). `nav`: whether the panel shows the navigator there.
  */
-export async function goPlaces(paths: readonly string[]): Promise<void> {
+export async function goPlaces(paths: readonly string[], nav = true): Promise<void> {
   const { groups, at } = await readFleet();
   const places = paths.flatMap((p) => at.read(p) ?? []);
   const [one] = places;
@@ -45,11 +45,10 @@ export async function goPlaces(paths: readonly string[]): Promise<void> {
   const single = places.length === 1;
   // all in one repository: that one, close up. Repositories themselves are seen among the others
   const keys = new Set(places.map((p) => (p.session ? repoKey(agent(p.session) ?? ({} as never)) : p.repo)));
-  const whole = places.some((p) => !p.session && !p.branch && !p.sha && !p.ticket);
+  const whole = places.some((p) => !p.session && !p.branch && !p.sha && !p.ticket && !p.file);
   const [key] = keys;
-  if (get().view !== "fleet") setView("fleet");
-  openRepo(keys.size === 1 && key && (single || !whole) ? key : null);
-  const { repo, branch, sha, ticket, session } = one;
+  openRepo(keys.size === 1 && key !== undefined && (single || !whole) ? key : null);
+  const { repo, branch, sha, ticket, file, session } = one;
   lookInto(
     !single
       ? null
@@ -63,10 +62,12 @@ export async function goPlaces(paths: readonly string[]): Promise<void> {
               ? { repo, sha }
               : ticket
                 ? { repo, ticket }
-                : null,
+                : file
+                  ? { repo, file }
+                  : null,
   );
   const going = places.map((p) => at.write({ ...p, card: "" }));
-  set({ nav: true, going, lit: single ? [] : going });
+  set({ nav, going, lit: single ? [] : going });
 }
 
 const inside = (r: DOMRect, v: DOMRect) =>
@@ -84,7 +85,7 @@ function inWindow(frame: string, things: string, name: (el: HTMLElement) => stri
 
 /** What the page has in front of the person, for the navigator. */
 export async function canvasView(): Promise<CanvasView> {
-  const { view, repo, peek, look, session, watching, runId, agent, selected } = get();
+  const { view, repo, peek, look, agent, selected } = get();
   if (view === "fleet") {
     const { at } = await readFleet();
     const looked = peek ? at.write({ session: peek }) : look ? at.write(look) : "";
@@ -94,7 +95,7 @@ export async function canvasView(): Promise<CanvasView> {
       seen: inWindow("#fleet", "[data-at]", (el) => el.dataset.at),
     };
   }
-  const id = session?.id ?? watching ?? /^rec:(.+)\.jsonl$/.exec(runId)?.[1];
+  const id = sessionShown(get());
   // a sample, a dropped file or a new chat: nothing the fleet knows of
   if (!id) return { at: "none", seen: [] };
   // the cards of any agent but the session's first carry its name

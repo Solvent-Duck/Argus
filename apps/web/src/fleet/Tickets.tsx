@@ -4,6 +4,8 @@
 import { type Addresses, statusLine, TICKET, type TicketCard, type TicketFlow, type TicketList } from "@argus/core";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { lookInto, useApp } from "../engine/store.ts";
+import { docStatus } from "./DocPanel.tsx";
+import { enterSession } from "./Tile.tsx";
 
 export function TicketFlowView({
   flow,
@@ -22,8 +24,9 @@ export function TicketFlowView({
 }) {
   const facts = [
     [list.about, list.source].filter(Boolean).join(" in "),
-    `${flow.done} of ${flow.total}${list.more ? "+" : ""} done`,
-  ];
+    // a list made only of what agents touched says nothing of the rest
+    list.source && `${flow.done} of ${flow.total}${list.more ? "+" : ""} done`,
+  ].filter(Boolean);
   return (
     <section
       className="tickets"
@@ -60,8 +63,9 @@ function Card({ c, repo, at, now }: { c: TicketCard; repo: string; at: string; n
   const { ticket: t, agents } = c;
   const [agent] = agents;
   const looked = useApp((s) => !!s.look && "ticket" in s.look && s.look.ticket === t.id);
-  const tone = agent && agent.attention !== "idle" ? agent.attention : t.kind;
+  const tone = c.doc?.now ? "active writing" : agent && agent.attention !== "idle" ? agent.attention : t.kind;
   const others = agents.length > 1 ? `, +${agents.length - 1}` : "";
+  const doc = c.doc?.now ? c.doc : undefined;
   const open = () => lookInto({ repo, ticket: t.id });
   return (
     <div
@@ -72,11 +76,17 @@ function Card({ c, repo, at, now }: { c: TicketCard; repo: string; at: string; n
       <button
         type="button"
         className="ticket-go"
-        title={agent ? `${t.title}\nGo to ${agent.session.title}` : t.title}
-        onClick={() => (agent ? lookInto({ session: agent.session.id }) : open())}
+        title={agent && !doc ? `${t.title}\nGo to ${agent.session.title}` : t.title}
+        onClick={(e) => (agent && !doc ? void enterSession(agent.session, e.currentTarget) : open())}
       >
         <b>{t.title}</b>
-        <span>{agent ? `${statusLine(agent, now)}${others}` : t.state}</span>
+        <span>
+          {doc
+            ? docStatus(doc, now)
+            : agent
+              ? `${statusLine(agent, now)}${others}`
+              : t.state || (c.doc ? docStatus(c.doc, now) : "")}
+        </span>
       </button>
       <button type="button" className="ticket-id" title={`Open ${t.id}`} onClick={open}>
         <Glyph name={t.kind === "done" ? "todo" : "ticket"} />

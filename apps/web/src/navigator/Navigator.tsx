@@ -11,8 +11,10 @@ import { ask, type Said, startOver, stopAsking, useNav } from "./ask.ts";
 
 const FIRST = ["Who is waiting for someone?", "What was committed in the last hour?", "What failed?"];
 
-const go = (paths: string[]) =>
+const go = (paths: string[]) => {
+  set({ following: null });
   void goPlaces(paths).catch((err) => set({ notice: `Could not go there: ${(err as Error).message}` }));
+};
 
 export function Navigator({ shown }: { shown: boolean }) {
   const { log, busy, looking } = useNav();

@@ -45,11 +45,16 @@ const session = (id: string, over: Partial<SessionSummary> = {}) =>
 
 function world(over: Partial<World> = {}): World {
   const list = [
-    session("sess-0000-aaaaaaaa", { title: "Oil outlook", branch: "pay" }),
+    session("sess-0000-aaaaaaaa", {
+      title: "Oil outlook",
+      branch: "pay",
+      docs: [{ file: "docs/plan.md", act: "write", call: "x", t: NOW - 60_000 }],
+    }),
     session("sess-0000-bbbbbbbb", {
       title: "Backfill totals",
       origin: "external",
       status: "requires_action",
+      asks: "Asks before: psql -c backfill",
       commits: ["Split wallet"],
     }),
     session("sess-0000-cccccccc", { title: "Elsewhere", repo: "/other/shop" }),
@@ -109,6 +114,7 @@ describe("addresses", () => {
       { repo, branch: "me/feat/x" },
       { repo, sha: "b".repeat(40) },
       { repo, ticket: "SHOP-2" },
+      { repo, file: "docs/the plan.md" },
       { session: "sess-0000-aaaaaaaa" },
       { session: "sess-0000-aaaaaaaa", card: "dev~s:https://a.b/c_(d)?q=%20" },
       { session: "sess-0000-aaaaaaaa", card: "a:Oil stays high" },
@@ -138,7 +144,7 @@ describe("the canvas as text", () => {
         more = text.includes(`(page ${page} of`) && !text.includes(`(page ${page} of ${page};`);
       }
     }
-    const kinds = ["/branch/pay", "/commit/bbbb200", "/ticket/SHOP-2"];
+    const kinds = ["/branch/pay", "/commit/bbbb200", "/ticket/SHOP-2", "/file/docs/plan.md"];
     for (const k of kinds) expect([...seen].some((p) => p.endsWith(k))).toBe(true);
     // every card of the run
     expect([...seen].filter((p) => p.startsWith("agent/aaaaaaaa/"))).toHaveLength(cardsOf(run).length);
@@ -147,9 +153,12 @@ describe("the canvas as text", () => {
   it("says who waits and at what, and what is on what", async () => {
     const c = new Legible(world());
     const all = await c.look("all");
-    expect(all).toMatch(/Waiting for someone:\nagent\/bbbbbbbb {2}AGENT WAITING "Backfill totals"; .*psql -c backfill/);
+    expect(all).toMatch(
+      /Waiting for someone:\nagent\/bbbbbbbb {2}AGENT WAITING "Backfill totals"; Asks before: psql -c backfill/,
+    );
     expect(all).toContain("runs outside Argus");
     expect(await c.look("repo/w~shop/ticket/shop-1")).toContain("on it: agent/aaaaaaaa");
+    expect(await c.look("repo/w~shop/file/docs/plan.md")).toContain("agent/aaaaaaaa");
     const commit = await c.look("repo/w~shop/commit/bbbb2");
     expect(commit).toContain("made by agent/bbbbbbbb");
     expect(commit).toContain("Why it was split");

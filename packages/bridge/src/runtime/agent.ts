@@ -3,7 +3,14 @@
 
 import { mkdirSync } from "node:fs";
 import type { PermissionMode, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent, ControlResponse, Priority, SessionStatus, SystemInitEvent } from "@argus/core";
+import {
+  type AgentEvent,
+  type ControlResponse,
+  draftInput,
+  type Priority,
+  type SessionStatus,
+  type SystemInitEvent,
+} from "@argus/core";
 import { buildContent, type StoredAttachment } from "../attachments.ts";
 import { makeCanUseTool, makeOnElicitation } from "../control/callbacks.ts";
 import { PendingControls } from "../control/pending.ts";
@@ -252,6 +259,7 @@ export class AgentRunner {
       // the message each scope (main, or a sub-agent's tool_use id) is streaming, for its final usage
       const streaming = new Map<string, string>();
       const typing = new Typing();
+      const drafts = new Drafts();
       for await (const m of this.handle.messages) {
         if (m.type === "stream_event") {
           // partial deltas are not recorded; only each call's final output token count
@@ -259,6 +267,8 @@ export class AgentRunner {
           if (usage) this.emit(usage);
           const partial = typing.add(m, streaming);
           if (partial) this.live(partial);
+          const draft = drafts.add(m);
+          if (draft) this.live(draft);
           continue;
         }
         if (m.type === "system" && m.subtype === "init") {
@@ -331,6 +341,44 @@ export class Typing {
     if (now - this.sent < 80) return null;
     this.sent = now;
     return { type: "argus", subtype: "partial", message, text };
+  }
+}
+
+/**
+ * A file or a ticket as an agent types it into a call: what the call says so far, sent at most every 120ms as
+ * `argus/drafting`. Never recorded; the call itself replaces it.
+ */
+export class Drafts {
+  /** the call each scope is typing, by the block it is */
+  private open = new Map<string, { call: string; name: string; json: string; sent: number }>();
+
+  add(m: AgentEvent, now = Date.now()): AgentEvent | null {
+    const raw = m as {
+      parent_tool_use_id?: unknown;
+      event?: {
+        type?: string;
+        index?: number;
+        content_block?: { type?: string; id?: string; name?: string };
+        delta?: { type?: string; partial_json?: string };
+      };
+    };
+    const e = raw.event;
+    const key = `${raw.parent_tool_use_id ?? "main"} ${e?.index ?? 0}`;
+    if (e?.type === "content_block_start") {
+      const b = e.content_block;
+      if (b?.type === "tool_use" && b.id && b.name) this.open.set(key, { call: b.id, name: b.name, json: "", sent: 0 });
+      else this.open.delete(key);
+      return null;
+    }
+    const at = this.open.get(key);
+    if (!at) return null;
+    if (e?.type === "content_block_stop") this.open.delete(key);
+    if (e?.type !== "content_block_delta" || e.delta?.type !== "input_json_delta") return null;
+    at.json += e.delta.partial_json ?? "";
+    if (now - at.sent < 120) return null;
+    at.sent = now;
+    const input = draftInput(at.name, at.json);
+    return input && { type: "argus", subtype: "drafting", call: at.call, name: at.name, input };
   }
 }
 

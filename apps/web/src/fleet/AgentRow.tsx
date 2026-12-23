@@ -5,7 +5,7 @@ import { type AgentRow, ROW, type RowBox, type SessionSummary, statusLine, timeA
 import { Glyph } from "../canvas/glyphs.tsx";
 import { openAt } from "../engine/goto.ts";
 import { lookInto, set, useApp } from "../engine/store.ts";
-import { BranchGlyph, startedBy } from "./Tile.tsx";
+import { BranchGlyph, enterSession, startedBy } from "./Tile.tsx";
 
 const GLYPHS = { source: "source", search: "query", step: "transform" } as const;
 
@@ -34,8 +34,12 @@ export function AgentRowView({ row, repo, now, onToggle }: Props) {
   return (
     <section
       className={`row ${row.f.attention}`}
+      data-into="near"
       aria-label={s.title}
-      style={{ transform: `translate(${row.x}px, ${row.y}px)`, width: row.w }}
+      style={{ transform: `translate(${row.x}px, ${row.y}px)`, width: row.w, height: row.h }}
+      onClick={(e) => {
+        if (!(e.target as HTMLElement).closest("button, a")) void enterSession(s, e.currentTarget);
+      }}
     >
       <button
         type="button"
@@ -43,7 +47,7 @@ export function AgentRowView({ row, repo, now, onToggle }: Props) {
         data-at={`agent/${s.id}`}
         aria-pressed={peeked}
         title={s.title}
-        onClick={() => lookInto({ session: s.id })}
+        onClick={(e) => void enterSession(s, e.currentTarget)}
       >
         <span className="fleet-title">{s.title}</span>
         <span className="fleet-status">

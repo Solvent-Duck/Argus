@@ -23,6 +23,7 @@
 //   PUT/DELETE /api/sessions/:id/agents/:a   edit or remove an agent; POST …/:a/save saves it to the library
 //   GET/POST /api/agents, PUT/DELETE /api/agents/:id             the agent library
 //   GET  /api/providers                                          who an agent can run as (Claude, and ACP agents)
+//   GET  /api/file?session=&path=                               the text of a file a session read or wrote
 //   GET  /api/canvas?at=&find=&page=                            the canvas as text
 //   POST /api/navigator                      {text, view, fresh?}         ask the navigator; its answer as JSON lines
 //   GET  /*                                                      the built web app
@@ -33,7 +34,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, normalize, sep } from "node:path";
 import type { EffortLevel, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent, AgentProfile } from "@argus/core";
+import { type AgentEvent, type AgentProfile, type ControlResponse, isAsk } from "@argus/core";
 import { z } from "zod";
 import { AttachmentStore } from "./attachments.ts";
 import type { Config } from "./config.ts";
@@ -43,7 +44,7 @@ import { Linear } from "./linear.ts";
 import { Navigator, readCanvas, sdkBrain, ticketsOf, type WorldSource, wordBrain } from "./navigator.ts";
 import { AGENT_ID, fieldsOf, ProfileFields } from "./runtime/library.ts";
 import type { SessionManager, SessionSettings } from "./runtime/manager.ts";
-import { readTrail } from "./runtime/sessions.ts";
+import { readDoc, readTrail } from "./runtime/sessions.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -67,6 +68,12 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 export const safeRunName = (n: string) => /^[\w.-]+\.jsonl$/.test(n) && !n.includes("..");
 
 /** Rejects requests a web page on another origin could forge (CSRF) or reach via DNS rebinding. */
+function controlResponse(v: unknown): ControlResponse {
+  const parsed = ControlResponseSchema.safeParse(v);
+  if (!parsed.success) throw new HttpError(400, "That answer is not valid for this request.");
+  return parsed.data;
+}
+
 export function isTrustedRequest(req: IncomingMessage): boolean {
   // Any local port is fine: the Vite dev server proxies with its own host header.
   if (!LOCAL_HOST.test(req.headers.host ?? "")) return false;
@@ -302,7 +309,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     const m =
-      /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|settings|models|agents|resume|fork|meta|controls\/([a-z0-9-]+\.c\d+)|queue\/([a-z0-9-]+\.q\d+)\/cancel|tasks\/([\w-]{1,80})\/stop))?$/.exec(
+      /^\/api\/sessions\/([\w.-]+)(?:\/(events|messages|interrupt|close|settings|models|agents|resume|fork|meta|controls\/([a-z0-9-]+\.c\d+|ask-\d+-[0-9a-f]+)|queue\/([a-z0-9-]+\.q\d+)\/cancel|tasks\/([\w-]{1,80})\/stop))?$/.exec(
         path,
       );
     const am = /^\/api\/sessions\/([\w.-]+)\/agents\/([a-z0-9-]+)(\/save)?$/.exec(path);
@@ -343,6 +350,12 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           path === "/api/history" ? await readHistory(repo) : await readCommit(repo, url.searchParams.get("sha") ?? "");
         if (!found) throw new HttpError(404, "Git has nothing to show for that.");
         return json(res, 200, found);
+      }
+      if (req.method === "GET" && path === "/api/file") {
+        const s = sessions.list().find((x) => x.id === url.searchParams.get("session"));
+        const found = s && readDoc(s, url.searchParams.get("path") ?? "");
+        if (found === undefined || found === null) throw new HttpError(404, "No such file.");
+        return json(res, 200, { text: found });
       }
       if (req.method === "GET" && path === "/api/tickets") {
         const repo = url.searchParams.get("repo") ?? "";
@@ -434,6 +447,14 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           const ws = action === "resume" ? sessions.resume(id) : sessions.fork(id);
           return json(res, 200, { id: ws.id, status: ws.status });
         }
+        if (req.method === "POST" && controlId && isAsk(controlId)) {
+          // a session started elsewhere, whose hook waits for this
+          checkWrite(req);
+          const response = controlResponse((await readJson(req)).response);
+          if (!(await sessions.inbox.answer(id, controlId, response)))
+            throw new HttpError(409, "It no longer waits for that: it was answered where it runs, or stopped.");
+          return json(res, 200, { ok: true });
+        }
         if (req.method === "POST") {
           checkWrite(req);
           const s = session(id);
@@ -486,9 +507,7 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
             return json(res, 200, { ok: true });
           }
           if (controlId) {
-            const parsed = ControlResponseSchema.safeParse(body.response);
-            if (!parsed.success) throw new HttpError(400, "That answer is not valid for this request.");
-            if (!s.respond(controlId, parsed.data))
+            if (!s.respond(controlId, controlResponse(body.response)))
               throw new HttpError(409, "That request was already answered or withdrawn.");
             return json(res, 200, { ok: true });
           }

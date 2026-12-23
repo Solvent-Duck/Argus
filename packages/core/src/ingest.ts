@@ -2,7 +2,8 @@
 // call as one line (the provider's own payload, untouched); the bridge reads the lines and this module turns them
 // into protocol v2 events, so a watched session records and draws like one Argus started. One mapping per provider.
 
-import type { AgentEvent, SessionStatus } from "./events.ts";
+import { isAsk } from "./digest.ts";
+import type { AgentEvent, ArgusSessionState, SessionStatus } from "./events.ts";
 import { REPOSITORY } from "./fleet.ts";
 import { antigravityHook, antigravitySession } from "./ingest/antigravity.ts";
 import { claudeHook } from "./ingest/claude.ts";
@@ -29,6 +30,8 @@ export interface HookLine {
   branch?: string;
   /** `owner/name` from that folder's `origin` remote */
   repository?: string;
+  /** the hook waits for the answer to this request, under this id; only ever a hook on this machine */
+  ask?: string;
   payload: Record<string, unknown>;
 }
 
@@ -39,6 +42,9 @@ export interface IngestState {
   started: boolean;
   turn: number;
   status: SessionStatus | null;
+  /** the requests its hooks hold open, and what it would be doing without them */
+  asks: string[];
+  under: SessionStatus;
   /** the latest turn's prompt, for a provider whose hooks repeat it rather than mark a new turn */
   prompt: string;
   /** sub-agent calls whose agent has not started yet, oldest first, and each started agent's call */
@@ -51,6 +57,8 @@ export const freshIngest = (id: string): IngestState => ({
   started: false,
   turn: 0,
   status: null,
+  asks: [],
+  under: "running",
   prompt: "",
   agentCalls: [],
   agents: {},
@@ -92,6 +100,7 @@ export function parseHookLine(text: string): HookLine | null {
       ...(typeof v.repo === "string" && v.repo ? { repo: v.repo.slice(0, 500) } : {}),
       ...(typeof v.branch === "string" && v.branch ? { branch: v.branch.slice(0, 250) } : {}),
       ...(typeof v.repository === "string" && REPOSITORY.test(v.repository) ? { repository: v.repository } : {}),
+      ...(typeof v.ask === "string" && isAsk(v.ask) && !v.host ? { ask: v.ask } : {}),
       payload: v.payload as Record<string, unknown>,
     };
   } catch {
@@ -111,6 +120,14 @@ export function ingestHook(line: HookLine, st: IngestState): AgentEvent[] {
   return PROVIDERS[line.provider]?.map(line, st) ?? [];
 }
 
+/** A request a hook held open is over: the session waits for the others, or goes on with what it was doing. */
+export function askOver(id: string, st: IngestState): AgentEvent[] {
+  if (!st.asks.includes(id)) return [];
+  st.asks = st.asks.filter((a) => a !== id);
+  st.status = st.asks.length ? "requires_action" : st.under;
+  return [{ type: "argus", subtype: "session", id: st.id, state: st.status, over: id }];
+}
+
 /** Rebuilds a session's ingest state from its recording, so a restarted bridge carries on where it stopped. */
 export function resumeIngest(id: string, events: readonly AgentEvent[]): IngestState {
   const st = freshIngest(id);
@@ -120,7 +137,13 @@ export function resumeIngest(id: string, events: readonly AgentEvent[]): IngestS
     else if (e.subtype === "turn") {
       st.turn = Math.max(st.turn, (e as { turn: number }).turn);
       st.prompt = (e as { text: string }).text;
-    } else if (e.subtype === "session") st.status = (e as { state: SessionStatus }).state;
+    } else if (e.subtype === "session") {
+      const s = e as ArgusSessionState;
+      st.status = s.state;
+      if (s.state !== "requires_action") st.asks = [];
+      else if (s.asks?.id) st.asks.push(s.asks.id);
+      else st.asks = st.asks.filter((id) => id !== s.over);
+    }
   }
   return st;
 }

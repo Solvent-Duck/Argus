@@ -34,6 +34,7 @@ export async function ask(text: string): Promise<void> {
       add({ who: "went", places: ev.go });
       // on a phone the sheet would cover what it went to
       set({ sheetOpen: false });
+      set({ following: null });
       await goPlaces(ev.go.map((p) => p.at));
     }
   };

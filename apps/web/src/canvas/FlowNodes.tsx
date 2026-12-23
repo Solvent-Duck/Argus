@@ -57,6 +57,7 @@ export function RunLine({ n }: { n: Node<"goal"> }) {
     u.context > 0 ? `${formatTokens(u.context)} in context` : "",
     u.costUsd > 0 ? (u.costUsd >= 0.01 ? `$${u.costUsd.toFixed(2)}` : "<$0.01") : "",
   ].filter(Boolean);
+  if (!n.prompt && !facts.length && n.turns) return null;
   return n.prompt || !facts.length ? (
     <div className="ask">{n.prompt || "Waiting for a run"}</div>
   ) : (

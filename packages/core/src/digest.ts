@@ -3,8 +3,9 @@
 // state (its sources, claims, visuals and layout) would be work for nothing. Any provider's events will do.
 
 import { toolVerb } from "./cursor.ts";
-import type { AgentEvent } from "./events.ts";
+import type { AgentEvent, ArgusEvent, ControlKind } from "./events.ts";
 import { isPlaceholderTurn } from "./ingest/shared.ts";
+import { type Control, pendingControl } from "./state.ts";
 import { promptTitle, stripMarkers, unwrapPrompt } from "./text.ts";
 
 export interface DigestStep {
@@ -20,7 +21,7 @@ export interface SessionDigest {
   count: number;
   plan: { text: string; status: string }[];
   /** what it waits on you for: a call to allow, a question, a plan */
-  waiting: { id: string; text: string }[];
+  waiting: { id: string; text: string; control: Control }[];
   /** its latest words, and whether they ended its turn */
   said: string;
   finished: boolean;
@@ -66,15 +67,43 @@ const stepLabel = (name: string, input: Record<string, unknown>): string => {
     .replace(/^Searching /, "Search ");
 };
 
-const waitingFor = (e: { kind?: unknown; tool?: unknown; input?: unknown }): string => {
-  if (e.kind === "question") return "Asks you a question";
-  if (e.kind === "plan") return "Wants you to approve its plan";
-  if (e.kind !== "permission" || typeof e.tool !== "string") return "Waits for your answer";
-  return `Asks before: ${stepLabel(e.tool, (e.input ?? {}) as Record<string, unknown>)}`;
-};
+/** What a request for permission, a question or a plan asks of someone, in a line. */
+function asksFor({ kind, tool, input }: Control): string {
+  if (kind === "question") {
+    const [q] = Array.isArray(input.questions) ? (input.questions as { question?: unknown }[]) : [];
+    return typeof q?.question === "string" ? `Asks: ${q.question}` : "Asks you a question";
+  }
+  if (kind === "plan") return "Wants you to approve its plan";
+  return kind === "permission" && tool ? `Asks before: ${stepLabel(tool, input)}` : "Waits for your answer";
+}
+
+/** The tools whose request for permission is a question or a plan to look at. */
+const ASKS: Record<string, ControlKind> = { AskUserQuestion: "question", ExitPlanMode: "plan" };
+const STATUS = "status";
+/** Whether a watched session's request is one its hook holds open for an answer from here. */
+export const isAsk = (controlId: string): boolean => /^ask-\d+-[0-9a-f]+$/.test(controlId);
+
+/** Keeps `waiting` as an event leaves it. A watched session says what it waits for with its status: only the last,
+ * except for requests with an id, which say when each is over. */
+export function waitingAfter(waiting: SessionDigest["waiting"], e: AgentEvent): SessionDigest["waiting"] {
+  if (e.type === "result") return [];
+  if (e.type !== "argus") return waiting;
+  const a = e as ArgusEvent;
+  const add = (control: Control) => [
+    ...waiting.filter((w) => w.id !== control.id),
+    { id: control.id, text: asksFor(control), control },
+  ];
+  if (a.subtype === "control_request") return add(pendingControl(a, a._t ?? 0));
+  if (a.subtype === "control_response" || a.subtype === "control_cancelled")
+    return waiting.filter((w) => w.id !== a.id);
+  if (a.subtype !== "session") return waiting;
+  if (a.asks) return add(pendingControl({ id: STATUS, kind: ASKS[a.asks.tool] ?? "permission", ...a.asks }, a._t ?? 0));
+  return waiting.filter((w) => w.id !== STATUS && w.id !== a.over && (a.state === "requires_action" || !isAsk(w.id)));
+}
 
 /** Adds one event to a digest, in place. Events older than the page expects are upgraded before they get here. */
 export function digest(d: SessionDigest, e: AgentEvent): SessionDigest {
+  d.waiting = waitingAfter(d.waiting, e);
   if (e.type === "argus") {
     const a = e as unknown as { subtype: string; id?: string; text?: string };
     if (a.subtype === "turn" && !isPlaceholderTurn(a.text)) {
@@ -82,10 +111,7 @@ export function digest(d: SessionDigest, e: AgentEvent): SessionDigest {
       const said = unwrapPrompt(a.text) || (d.asked ? "" : promptTitle(a.text, 400));
       if (said) d.asked = said;
       d.finished = false;
-    } else if (a.subtype === "control_request")
-      d.waiting = [...d.waiting, { id: String(a.id), text: waitingFor(e as never) }];
-    else if (a.subtype === "control_response" || a.subtype === "control_cancelled")
-      d.waiting = d.waiting.filter((w) => w.id !== a.id);
+    }
     return d;
   }
   // a sub-agent's steps are its own; the call that started it stands for them
@@ -121,7 +147,6 @@ export function digest(d: SessionDigest, e: AgentEvent): SessionDigest {
     d.finished = true;
     // a call still open when the turn ends was cut off by it
     d.steps = d.steps.map((s) => (s.status === "running" ? { ...s, status: "done" } : s));
-    d.waiting = [];
   }
   return d;
 }

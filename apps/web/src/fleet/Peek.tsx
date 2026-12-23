@@ -2,75 +2,16 @@
 // beside the fleet rather than in place of it. It folds the session's events into core's small digest, so looking in
 // on one costs little however long it has run. Opening its canvas is one more click; so is ending one that sits idle.
 
-import {
-  digest,
-  type FleetSession,
-  freshDigest,
-  parseJsonl,
-  repoKey,
-  type SessionDigest,
-  type SessionSummary,
-  statusLine,
-  upgradeEvent,
-} from "@argus/core";
-import { useEffect, useRef, useState } from "react";
+import { digest, type FleetSession, freshDigest, isAsk, repoKey, type SessionSummary, statusLine } from "@argus/core";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ControlCard } from "../chat/ControlCard.tsx";
 import { Markdown } from "../chat/markdown.tsx";
 import { api } from "../engine/api.ts";
 import { openAt } from "../engine/goto.ts";
 import { talkTo } from "../engine/runs.ts";
 import { lookInto, openRepo, set } from "../engine/store.ts";
 import { openTile, startedBy } from "./Tile.tsx";
-
-/** Follows a session's events into a digest: live where the bridge has it, from its recording where it is over. */
-function useDigest(s: SessionSummary): SessionDigest | null {
-  const [shown, setShown] = useState<SessionDigest | null>(null);
-  const live = s.open || s.origin === "external";
-  useEffect(() => {
-    setShown(null);
-    const d = freshDigest();
-    let frame = 0;
-    let gone = false;
-    // many events arrive at once when a session opens: draw once for all of them
-    const draw = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => !gone && setShown({ ...d }));
-    };
-    const recording = async () => {
-      const r = await fetch(`/api/recordings/${encodeURIComponent(s.id)}.jsonl`).catch(() => null);
-      if (gone) return;
-      if (r?.ok) for (const e of parseJsonl(await r.text())) digest(d, e);
-      draw();
-    };
-    let es: EventSource | null = null;
-    if (live) {
-      let heard = false;
-      es = new EventSource(`/api/sessions/${encodeURIComponent(s.id)}/events`);
-      es.onmessage = (m) => {
-        heard = true;
-        try {
-          const e = upgradeEvent(JSON.parse(m.data));
-          if (!e) return;
-          digest(d, e);
-        } catch {
-          return; // not an event
-        }
-        draw();
-      };
-      // the bridge no longer follows it: what it recorded is all there is
-      es.onerror = () => {
-        if (heard) return;
-        es?.close();
-        void recording();
-      };
-    } else void recording();
-    return () => {
-      gone = true;
-      cancelAnimationFrame(frame);
-      es?.close();
-    };
-  }, [s.id, live]);
-  return shown;
-}
+import { useEvents } from "./useFleet.ts";
 
 const MARK = { running: "●", done: "✓", failed: "✕" } as const;
 
@@ -78,14 +19,17 @@ export function Peek({
   f,
   parent,
   now,
+  queue,
 }: {
   f: FleetSession;
   /** the session that started it, when that is on the fleet too */
   parent: SessionSummary | undefined;
   now: number;
+  /** the way through the sessions that wait */
+  queue: ReactNode;
 }) {
   const s = f.session;
-  const d = useDigest(s);
+  const d = useEvents(s, freshDigest, digest);
   const [busy, setBusy] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another session starts at its top
@@ -118,6 +62,7 @@ export function Peek({
 
   return (
     <aside className="fleet-peek" aria-label={`Session: ${s.title}`}>
+      {queue}
       <header>
         <span className={`fleet-by${s.origin === "external" ? " external" : ""}`}>{startedBy(s)}</span>
         <button type="button" className="peek-close" aria-label="Close" onClick={() => lookInto(null)}>
@@ -162,16 +107,16 @@ export function Peek({
           <>
             {f.attention === "input" && (
               <section className="peek-waiting">
-                {d.waiting.length ? (
-                  d.waiting.map((w) => <p key={w.id}>{w.text}</p>)
-                ) : (
-                  <p>It is waiting for an answer.</p>
+                {d.waiting.map((w) => (
+                  <ControlCard
+                    key={`${s.id} ${w.id} ${w.text}`}
+                    control={w.control}
+                    of={{ id: s.id, live: !!s.open || isAsk(w.id) }}
+                  />
+                ))}
+                {s.origin === "external" && !d.waiting.some((w) => isAsk(w.id)) && (
+                  <p className="muted">{`Answer it where the session runs${s.cwd ? `: ${s.cwd}` : "."}`}</p>
                 )}
-                <p className="muted">
-                  {s.origin === "external"
-                    ? "Answer it where the session runs."
-                    : "Talk to it, or open the session, to answer."}
-                </p>
               </section>
             )}
             {d.asked && d.asked.replace(/\s+/g, " ").slice(0, 100) !== s.title.slice(0, 100) && (
@@ -236,7 +181,7 @@ export function Peek({
                   {parent && (
                     <li>
                       <span className="muted">Started by</span>
-                      <button type="button" className="linkbtn" onClick={() => lookInto({ session: parent.id })}>
+                      <button type="button" className="linkbtn" onClick={() => void openTile(parent)}>
                         {parent.title}
                       </button>
                     </li>
@@ -244,7 +189,7 @@ export function Peek({
                   {f.children.map((c) => (
                     <li key={c.session.id}>
                       <span className="muted">Started</span>
-                      <button type="button" className="linkbtn" onClick={() => lookInto({ session: c.session.id })}>
+                      <button type="button" className="linkbtn" onClick={() => void openTile(c.session)}>
                         {c.session.title}
                       </button>
                     </li>
@@ -258,11 +203,11 @@ export function Peek({
       <footer>
         <button
           type="button"
-          className="chipbtn primary"
+          className={f.attention === "input" ? "chipbtn" : "chipbtn primary"}
           disabled={busy}
           onClick={() => void act(() => openTile(s), "open")}
         >
-          {f.attention === "input" && s.origin !== "external" ? "Open to answer" : "Open canvas"}
+          Open canvas
         </button>
         {s.origin !== "external" && (s.open || s.resumable) && (
           <button

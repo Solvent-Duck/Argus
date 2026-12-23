@@ -79,7 +79,6 @@ const group = (count: number): RepoGroup => ({
 const rows = (g: RepoGroup, t: SessionTrail, open: string[] = [], history: RepoHistory | null = null, aspect = 1.6) =>
   agentRows(g, new Map(g.sessions.map((f) => [f.session.id, t])), history, {
     open: new Set(open),
-    tree: { w: 1200, h: 300 },
     aspect,
   });
 const commits = (count: number) =>
@@ -100,7 +99,6 @@ describe("agent rows", () => {
     ]);
     const xs = row?.boxes.map((b) => b.x) ?? [];
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
-    expect(row?.y).toBeGreaterThan(300);
   });
 
   it("puts four agents two by two, and never overlaps them", () => {
@@ -142,7 +140,7 @@ describe("agent rows", () => {
     expect(closed).toMatchObject({ more: 2 });
     expect(closed.rows).toHaveLength(8);
     const early = closed.rows[0]?.boxes[1];
-    expect(early).toMatchObject({ kind: "earlier", label: "3 earlier commits", detail: "6 steps" });
+    expect(early).toMatchObject({ kind: "earlier", label: "5 earlier commits", detail: "10 steps" });
     const open = rows(g, t, [closed.toggle, early?.toggle ?? ""]);
     expect(open.more).toBe(0);
     expect(open.rows[0]?.boxes.filter((b) => b.kind === "commit")).toHaveLength(6);
@@ -166,7 +164,7 @@ describe("agent rows", () => {
 
   it("holds a place for an agent still being read", () => {
     const g = group(1);
-    const r = agentRows(g, new Map(), null, { open: new Set(), tree: { w: 100, h: 100 }, aspect: 1 });
+    const r = agentRows(g, new Map(), null, { open: new Set(), aspect: 1 });
     expect(r.rows[0]).toMatchObject({ loading: true, boxes: [] });
   });
 });

@@ -8,6 +8,7 @@ import { markSeen, workspace } from "./engine/player.ts";
 import { initRuns, openFile } from "./engine/runs.ts";
 import { set, useApp } from "./engine/store.ts";
 import { FleetView } from "./fleet/FleetView.tsx";
+import { Follower } from "./fleet/Follower.tsx";
 import { GlanceView } from "./glance/GlanceView.tsx";
 import { Navigator } from "./navigator/Navigator.tsx";
 import { TipLayer } from "./visuals/tip.tsx";
@@ -98,6 +99,7 @@ export function App() {
       )}
       <ChatPanel shown={!nav} />
       <Navigator shown={nav} />
+      <Follower />
       <TipLayer />
       {dragging && (
         <div className="dropzone" aria-hidden="true">

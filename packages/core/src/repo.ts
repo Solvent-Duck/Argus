@@ -4,6 +4,7 @@
 // machine's repository, a folder that is gone) the branches are drawn from the sessions alone.
 
 import type { Bounds } from "./camera.ts";
+import { type DocOn, filesOn } from "./docs.ts";
 import {
   cover,
   type Fleet,
@@ -90,6 +91,12 @@ export interface TreeHead {
   /** when a branch nobody is on last changed */
   t?: number;
 }
+/** A file agents read or wrote: in the repository, on no branch's line. */
+export interface TreeFile extends DocOn {
+  path: string;
+  x: number;
+  y: number;
+}
 export interface RepoTree {
   key: string;
   name: string;
@@ -99,9 +106,16 @@ export interface RepoTree {
   heads: TreeHead[];
   /** a merged branch's name, under where it starts */
   names: { line: string; branch: string; x: number; y: number }[];
-  /** branches left out, and the key that brings them in */
+  /** branches left out, what to say of them, and the key that brings them in */
   hidden: number;
+  rest: string;
   toggle: string;
+  moreAt: number;
+  files: TreeFile[];
+  /** files left out, and the key that brings them in */
+  moreFiles: { n: number; toggle: string; y: number };
+  /** too many branches to read a commit's title among: the history is only its shape */
+  dense: boolean;
   /** between commits: how long a title can be */
   step: number;
   w: number;
@@ -117,13 +131,16 @@ export interface RepoScene {
 /** Sizes of the tree: a column between commits, the text at a branch's end, and a repository's padding. */
 export const TREE = {
   col: 150,
-  /** the same among other repositories, where there is less room for titles */
-  near: 112,
+  /** a long history on its own is drawn closer, down to `least`, to keep to about this width */
+  wide: 560,
+  least: 48,
+  /** the same among other repositories, where a commit is a dot and says its title when pointed at */
+  near: 60,
   /** from the last commit to the heads */
   reach: 90,
-  head: 330,
+  head: 350,
   name: 24,
-  session: 42,
+  session: 46,
   more: 26,
   row: 62,
   /** a line's own y inside its row, below the commit titles above it */
@@ -132,10 +149,17 @@ export const TREE = {
   title: 52,
   gap: 28,
 } as const;
+/** A file's place in its repository, in rows under the branches. */
+export const FILE = { w: 190, h: 40, gapX: 18, gapY: 6 } as const;
+/** The same sizes where a repository has more branches at work than are drawn: only who is on them has to be read. */
+const DENSE = { step: 36, reach: 44, rise: 14, row: 40, bend: 30, head: 440 };
 
-/** How much a repository shows among the others, and on its own. The rest is folded, never dropped without saying. */
-const FEW = { commits: 2, trunk: 1, merged: 2, quiet: 3, sessions: 3 };
-const MANY = { commits: 8, trunk: 6, merged: 8, quiet: 40, sessions: 6 };
+/**
+ * How much a repository shows among the others, and on its own. The rest is folded, never dropped without saying, and
+ * whoever waits for someone always shows. `heads` are the branches someone is on.
+ */
+const FEW = { heads: 6, commits: 2, trunk: 1, merged: 2, quiet: 3, sessions: 3, files: 4 };
+const MANY = { heads: 16, commits: 4, trunk: 2, merged: 3, quiet: 40, sessions: 5, files: 12 };
 /** A branch nobody is on is worth showing among the others for this long after its last commit. */
 const QUIET_MS = 14 * 86_400_000;
 
@@ -202,7 +226,7 @@ export interface RepoTreeOptions {
   open?: ReadonlySet<string>;
   /** the repository is shown on its own */
   alone?: boolean;
-  /** commits to draw however far back they are */
+  /** commits (by hash), branches (by name), sessions (by id) and files (by path) to draw whatever else is folded */
   show?: Iterable<string>;
 }
 
@@ -218,6 +242,16 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
     if (on) on.push(f);
     else here.set(b, [f]);
   }
+  const asked = new Set<string>(o.show);
+  const mustShow = (f: FleetSession) => f.attention === "input" || asked.has(f.session.id);
+  // the group's sessions come with the most urgent first, and so do the branches they are on
+  const dense = !o.alone && here.size > cap.heads;
+  const hiddenKey = `branches:${group.key}`;
+  const folded = [...here].filter(
+    ([name, on], i) => i >= cap.heads && name !== history?.trunk && !asked.has(name) && !on.some(mustShow),
+  );
+  if (!isOpen(hiddenKey)) for (const [name] of folded) here.delete(name);
+  let hidden = isOpen(hiddenKey) ? 0 : folded.length;
   const line = (branch: string, more: Partial<Line> = {}): Line => {
     const sessions = here.get(branch) ?? [];
     return {
@@ -248,8 +282,6 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
   };
 
   const lines: Line[] = [];
-  const hiddenKey = `branches:${group.key}`;
-  let hidden = 0;
   if (history) {
     const trunk = line(history.trunk);
     claim(trunk, history.tip);
@@ -269,12 +301,14 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
     // the merges the trunk took lately, and those that brought in a branch someone is still on
     const refs = new Map([...branches.values()].map((b) => [b.sha, b.name]));
     const merges = trunk.own.filter((c) => c.parents.length > 1).reverse();
+    let older = 0;
     merges.forEach((m, i) => {
       const tip = m.parents[1] ?? "";
       const name = refs.get(tip) || mergedName(m.subject);
       const busy = here.has(name) && (branches.get(name)?.sha ?? tip) === tip;
-      if (name && name !== history.trunk && (busy || i < cap.merged))
-        pick(name, tip, { merge: m, ...(busy ? {} : { sessions: [], tone: "merged" }) });
+      if (!name || name === history.trunk) return;
+      if (!busy && i >= cap.merged && !asked.has(name) && !(o.alone && isOpen(hiddenKey))) older++;
+      else pick(name, tip, { merge: m, ...(busy ? {} : { sessions: [], tone: "merged" }) });
     });
     for (const [name] of here) {
       const b = branches.get(name);
@@ -284,10 +318,17 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
         pick(name, b.sha, { t: b.t });
       }
     }
-    const quiet = [...branches.values()].filter((b) => !picked.has(b.name) && !inTrunk.has(b.sha));
-    const all = o.alone || isOpen(hiddenKey);
-    const shown = quiet.filter((b, i) => all || (i < cap.quiet && o.now - b.t < QUIET_MS));
-    hidden = quiet.length - shown.length;
+    const crowd = new Set(hidden ? folded.map(([name]) => name) : []);
+    const quiet = [...branches.values()].filter(
+      (b) => !picked.has(b.name) && !inTrunk.has(b.sha) && !crowd.has(b.name),
+    );
+    // where there is no room for branches someone is on, there is none for those nobody is
+    const all = isOpen(hiddenKey) || (o.alone && !hidden);
+    const shown = quiet.filter(
+      (b, i) => all || asked.has(b.name) || (!hidden && !dense && i < cap.quiet && o.now - b.t < QUIET_MS),
+    );
+    // on its own, a repository can bring back all it ever merged
+    hidden += quiet.length - shown.length + (o.alone ? older : 0);
     for (const b of shown) pick(b.name, b.sha, { t: b.t });
     // oldest tip first, so that a branch cut from another one leaves the other its commits
     for (const { tip, line: l } of [...picked.values()].sort(
@@ -302,7 +343,7 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
 
   // ---------- which commits show ----------
 
-  const pins = new Set<string>(o.show);
+  const pins = new Set(asked);
   for (const l of lines) {
     if (l.from) pins.add(l.from.sha);
     if (l.merge) pins.add(l.merge.sha);
@@ -369,10 +410,21 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
     return col;
   };
   for (const i of items) colOf(i.id);
-  const step = o.alone ? TREE.col : TREE.near;
+  const { step, reach, rise, row, bend, head } = dense
+    ? DENSE
+    : {
+        step: o.alone
+          ? Math.min(TREE.col, Math.max(TREE.least, TREE.wide / (Math.max(0, ...cols.values()) + 1)))
+          : TREE.near,
+        reach: TREE.reach,
+        rise: TREE.rise,
+        row: TREE.row,
+        bend: 56,
+        head: TREE.head,
+      };
   const X = (id: string) => TREE.pad + 8 + (cols.get(id) ?? 0) * step;
   const lastCol = Math.max(-1, ...cols.values());
-  const headX = lastCol < 0 ? TREE.pad + 60 : TREE.pad + 8 + lastCol * step + TREE.reach;
+  const headX = lastCol < 0 ? TREE.pad + 60 : TREE.pad + 8 + lastCol * step + reach;
 
   // under the line it left, the latest to leave nearest, so no line crosses another
   const order: Line[] = [];
@@ -392,21 +444,27 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
     dots: [],
     heads: [],
     names: [],
+    files: [],
+    moreFiles: { n: 0, toggle: `files:${group.key}`, y: 0 },
     hidden,
+    rest: restOf(hidden, isOpen(hiddenKey) ? [] : folded.flatMap(([, on]) => on)),
+    dense,
     toggle: hiddenKey,
+    moreAt: 0,
     step,
-    w: headX + TREE.head + TREE.pad,
+    w: headX + head + TREE.pad,
     h: 0,
   };
   const Y = new Map<Line, number>();
   let top: number = TREE.title;
   for (const l of order) {
-    const y = top + TREE.rise;
+    const y = top + rise;
     Y.set(l, y);
     const more = `sessions:${l.id}`;
-    const shown = isOpen(more) ? l.sessions : l.sessions.slice(0, cap.sessions);
+    const some = dense ? 1 : cap.sessions;
+    const shown = l.sessions.filter((f, i) => isOpen(more) || i < some || mustShow(f));
     const left = l.sessions.length - shown.length;
-    let h: number = TREE.row;
+    let h: number = row;
     if (l.tone !== "merged") {
       const tall = TREE.name + shown.length * TREE.session + (left ? TREE.more : 0);
       tree.heads.push({
@@ -421,7 +479,7 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
         toggle: more,
         ...(l.t ? { t: l.t } : {}),
       });
-      h = Math.max(h, TREE.rise + tall);
+      h = Math.max(h, rise + tall);
     }
     top += h;
   }
@@ -434,14 +492,14 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
     let d: string;
     if (l.from && parent !== undefined) {
       const x = X(l.from.sha);
-      d = `M${x},${parent} C${x + 16},${parent} ${x + 8},${y} ${x + 56},${y} H${stop}`;
+      d = `M${x},${parent} C${x + bend * 0.3},${parent} ${x + bend * 0.15},${y} ${x + bend},${y} H${stop}`;
     } else d = `M${a ? X(a.id) - (history ? 0 : 20) : TREE.pad + 8},${y} H${stop}`;
     let rest: string | undefined;
     if (l.merge && b) {
       const [mx, my] = [X(l.merge.sha), Y.get(lines[0] as Line) ?? 0];
-      d += ` H${mx - 56} C${mx - 8},${y} ${mx - 16},${my} ${mx},${my}`;
+      d += ` H${mx - bend} C${mx - bend * 0.15},${y} ${mx - bend * 0.3},${my} ${mx},${my}`;
       if (l.sessions.length) rest = `M${end},${y} H${headX}`;
-    } else if (l.merge) rest = `M${l.from ? X(l.from.sha) + 56 : end},${y} H${headX}`;
+    } else if (l.merge) rest = `M${l.from ? X(l.from.sha) + bend : end},${y} H${headX}`;
     tree.lines.push({
       id: l.id,
       branch: l.branch,
@@ -463,8 +521,36 @@ export function repoTree(group: RepoGroup, history: RepoHistory | null, o: RepoT
       ...(i.commit ? { commit: i.commit } : {}),
       ...(i.toggle ? { toggle: i.toggle } : {}),
     });
-  tree.h = top + (hidden ? 30 : 10);
+  tree.moreAt = top - 2;
+  top += hidden ? 30 : 10;
+  const files = filesOn(group, o.now);
+  const { toggle: filesKey } = tree.moreFiles;
+  const some = files.filter(
+    ({ mark, now }, i) => isOpen(filesKey) || i < cap.files || now || asked.has(mark.file ?? ""),
+  );
+  if (some.length) {
+    const across = Math.max(1, Math.floor((tree.w - 2 * TREE.pad + FILE.gapX) / (FILE.w + FILE.gapX)));
+    top += 10;
+    some.forEach((d, i) => {
+      const [col, row] = [i % across, Math.floor(i / across)];
+      const x = TREE.pad + col * (FILE.w + FILE.gapX);
+      tree.files.push({ ...d, path: d.mark.file ?? "", x, y: top + row * (FILE.h + FILE.gapY) });
+    });
+    top += Math.ceil(some.length / across) * (FILE.h + FILE.gapY) + 8;
+    const n = files.length - some.length;
+    tree.moreFiles = { n, toggle: filesKey, y: top - 6 };
+    if (n) top += 26;
+  }
+  tree.h = top;
   return tree;
+}
+
+/** What is said of the branches left out. */
+function restOf(hidden: number, on: readonly FleetSession[]): string {
+  const working = on.filter((f) => f.attention === "active").length;
+  const who = on.length ? `${working || "none"} working` : "nobody on ";
+  const it = hidden === 1 ? "it" : "them";
+  return `${hidden} more ${hidden === 1 ? "branch" : "branches"}, ${who}${on.length ? "" : it}`;
 }
 
 /** Every repository's tree, packed to fill a viewport of shape `aspect`. */

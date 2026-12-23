@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFleet,
+  FILE,
   type GitCommit,
   type RepoHistory,
   type RepoTree,
@@ -157,6 +158,34 @@ describe("repository trees", () => {
     expect(repoTree(g, h, { now: NOW + 30 * 24 * HOUR }).hidden).toBe(5);
   });
 
+  it("in a crowd draws everyone who waits, the busiest branches, and what is asked for, and folds the rest", () => {
+    const n = 40;
+    const on = (i: number) => (i === 30 || i === 35 ? "requires_action" : i % 2 ? "running" : "idle");
+    const g = group(...Array.from({ length: n }, (_, i) => session(`s${i}`, `b${i}`, { status: on(i) })));
+    const h = history(
+      `a:; ${Array.from({ length: n }, (_, i) => `t${i}:a`).join("; ")}`,
+      "a",
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`b${i}`, `t${i}`])),
+    );
+    const t = repoTree(g, h, { now: NOW });
+    const names = (x: RepoTree) => x.heads.map((e) => e.branch);
+    expect(t.dense).toBe(true);
+    expect(names(t)).toEqual(expect.arrayContaining(["b30", "b35"]));
+    expect(t.heads).toHaveLength(7); // the trunk and six more
+    expect(t.hidden).toBe(34);
+    expect(t.rest).toMatch(/^34 more branches, \d+ working$/);
+    // what is gone to is drawn without unfolding the others
+    const asked = repoTree(g, h, { now: NOW, show: ["s2", "b4"] });
+    expect(names(asked)).toEqual(expect.arrayContaining(["b2", "b4"]));
+    expect(asked.hidden).toBe(32);
+    expect(repoTree(g, h, { now: NOW, open: new Set([t.toggle]) }).hidden).toBe(0);
+  });
+
+  it("never folds a session that waits, however many are on its branch", () => {
+    const g = group(...Array.from({ length: 9 }, (_, i) => session(`w${i}`, "main", { status: "requires_action" })));
+    expect(repoTree(g, null, { now: NOW }).heads[0]).toMatchObject({ more: 0 });
+  });
+
   it("draws branches from the sessions alone where there is no history", () => {
     const t = repoTree(group(session("s", "pay"), session("r", "")), null, { now: NOW });
     expect(t.dots).toEqual([]);
@@ -182,4 +211,49 @@ describe("repository trees", () => {
     expect(scene.focus.y1 - scene.focus.y0).toBeLessThan(scene.bounds.y1 - scene.bounds.y0);
     expect(repoScene([]).bounds).toEqual({ x0: 0, y0: 0, x1: 0, y1: 0 });
   });
+});
+
+describe("files in a repository", () => {
+  const doc = (file: string, ago: number, act: "read" | "write" = "write") => ({ file, act, call: file, t: NOW - ago });
+  const files = (docs: ReturnType<typeof doc>[], alone = false, show: string[] = []) =>
+    repoTree(group(session("a", "main", { docs })), null, { now: NOW, open: new Set(), alone, show }).files;
+
+  it("draws what agents wrote and the documents they read, the one in hand first", () => {
+    const got = files([
+      doc("src/a.ts", HOUR, "read"),
+      doc("src/b.ts", 2 * HOUR),
+      doc("docs/old.md", HOUR, "read"),
+      doc("plan.md", 1000),
+    ]);
+    expect(got.map((f) => f.path)).toEqual(["plan.md", "docs/old.md", "src/b.ts"]);
+    expect(got.map((f) => f.now)).toEqual([true, false, false]);
+  });
+
+  it("keeps them inside the outline, apart from each other, and folds the rest", () => {
+    const many = Array.from({ length: 20 }, (_, i) => doc(`d${i}.md`, HOUR + i));
+    const t = repoTree(group(session("a", "main", { docs: many })), null, { now: NOW, open: new Set(), alone: true });
+    expect(t.files).toHaveLength(12);
+    expect(t.moreFiles.n).toBe(8);
+    expect(new Set(t.files.map((f) => `${f.x},${f.y}`)).size).toBe(12);
+    for (const f of t.files) {
+      expect(f.x + FILE.w).toBeLessThanOrEqual(t.w);
+      expect(f.y + FILE.h).toBeLessThanOrEqual(t.h);
+    }
+    // one that is asked for is drawn, however old
+    expect(files(many, true, ["d19.md"]).map((f) => f.path)).toContain("d19.md");
+  });
+});
+
+it("folds branches merged long ago, and brings them back when asked", () => {
+  const n = 6;
+  const log = ["m0", ...Array.from({ length: n }, (_, i) => `b${i + 1}: m${i}; m${i + 1}: m${i} b${i + 1}`)].join("; ");
+  const tree = (over: { open?: ReadonlySet<string>; alone?: boolean }) =>
+    repoTree(group(session("a", "main")), history(log, `m${n}`), { now: NOW, open: new Set(), alone: true, ...over });
+  const t = tree({});
+  expect(t.names).toHaveLength(3);
+  expect(t.hidden).toBe(3);
+  const all = tree({ open: new Set([t.toggle]) });
+  expect(all.names).toHaveLength(n);
+  expect(all.hidden).toBe(0);
+  expect(tree({ alone: false }).hidden).toBe(0);
 });

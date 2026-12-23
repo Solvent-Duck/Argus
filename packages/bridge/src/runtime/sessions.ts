@@ -2,23 +2,31 @@
 // agents, whether its agents can be resumed). Summaries are cached by file size and mtime, so listing stays cheap.
 
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
 import {
   type AgentEvent,
   type ArgusHeader,
+  clip,
   commitOf,
   DEFAULT_AGENT,
+  docMarks,
+  freshDocs,
+  isAsk,
   isPlaceholderTurn,
+  isSecretFile,
+  logDocs,
   parseJsonl,
   promptTitle,
   repositoryOf,
+  type SessionDigest,
   type SessionStatus,
   type SessionSummary,
   type SessionTrail,
   saidIn,
   toolVerb,
   trailOf,
+  waitingAfter,
 } from "@argus/core";
 import { rosterOf } from "./workspace.ts";
 
@@ -67,8 +75,12 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
   const repository = header?.repository ?? (header?.repo && !header.host ? repositoryAt(header.repo) : "");
   let status: SessionStatus | undefined;
   let verb = "";
+  let waiting: SessionDigest["waiting"] = [];
   const commits: string[] = [];
+  const docs = freshDocs({ cwd: header?.cwd, repo: header?.repo });
   for (const e of events) {
+    logDocs(docs, e);
+    waiting = waitingAfter(waiting, e);
     if (e.type === "argus" && e.subtype === "meta") {
       if (typeof e.title === "string") title = e.title;
       if (Array.isArray(e.tags)) tags = e.tags;
@@ -106,6 +118,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
   const roster = rosterOf(events);
   const lead = roster[0];
   const created = header?.created ?? new Date(mtimeMs).toISOString();
+  const marks = docMarks(docs, Date.parse(created) || 0);
   const lastT = Math.max(0, ...events.map((e) => e._t ?? 0));
   return {
     id,
@@ -133,8 +146,34 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     ...(status ? { status } : {}),
     // whether a session run here is working is for the manager to say; one that is watched says so itself
     ...(verb && (!watched || status === "running") ? { verb } : {}),
+    ...(waiting[0] ? { asks: clip(waiting[0].text, 200) } : {}),
+    ...(waiting.some((w) => isAsk(w.id)) ? { answerable: true } : {}),
     ...(commits.length ? { commits: commits.slice(-100) } : {}),
+    ...(marks.length ? { docs: marks } : {}),
   };
+}
+
+/** The most of a file the page is given. */
+const DOC_MAX = 1024 * 1024;
+/**
+ * The text of a file a session on this machine read or wrote, by its path in the repository; null for any other. The
+ * page cannot name a file no agent touched, nor reach one outside the folder through a link.
+ */
+export function readDoc(s: SessionSummary, path: string): string | null {
+  if (s.host || isSecretFile(path) || !s.docs?.some((d) => d.file === path)) return null;
+  // the checkout it works in may not be the repository's main one
+  for (const root of [s.cwd, s.repo]) {
+    if (!root) continue;
+    try {
+      const file = realpathSync(join(root, path));
+      if (!file.startsWith(realpathSync(root) + sep) || isSecretFile(file)) continue;
+      const st = statSync(file);
+      if (st.isFile() && st.size <= DOC_MAX) return readFileSync(file, "utf8");
+    } catch {
+      // not there: it is new, or gone, or in the other one
+    }
+  }
+  return null;
 }
 
 const trails = new Map<string, { key: string; trail: SessionTrail }>();

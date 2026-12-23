@@ -8,7 +8,7 @@ import type { FleetSession } from "./fleet.ts";
 import { commitOf, nextOf } from "./flow.ts";
 import type { GitCommit, RepoGroup, RepoHistory } from "./repo.ts";
 import type { Status, Work } from "./state.ts";
-import { type TicketFlow, type TicketList, ticketFlow, ticketsBySession } from "./tickets.ts";
+import { type TicketList, ticketsBySession } from "./tickets.ts";
 import { WorkspaceTimeline } from "./workspace.ts";
 
 export interface TrailStep {
@@ -116,6 +116,7 @@ export interface AgentRow {
   x: number;
   y: number;
   w: number;
+  h: number;
   /** still being read */
   loading: boolean;
   /** the ticket it is on */
@@ -124,7 +125,6 @@ export interface AgentRow {
 }
 export interface AgentRows {
   rows: AgentRow[];
-  tickets?: TicketFlow & { x: number; y: number };
   /** agents left out, and the key that brings them in */
   more: number;
   toggle: string;
@@ -150,16 +150,16 @@ export const ROW = {
 const READABLE = 1700;
 /** Agents shown before "more", and commits before they fold. */
 const AGENTS = 8;
-const COMMITS = 3;
+const COMMITS = 1;
 /** Reads are listed in a second column from here on. */
 const SPLIT = 8;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const agentsKey = (g: RepoGroup) => `agents:${g.key}`;
 
-/** The agents whose rows show, the ones that need someone first. */
-export const agentsShown = (g: RepoGroup, open: ReadonlySet<string>): FleetSession[] =>
-  open.has(agentsKey(g)) ? g.sessions : g.sessions.slice(0, AGENTS);
+/** The agents whose rows show, the ones that need someone first; `show` are ids of others that are asked for. */
+export const agentsShown = (g: RepoGroup, open: ReadonlySet<string>, show: readonly string[] = []): FleetSession[] =>
+  g.sessions.filter((f, i) => i < AGENTS || open.has(agentsKey(g)) || show.includes(f.session.id));
 
 const workDetail = (w: TrailWork): string => {
   const failed = w.steps.filter((s) => s.status === "failed").length;
@@ -276,26 +276,25 @@ function pullOf(f: FleetSession, { pr, commits }: SessionTrail, history: RepoHis
 }
 
 /**
- * The rows and the tickets, below a tree of the given size: in two columns where both can be read at once and that draws
- * the whole larger in a viewport of shape `aspect`, else in one; and at the tree's right, where its sessions are. The
- * tickets are one more cell: the first of two columns, or under the agents in one. Opening a box moves only what comes
- * after it in its row, below it, and beside it.
+ * The rows: in two columns where both can be read at once and that draws the whole larger in a viewport of shape
+ * `aspect`, else in one. Opening a box moves only what comes after it in its row, below it, and beside it.
  */
 export function agentRows(
   g: RepoGroup,
   trails: ReadonlyMap<string, SessionTrail>,
   history: RepoHistory | null,
-  o: { open: ReadonlySet<string>; tree: { w: number; h: number }; aspect: number; tickets?: TicketList | undefined },
+  o: {
+    open: ReadonlySet<string>;
+    show?: readonly string[];
+    aspect: number;
+    /** to say which each is on */
+    tickets?: TicketList | undefined;
+  },
 ): AgentRows {
-  const shown = agentsShown(g, o.open);
-  type Cell = { w: number; h: number; f?: FleetSession; boxes: RowBox[]; flow?: TicketFlow };
-  const measure = (open: ReadonlySet<string>, n: number): Cell[] => {
-    const rows = shown.map((f): Cell => ({ f, ...rowOf(f, trails.get(f.session.id), history, open) }));
-    if (!o.tickets?.tickets.length) return rows;
-    const flow = ticketFlow(o.tickets, g.sessions, { open, key: g.key });
-    const cell: Cell = { w: flow.w, h: flow.h, boxes: [], flow };
-    return n > 1 ? [cell, ...rows] : [...rows, cell];
-  };
+  const shown = agentsShown(g, o.open, o.show);
+  type Cell = { w: number; h: number; f: FleetSession; boxes: RowBox[] };
+  const measure = (open: ReadonlySet<string>): Cell[] =>
+    shown.map((f): Cell => ({ f, ...rowOf(f, trails.get(f.session.id), history, open) }));
   /** Which column each goes in: the shortest so far, so that a tall one leaves no hole beside it. */
   const share = (list: readonly Cell[], n: number): number[] => {
     const tall = Array.from({ length: n }, () => 0);
@@ -317,42 +316,43 @@ export function agentRows(
   // columns and place are decided with everything closed, so that opening something never moves it
   const none: ReadonlySet<string> = new Set();
   const closed = (n: number) => {
-    const list = measure(none, n);
+    const list = measure(none);
     const cols = share(list, n);
     return { cols, ...size(list, cols, n) };
   };
   const [one, two] = [closed(1), closed(2)];
-  const scale = ({ wide, tall }: typeof one) => Math.min(o.aspect / Math.max(o.tree.w, wide), 1 / (o.tree.h + tall));
-  const cells = shown.length + (o.tickets?.tickets.length ? 1 : 0);
-  const n = cells > 1 && o.aspect >= 1 && two.wide <= READABLE && scale(two) >= scale(one) ? 2 : 1;
-  const { cols, wide: was } = n > 1 ? two : one;
-  const x0 = Math.max(0, o.tree.w - was);
-  const y0 = o.tree.h + ROW.gapY;
-  const list = measure(o.open, n);
+  const scale = ({ wide, tall }: typeof one) => Math.min(o.aspect / wide, 1 / tall);
+  const n = shown.length > 1 && o.aspect >= 1 && two.wide <= READABLE && scale(two) >= scale(one) ? 2 : 1;
+  const { cols } = n > 1 ? two : one;
+  const list = measure(o.open);
   const { w, wide, tall } = size(list, cols, n);
-  const next = w.map(() => y0);
+  const next = w.map(() => 0);
   const on = o.tickets ? ticketsBySession(o.tickets, g.sessions) : undefined;
   const rows: AgentRow[] = [];
-  let tickets: AgentRows["tickets"];
   list.forEach((c, i) => {
     const col = cols[i] ?? 0;
-    const x = x0 + (col ? (w[0] ?? 0) + ROW.gapX : 0);
-    const y = next[col] ?? y0;
+    const x = col ? (w[0] ?? 0) + ROW.gapX : 0;
+    const y = next[col] ?? 0;
     next[col] = y + c.h + ROW.gapY;
-    if (c.flow) tickets = { ...c.flow, x, y };
-    if (!c.f) return;
     const { id } = c.f.session;
     const ticket = on?.get(id);
-    rows.push({ f: c.f, x, y, w: c.w, loading: !trails.has(id), boxes: c.boxes, ...(ticket ? { ticket } : {}) });
+    rows.push({
+      f: c.f,
+      x,
+      y,
+      w: c.w,
+      h: c.h,
+      loading: !trails.has(id),
+      boxes: c.boxes,
+      ...(ticket ? { ticket } : {}),
+    });
   });
-  const bottom = y0 + tall;
   const more = g.sessions.length - shown.length;
   return {
     rows,
-    ...(tickets ? { tickets } : {}),
     more,
     toggle: agentsKey(g),
-    moreAt: { x: x0, y: bottom + 14 },
-    bounds: { x0: 0, y0: 0, x1: Math.max(o.tree.w, x0 + wide), y1: bottom + (more ? 44 : 0) },
+    moreAt: { x: 0, y: tall + 14 },
+    bounds: { x0: 0, y0: 0, x1: Math.max(ROW.min, wide), y1: tall + (more ? 44 : 0) },
   };
 }

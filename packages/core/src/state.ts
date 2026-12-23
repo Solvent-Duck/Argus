@@ -15,6 +15,7 @@ import {
 import { distilledOps, distilledSchema } from "./distill.ts";
 import {
   type AgentEvent,
+  type ArgusControlRequest,
   type ArgusEvent,
   type AttachmentRef,
   type ContentBlock,
@@ -214,6 +215,18 @@ export interface Control {
   /** for a permission to send a message the agent presented: that message, as it stood when asked */
   envelope?: { id: string; message: MessageVisual };
 }
+/** A request as it stands before anyone answers it. */
+export const pendingControl = (e: Omit<ArgusControlRequest, "type" | "subtype">, t: number): Control => ({
+  id: e.id,
+  kind: e.kind,
+  tool: e.tool ?? "",
+  toolUseId: e.tool_use_id,
+  input: e.input ?? {},
+  meta: e.meta ?? {},
+  status: "pending",
+  response: undefined,
+  t,
+});
 export type TaskStatus = "running" | "completed" | "failed" | "stopped";
 /**
  * A sub-agent (an `Agent`/`Task` call) or other background task. Everything a sub-agent does carries its call's
@@ -699,15 +712,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       // a send of a message the agent presented: the card draws the envelope as it stood when asked
       const sent = ev.kind === "permission" ? messageSentBy(S.visuals, ev.tool ?? "", ev.input ?? {}) : undefined;
       S.controls.set(ev.id, {
-        id: ev.id,
-        kind: ev.kind,
-        tool: ev.tool ?? "",
-        toolUseId: ev.tool_use_id,
-        input: ev.input ?? {},
-        meta: ev.meta ?? {},
-        status: "pending",
-        response: undefined,
-        t,
+        ...pendingControl(ev, t),
         ...(sent ? { envelope: { id: sent.id, message: sent.visual as MessageVisual } } : {}),
       });
       S.chat.push({ kind: "control", id: ev.id, t });
@@ -785,6 +790,7 @@ function onArgus(S: RunState, ev: ArgusEvent, t: number): void {
       S.chat.push({ kind: "marker", text: ev.fork ? `Forked from ${ev.from}` : "Resumed", t });
       return;
     case "partial":
+    case "drafting":
       // live typing only: the web app shows it outside the timeline
       return;
     case "header":

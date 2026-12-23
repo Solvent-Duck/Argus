@@ -1,9 +1,9 @@
-import { currentBoard, workspace } from "../engine/player.ts";
+import { workspace } from "../engine/player.ts";
 import { setView, useApp } from "../engine/store.ts";
 
 /**
  * Switches between ways of looking at an agent's work: the whole-run canvas, the team canvas (when there is a
- * team), and the one-step-at-a-time Glance view. Home, the Board, is a step back (see HomeButton).
+ * team), and the one-step-at-a-time Glance view. The levels above it are on the path beside it.
  */
 export function ViewToggle() {
   const view = useApp((s) => s.view);
@@ -40,28 +40,14 @@ export function ViewToggle() {
       >
         Glance
       </button>
+      <button
+        className="chipbtn"
+        type="button"
+        onClick={() => setView("board")}
+        title="Every agent of this session at once, and what each last produced"
+      >
+        Board
+      </button>
     </div>
-  );
-}
-
-/** Back to the Board, with how many agents are waiting on you there. */
-export function HomeButton() {
-  useApp((s) => s.rev);
-  const waiting = currentBoard().filter((w) => w.attention === "input").length;
-  return (
-    <button
-      className="chipbtn home-btn"
-      type="button"
-      onClick={() => setView("board")}
-      title="Every agent at once: who needs you, who is working, what each last produced"
-    >
-      <span aria-hidden="true">←</span> Board
-      {waiting > 0 && (
-        <span className="home-waiting">
-          {waiting}
-          <span className="sr-only"> waiting for you</span>
-        </span>
-      )}
-    </button>
   );
 }

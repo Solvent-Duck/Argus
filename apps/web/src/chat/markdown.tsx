@@ -41,7 +41,7 @@ function inline(text: string, onPlace: OnPlace): ReactNode[] {
 
 type Block = { id: number } & (
   | { type: "h"; level: number; text: string }
-  | { type: "ul" | "ol"; items: string[] }
+  | { type: "ul" | "ol"; items: string[]; start: number }
   | { type: "code"; text: string }
   | { type: "table"; head: string[]; rows: string[][] }
   | { type: "p"; text: string }
@@ -96,7 +96,7 @@ export function parseBlocks(src: string): Block[] {
       const kind = li[1] ? "ol" : "ul";
       const prev = blocks.at(-1);
       if (prev && prev.type === kind) prev.items.push(li[2] ?? "");
-      else blocks.push({ id: blocks.length, type: kind, items: [li[2] ?? ""] });
+      else blocks.push({ id: blocks.length, type: kind, items: [li[2] ?? ""], start: Number(li[1] ?? 1) });
       continue;
     }
     if (!line.trim()) flush();
@@ -106,10 +106,20 @@ export function parseBlocks(src: string): Block[] {
   return blocks;
 }
 
-function List({ items, ordered, onPlace }: { items: string[]; ordered: boolean; onPlace: OnPlace }) {
+function List({
+  items,
+  ordered,
+  start,
+  onPlace,
+}: {
+  items: string[];
+  ordered: boolean;
+  start: number;
+  onPlace: OnPlace;
+}) {
   const lis = items.map((t, j) => ({ t, key: `${j}:${t.slice(0, 24)}` }));
   const children = lis.map(({ t, key }) => <li key={key}>{inline(t, onPlace)}</li>);
-  return ordered ? <ol>{children}</ol> : <ul>{children}</ul>;
+  return ordered ? <ol start={start}>{children}</ol> : <ul>{children}</ul>;
 }
 
 /** A table in its own scroll box, so a wide one scrolls rather than widening the card. */
@@ -163,7 +173,7 @@ export function Markdown({
             );
           case "ul":
           case "ol":
-            return <List key={b.id} items={b.items} ordered={b.type === "ol"} onPlace={onPlace} />;
+            return <List key={b.id} items={b.items} ordered={b.type === "ol"} start={b.start} onPlace={onPlace} />;
           case "code":
             return <pre key={b.id}>{b.text}</pre>;
           case "table":

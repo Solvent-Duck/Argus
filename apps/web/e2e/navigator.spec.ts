@@ -79,16 +79,10 @@ test("asking the navigator moves the canvas, and what it names leads there again
   await expect(panel).toHaveCount(0);
   for (const i of [0, 4, 8]) {
     await inSight(page, `agent/claude-nav-${stamp}-${i}`);
-    await expect(page.locator(`[data-at="agent/claude-nav-${stamp}-${i}"]`).last()).not.toHaveCSS(
-      "background-color",
-      "rgba(0, 0, 0, 0)",
-    );
+    await expect(page.locator(`[data-at="agent/claude-nav-${stamp}-${i}"]`).last()).toHaveCSS("outline-style", "solid");
   }
   await page.getByRole("button", { name: "Clear 3 marks" }).click();
-  await expect(page.locator(`[data-at="agent/claude-nav-${stamp}-0"]`).last()).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
+  await expect(page.locator(`[data-at="agent/claude-nav-${stamp}-0"]`).last()).not.toHaveCSS("outline-style", "solid");
 
   // a link in the reply goes to what it names
   await nav.getByRole("button", { name: "this one" }).click();
@@ -103,7 +97,7 @@ test("asking the navigator moves the canvas, and what it names leads there again
 
 test("an agent is spoken to from the fleet, without leaving it", async ({ page }) => {
   const stamp = Date.now().toString(36);
-  await page.goto("/");
+  await page.goto("/#canvas");
   await page.locator("#q").fill(`Talk ${stamp}`);
   await page.keyboard.press("Enter");
   await expect(page.locator(".msg-user").first()).toContainText(`Talk ${stamp}`);
@@ -119,4 +113,11 @@ test("an agent is spoken to from the fleet, without leaving it", async ({ page }
   // the navigator is where it was left
   await chat.getByRole("button", { name: "Navigator" }).click();
   await expect(page.locator("#navlog")).toContainText(`Talk ${stamp}`);
+
+  // it is in no repository, which is a level like any other
+  await page.getByRole("button", { name: "All repositories" }).or(page.locator(".path strong")).first().click();
+  await page.locator(".repo").getByRole("button", { name: "No repository" }).click();
+  await expect(page.locator(".repo.alone")).toContainText(`Talk ${stamp}`);
+  await page.reload();
+  await expect(page.locator(".repo.alone")).toContainText(`Talk ${stamp}`);
 });

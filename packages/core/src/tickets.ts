@@ -1,6 +1,7 @@
 // The tickets a repository's work comes from, as a flow: what blocks what, left to right, each with the agent on it.
 // Nothing here knows which tracker they came from; the bridge turns the tracker's own shape into `Ticket`.
 
+import { type DocOn, ticketsOn } from "./docs.ts";
 import type { FleetSession } from "./fleet.ts";
 
 export interface Ticket {
@@ -49,12 +50,48 @@ export function ticketsBySession(list: TicketList, sessions: readonly FleetSessi
   return out;
 }
 
+/**
+ * A repository's tickets with those its agents read or wrote that the tracker did not list: Argus may have no key for it,
+ * or the ticket was made a moment ago. What an agent just called a ticket is newer than what the tracker last said.
+ */
+export function withTouched(
+  list: TicketList | undefined,
+  sessions: readonly FleetSession[],
+  now: number,
+): TicketList | undefined {
+  const on = ticketsOn(sessions, now);
+  if (!on.size) return list;
+  const known = new Set(list?.tickets.map((t) => t.id));
+  const named = (list?.tickets ?? []).map((t) => {
+    const m = on.get(t.id)?.mark;
+    return m?.act === "write" && m.title ? { ...t, title: m.title } : t;
+  });
+  const more = [...on].flatMap(([id, { mark }]): Ticket[] =>
+    known.has(id)
+      ? []
+      : [
+          {
+            id,
+            title: mark.title ?? id,
+            url: mark.url ?? "",
+            state: "",
+            kind: "todo",
+            blockedBy: [],
+            description: "",
+          },
+        ],
+  );
+  return { source: "", about: "", more: false, ...list, tickets: [...named, ...more] };
+}
+
 export interface TicketCard {
   ticket: Ticket;
   x: number;
   y: number;
   /** the sessions on it, the most urgent first */
   agents: FleetSession[];
+  /** the last agent to read or write the ticket itself */
+  doc?: DocOn;
 }
 export interface TicketFlow {
   cards: TicketCard[];
@@ -69,7 +106,7 @@ export interface TicketFlow {
   h: number;
 }
 
-export const TICKET = { w: 172, h: 64, gapX: 44, gapY: 12, head: 44, min: 380 } as const;
+export const TICKET = { w: 208, h: 66, gapX: 40, gapY: 12, head: 44, min: 380 } as const;
 /** Tickets shown before "more". */
 const SHOWN = 12;
 
@@ -79,12 +116,14 @@ const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
 export function ticketFlow(
   list: TicketList,
   sessions: readonly FleetSession[],
-  o: { open: ReadonlySet<string>; key: string },
+  o: { open: ReadonlySet<string>; key: string; now: number },
 ): TicketFlow {
   const toggle = `tickets:${o.key}`;
   const on = ticketsBySession(list, sessions);
   const agents = (t: Ticket) => sessions.filter((f) => on.get(f.session.id) === t.id);
-  const rank = (t: Ticket) => (agents(t).length ? 0 : t.kind === "doing" ? 1 : t.kind === "todo" ? 2 : 3);
+  const touched = ticketsOn(sessions, o.now);
+  const rank = (t: Ticket) =>
+    agents(t).length || touched.has(t.id) ? 0 : t.kind === "doing" ? 1 : t.kind === "todo" ? 2 : 3;
   const wanted = list.tickets.filter((t) => rank(t) < 3).sort((a, b) => rank(a) - rank(b));
   const main = o.open.has(toggle) ? wanted : wanted.slice(0, SHOWN);
   const blockers = new Set(main.flatMap((t) => t.blockedBy));
@@ -147,7 +186,10 @@ export function ticketFlow(
   loose.forEach((t, i) => {
     at.set(t.id, { x: (i % 3) * (TICKET.w + TICKET.gapX), y: top + Math.floor(i / 3) * step });
   });
-  const cards = shown.map((t): TicketCard => ({ ticket: t, agents: agents(t), ...(at.get(t.id) ?? { x: 0, y: top }) }));
+  const cards = shown.map((t): TicketCard => {
+    const doc = touched.get(t.id);
+    return { ticket: t, agents: agents(t), ...(doc ? { doc } : {}), ...(at.get(t.id) ?? { x: 0, y: top }) };
+  });
   const edges = shown.flatMap((t) =>
     from(t).flatMap((b) => {
       const [p, q] = [at.get(b.id), at.get(t.id)];

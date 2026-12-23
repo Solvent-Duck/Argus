@@ -2,7 +2,7 @@
 // Sub-agent runs (and, once agents can ask each other, consults) appear as nested threads, collapsed by default.
 
 import type { AgentProfile, ChatItem, Control, Work } from "@argus/core";
-import { promptTitle, unwrapPrompt } from "@argus/core";
+import { isAsk, promptTitle, unwrapPrompt } from "@argus/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { CALL_GLYPH } from "../canvas/NodeView.tsx";
@@ -174,6 +174,8 @@ export function ChatPanel({ shown }: { shown: boolean }) {
   const runId = useApp((s) => s.runId);
   const session = useApp((s) => s.session);
   const watching = useApp((s) => s.watching);
+  const asked = useApp((s) => s.asks);
+  const asks = watching && mode === "live" ? asked : [];
   const highlight = useApp((s) => s.highlight);
   const partial = useApp((s) => s.partial);
   const sheetOpen = useApp((s) => s.sheetOpen);
@@ -205,7 +207,7 @@ export function ChatPanel({ shown }: { shown: boolean }) {
     const ans = answers[answers.length - 1];
     if (ans && mode !== "live") log.scrollTop = Math.max(0, ans.offsetTop - log.offsetTop - 80);
     else log.scrollTop = log.scrollHeight;
-  }, [rows, sheetOpen, shown]);
+  }, [rows, asked, sheetOpen, shown]);
 
   useEffect(() => {
     if (!sheetOpen) return;
@@ -222,7 +224,7 @@ export function ChatPanel({ shown }: { shown: boolean }) {
   const first = rows.find((r) => r.kind === "chat" && r.item.kind === "user");
   const about = first?.kind === "chat" && first.item.kind === "user" ? promptTitle(first.item.text, 90) : "";
 
-  const waiting = workspace.agentIds().some((id) => agentStatus(id).status === "requires_action");
+  const waiting = asks.length > 0 || workspace.agentIds().some((id) => agentStatus(id).status === "requires_action");
   const peek = waiting ? "Waiting for your answer" : working.length ? "Working…" : peekOf(rows);
 
   return (
@@ -379,6 +381,13 @@ export function ChatPanel({ shown }: { shown: boolean }) {
               </div>
             );
           })}
+          {watching &&
+            asks.map((w) => (
+              <div key={`${w.id} ${w.text}`} className="row-agent">
+                <ControlCard control={w.control} of={{ id: watching, live: isAsk(w.id) }} />
+                {!isAsk(w.id) && <p className="muted">Answer it where the session runs.</p>}
+              </div>
+            ))}
           {errors.map(({ id, e }) => (
             <p key={id} className="note error">
               {multi ? `${agentName(id, roster)}: ` : ""}

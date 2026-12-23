@@ -1,8 +1,16 @@
 // App state. The run itself lives in the Timeline (see player.ts); React subscribes to `rev`
 // and re-derives the scene, so clock ticks alone re-render little.
 
-import { type AgentProfile, DEFAULT_AGENT, DEFAULT_PROFILE, type SceneOptions, type SessionStatus } from "@argus/core";
+import {
+  type AgentProfile,
+  DEFAULT_AGENT,
+  DEFAULT_PROFILE,
+  type SceneOptions,
+  type SessionDigest,
+  type SessionStatus,
+} from "@argus/core";
 import { create } from "zustand";
+import { arrive } from "./levels.ts";
 
 export type Mode = "recorded" | "live";
 export type Theme = "system" | "light" | "dark";
@@ -35,7 +43,7 @@ export interface LiveSession {
 /** The session that started the one on the canvas, and those it started, on its clock. */
 export type SessionLinks = Pick<SceneOptions, "startedBy" | "started">;
 
-export type Look = { repo: string } & ({ sha: string } | { branch: string } | { ticket: string });
+export type Look = { repo: string } & ({ sha: string } | { branch: string } | { ticket: string } | { file: string });
 
 export interface AppState {
   /** bumps when the run state changes */
@@ -87,18 +95,26 @@ export interface AppState {
   fleetRev: number;
   /** a session started outside Argus that the page is following, read-only */
   watching: string | null;
+  /** what the watched session waits for someone to allow or answer */
+  asks: SessionDigest["waiting"];
   /** the session looked into from the fleet, beside it */
   peek: string | null;
   /** or the commit or branch looked into, and the repository it is in (its key on the fleet) */
   look: Look | null;
   /** the repository the fleet is showing on its own, by key */
   repo: string | null;
+  /** in it, the branch whose agents are shown (`ALL_AGENTS`: every one's); null for its git tree */
+  agents: string | null;
+  /** what is unfolded on the fleet's canvases, by key; kept as you go in and out */
+  unfolded: ReadonlySet<string>;
   /** the panel shows the navigator (true) or the chat (false); null leaves it to the view */
   nav: boolean | null;
   /** addresses the fleet's canvas is to bring out, unfolding what they are in, until you move it yourself */
   going: readonly string[];
   /** addresses lit up on the fleet */
   lit: readonly string[];
+  /** the agent whose files and tickets the fleet goes to as it works on them; "any": whoever is at work */
+  following: string | null;
   links: SessionLinks;
   /** a card to bring into view; a new object each time, so going to the same one again moves there again */
   reveal: { id: string } | null;
@@ -128,7 +144,7 @@ export const useApp = create<AppState>(() => ({
   highlight: null,
   selected: null,
   frames: new Map(),
-  legendOpen: true,
+  legendOpen: false,
   theme: storedTheme(),
   notice: null,
   partial: null,
@@ -145,12 +161,15 @@ export const useApp = create<AppState>(() => ({
   hidden: new Set(),
   fleetRev: 0,
   watching: null,
+  asks: [],
   peek: null,
   look: null,
-  repo: repoFromUrl(),
+  ...repoFromUrl(),
+  unfolded: new Set(),
   nav: null,
   going: [],
   lit: [],
+  following: storedFollowing(),
   links: {},
   reveal: null,
 }));
@@ -161,27 +180,81 @@ function isAgentView(v: unknown): v is AgentView {
   return v === "canvas" || v === "team" || v === "glance";
 }
 
-/** Home (the Board), unless the address names a way of looking at an agent's work (`#canvas`, `#glance`, `#team`). */
+/** The fleet, from the top, unless the address names the Board or a way of looking at an agent's work (`#canvas`). */
 function viewFromUrl(): View {
   const hash = typeof location === "object" ? (location.hash.slice(1).split("/")[0] ?? "") : "";
-  return isAgentView(hash) || hash === "fleet" ? hash : "board";
+  return isAgentView(hash) || hash === "board" ? hash : "fleet";
 }
 
-/** The repository in the address (`#fleet/owner%2Fname`). */
-function repoFromUrl(): string | null {
-  const at = typeof location === "object" ? /^#fleet\/(.+)$/.exec(location.hash)?.[1] : undefined;
+/** Every agent in a repository, whatever branch it is on. No branch can have this name. */
+export const ALL_AGENTS = "*";
+
+/** The repository in the address, and whose agents: `#fleet/owner%2Fname`, then `/agents` or `/agents/<branch>`. */
+function repoFromUrl(): { repo: string | null; agents: string | null } {
+  const at = typeof location === "object" ? /^#fleet\/([^/]*)(\/agents(?:\/(.+))?)?$/.exec(location.hash) : null;
   try {
-    return at ? decodeURIComponent(at) : null;
+    const branch = at?.[3] ? decodeURIComponent(at[3]) : ALL_AGENTS;
+    return { repo: at ? decodeURIComponent(at[1] ?? "") : null, agents: at?.[2] ? branch : null };
   } catch {
-    return null;
+    return { repo: null, agents: null };
   }
 }
 
-/** Shows one repository on its own, or all of them. A step in the browser's history, so Back goes up again. */
-export function openRepo(key: string | null): void {
-  if (key === get().repo) return;
-  set({ repo: key, peek: null, look: null, going: [], lit: [] });
-  history.pushState(history.state, "", key ? `#fleet/${encodeURIComponent(key)}` : "#fleet");
+/** The session an agent's canvas is showing, if it is one the fleet knows. */
+export const sessionShown = (s: AppState): string | undefined =>
+  s.session?.id ?? s.watching ?? /^rec:(.+)\.jsonl$/.exec(s.runId)?.[1];
+
+/** How far in you are: the Board is not on the way. */
+const depth = (s: AppState): number =>
+  s.view === "board" ? 0 : s.view !== "fleet" ? 4 : s.agents ? 3 : s.repo !== null ? 2 : 1;
+
+/** Goes to another level, and tells the canvas that appears there where you came from. */
+function move(to: Partial<AppState>): void {
+  const was = get();
+  set({ glancePinned: null, ...to });
+  const [a, b] = [depth(was), depth(get())];
+  if (!a || !b || a === b) return;
+  const branch = was.agents && was.agents !== ALL_AGENTS ? was.agents : undefined;
+  const from = { session: a === 4 ? sessionShown(was) : undefined, repo: was.repo ?? undefined, branch };
+  arrive(b > a ? { way: "in" } : { way: "out", from });
+}
+
+/**
+ * Shows all repositories, one of them as its git tree, or the agents in it. A step in the browser's history, so Back
+ * undoes it.
+ */
+export function openRepo(key: string | null, agents: string | null = null): void {
+  const was = get();
+  if (was.view === "fleet" && key === was.repo && agents === was.agents) return;
+  move({ view: "fleet", repo: key, agents, peek: null, look: null, going: [], lit: [] });
+  const branch = agents && agents !== ALL_AGENTS ? `/${encodeURIComponent(agents)}` : "";
+  const url = key !== null ? `#fleet/${encodeURIComponent(key)}${agents ? `/agents${branch}` : ""}` : "#fleet";
+  history.pushState(null, "", url);
+}
+
+/** Opens or folds something where it is; by hand, so what was being gone to no longer unfolds it. */
+export function toggleOpen(key: string): void {
+  const next = new Set(get().unfolded);
+  if (!next.delete(key)) next.add(key);
+  set({ going: [], unfolded: next });
+}
+
+function storedFollowing(): string | null {
+  try {
+    return localStorage.getItem("argus.following") === "0" ? null : "any";
+  } catch {
+    return "any";
+  }
+}
+
+/** Follows whoever is at work from here on, or stops; remembered across visits. */
+export function setFollowing(on: boolean): void {
+  set({ following: on ? "any" : null });
+  try {
+    localStorage.setItem("argus.following", on ? "1" : "0");
+  } catch {
+    /* still applies for this visit */
+  }
 }
 
 /** Looks into a session, a commit or a branch beside the fleet; one at a time. */
@@ -202,12 +275,16 @@ export function preferredAgentView(): AgentView {
 }
 
 /**
- * Switches views. Going between home and an agent's work is a step in the browser's history, so Back returns to
- * the Board; switching between ways of looking at the work replaces it.
+ * Switches views. Going to another level, or to the Board, is a step in the browser's history; switching between ways of
+ * looking at one agent's work replaces it.
  */
 export function setView(view: View): void {
   const from = get().view;
-  set({ view, glancePinned: null, going: [], ...(view === "fleet" ? { repo: null, lit: [] } : {}) });
+  if (view === "fleet") {
+    openRepo(null);
+    return;
+  }
+  move({ view, going: [] });
   if (isAgentView(view)) {
     try {
       localStorage.setItem("argus.view", view);
@@ -216,16 +293,12 @@ export function setView(view: View): void {
     }
   }
   if (typeof history !== "object" || view === from) return;
-  const url = view === "board" ? location.pathname + location.search : `#${view}`;
-  if (view === "board" && history.state?.argusFromBoard && !location.hash.includes("/")) history.back();
-  else if (from === "board") history.pushState({ argusFromBoard: true }, "", url);
-  // leaving the fleet for a session's work is a step too, so Back returns to the fleet
-  else if (from === "fleet") history.pushState({}, "", url);
-  else history.replaceState(history.state, "", url);
+  if (isAgentView(view) && isAgentView(from)) history.replaceState(null, "", `#${view}`);
+  else history.pushState(null, "", `#${view}`);
 }
 
 if (typeof window === "object")
-  window.addEventListener("popstate", () => set({ view: viewFromUrl(), repo: repoFromUrl(), glancePinned: null }));
+  window.addEventListener("popstate", () => move({ view: viewFromUrl(), ...repoFromUrl(), peek: null, look: null }));
 
 function storedFocus(): boolean {
   try {

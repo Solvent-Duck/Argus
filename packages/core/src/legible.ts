@@ -5,6 +5,7 @@
 
 import { type CallRecord, callsOf, cardName } from "./card.ts";
 import { digest, freshDigest } from "./digest.ts";
+import { type DocOn, docsOfCall, filesOn, pathIn } from "./docs.ts";
 import type { AgentEvent } from "./events.ts";
 import { type FleetSession, statusLine, timeAgo } from "./fleet.ts";
 import { type Addresses, addresses, type Place, shortNames } from "./place.ts";
@@ -208,7 +209,9 @@ export class Legible {
         ? await this.commit(g, p.sha)
         : p.ticket
           ? await this.ticket(g, p.ticket)
-          : await this.repo(g);
+          : p.file
+            ? this.file(g, p.file)
+            : await this.repo(g);
     return paged([t.line, ...inside], page);
   }
 
@@ -233,6 +236,7 @@ export class Legible {
           ...(list?.tickets ?? []).map((x) => this.ticketLine(g, list as TicketList, x)),
           ...this.branches(g, history).map((x) => x.line.trim()),
           ...(history?.commits ?? []).map((c) => this.commitLine(g, c)),
+          ...filesOn(g, this.world.now).map((d) => this.fileLine(g, d)),
         );
       }
       deep = groups.flatMap((g) => g.sessions);
@@ -320,6 +324,10 @@ export class Legible {
       const t = list?.tickets.find((x) => x.id === p.ticket);
       return t && list ? as(p, `${t.id} ${t.title}`, this.ticketLine(g, list, t)) : null;
     }
+    if (p.file) {
+      const d = filesOn(g, this.world.now).find((x) => x.mark.file === p.file);
+      return d ? as(p, p.file, this.fileLine(g, d)) : null;
+    }
     const history = p.branch || p.sha ? await this.world.history(g) : null;
     if (p.branch) {
       const b = this.branches(g, history).find((x) => x.branch === p.branch);
@@ -339,25 +347,18 @@ export class Legible {
 
   private agentLine(f: FleetSession, list?: TicketList | null): string {
     const s = f.session;
-    let now = statusLine(f, this.world.now);
-    if (f.attention === "input") {
-      const d = this.digest(s.id);
-      const at = d.steps.findLast((x) => x.status === "running")?.label;
-      // a session run elsewhere says that it waits, not on what: the step it stopped at tells
-      if (d.waiting.length) now = `asks: ${d.waiting.map((w) => clip(w.text, 160)).join("; ")}`;
-      else if (at) now = `stopped until someone allows: ${clip(at, 160)}`;
-    }
     const ticket = list ? ticketsBySession(list, [f]).get(s.id) : undefined;
     const g = this.world.groups.find((x) => x.sessions.includes(f));
     return [
       `${this.short({ session: s.id })}  AGENT ${WORD[f.attention]} "${clip(s.title, 100)}"`,
-      now,
+      statusLine(f, this.world.now),
       g && `in ${this.short({ repo: g.key })}`,
       s.branch && `branch ${s.branch}`,
       ticket && `ticket ${ticket}`,
       s.task && `task ${s.task}`,
       s.host && `on ${s.host}`,
-      s.origin === "external" && "runs outside Argus: answer it where it runs, it has no Talk to it",
+      s.origin === "external" &&
+        `runs outside Argus: ${s.answerable ? "answer it in its panel or" : "answer it"} where it runs, it has no Talk to it`,
     ]
       .filter(Boolean)
       .join("; ");
@@ -383,10 +384,15 @@ export class Legible {
     return `${this.short({ repo: g.key, sha: c.sha })}  COMMIT "${clip(c.subject, 100)}"; ${c.author}, ${timeAgo(c.t, this.world.now)}${by.length ? `; made by ${by.join(", ")}` : ""}`;
   }
 
+  private fileLine(g: RepoGroup, { mark: m, f, now }: DocOn): string {
+    const did = m.act === "write" ? (now ? "being written" : "written") : now ? "being read" : "read";
+    return `${this.short({ repo: g.key, file: m.file ?? "" })}  FILE ${did} by ${this.short({ session: f.session.id })}, ${timeAgo(m.t, this.world.now)}`;
+  }
+
   /** The branches as the tree draws them, each under the one it left. */
   private branches(g: RepoGroup, history: RepoHistory | null): { branch: string; line: string; shas: string[] }[] {
     const all = [history?.trunk ?? "", ...(history?.branches ?? []).map((b) => b.name)];
-    const open = new Set(all.map((b) => `commits:${g.key}\n${b}`));
+    const open = new Set([`branches:${g.key}`, ...all.map((b) => `commits:${g.key}\n${b}`)]);
     const { lines, dots } = repoTree(g, history, {
       now: this.world.now,
       open,
@@ -440,6 +446,7 @@ export class Legible {
   private async repo(g: RepoGroup): Promise<string[]> {
     const [history, list] = [await this.world.history(g), await this.world.tickets(g)];
     const branches = this.branches(g, history);
+    const files = filesOn(g, this.world.now);
     return [
       "",
       "Agents, the ones that need someone first:",
@@ -454,6 +461,9 @@ export class Legible {
         : list?.note
           ? ["", `Tickets: ${list.note}`]
           : []),
+      ...(files.length
+        ? ["", "Files agents read or wrote, the latest first:", ...files.map((d) => this.fileLine(g, d))]
+        : []),
     ];
   }
 
@@ -484,6 +494,22 @@ export class Legible {
       ...(next.length ? ["", "Led to:", ...next.map((x) => this.commitLine(g, x))] : []),
       ...c.files.flatMap((f) => ["", `FILE ${f.file} +${f.added} -${f.removed}`, ...f.lines]),
     ];
+  }
+
+  /** Who had a file open, and the cards on their canvases where they did. */
+  private file(g: RepoGroup, path: string): string[] {
+    const on = g.sessions.filter((f) => f.session.docs?.some((d) => d.file === path));
+    return on.flatMap((f) => {
+      const { id, cwd, repo } = f.session;
+      const cards = this.cardsIn(id).filter((c) =>
+        callsOf(c.events, c.node.toolIds ?? []).some((x) =>
+          docsOfCall(x.name, (x.input ?? {}) as Record<string, unknown>).some(
+            (d) => d.file !== undefined && pathIn(d.file, { cwd, repo }) === path,
+          ),
+        ),
+      );
+      return ["", this.agentLine(f), ...cards.map((c) => `  ${this.cardLine(id, c)}`)];
+    });
   }
 
   private async ticket(g: RepoGroup, id: string): Promise<string[]> {

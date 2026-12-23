@@ -11,6 +11,12 @@ import {
   CLAIM_INSTRUCTIONS,
   CODING_INSTRUCTIONS,
   DEFAULT_PROFILE,
+  type DocMark,
+  docMarks,
+  docName,
+  docsOfCall,
+  freshDocs,
+  logDocs,
   OBJECT_INSTRUCTIONS,
   PRESET_IDS,
   type Preset,
@@ -28,7 +34,7 @@ import { ARGUS_READ_ONLY, ARGUS_SERVER, createArgusServer } from "../mcp/argus-s
 import { PresetStore } from "../presets.ts";
 import { StanceScorer } from "../stance.ts";
 import { ToolkitStore } from "../toolkit.ts";
-import { Inbox, isWatched } from "./inbox.ts";
+import { gitIdentity, Inbox, isWatched } from "./inbox.ts";
 import { AgentLibrary, slugId } from "./library.ts";
 import { Providers } from "./providers.ts";
 import { listRecordings, type SessionSummary } from "./sessions.ts";
@@ -87,6 +93,8 @@ export class SessionManager {
   private sessions = new Map<string, Workspace>();
   private lifecycle = new Set<(ev: ArgusSessionState) => void>();
   private fleet = new Set<() => void>();
+  /** the document each open session is typing, before the call that writes it is recorded */
+  private drafts = new Map<string, DocMark>();
   active: Workspace | null = null;
   /** sessions started outside Argus, reported by their hooks; watched, never run from here */
   readonly inbox: Inbox;
@@ -171,7 +179,14 @@ export class SessionManager {
       if (!open || open.closed) return s;
       // what it was last doing is only true while it is doing it
       const { verb, ...rest } = s;
-      return { ...rest, open: true, status: open.status, ...(verb && open.status === "running" ? { verb } : {}) };
+      const draft = this.drafts.get(s.id);
+      return {
+        ...rest,
+        ...(draft ? { docs: [...(s.docs ?? []).filter((d) => docName(d) !== docName(draft)), draft] } : {}),
+        open: true,
+        status: open.status,
+        ...(verb && open.status === "running" ? { verb } : {}),
+      };
     });
   }
 
@@ -374,9 +389,33 @@ export class SessionManager {
         ws.onEvent((ev) => ev.agent === agent && distiller.observe(ev));
         runner.onStatus((st) => st === "closed" && distiller.stop());
       });
+    this.watchDocs(ws, folder);
     ws.onStatus((state) => this.announce({ type: "argus", subtype: "session", id, state }));
     this.announce({ type: "argus", subtype: "session", id, state: ws.status });
     return ws;
+  }
+
+  /** Tells the fleet when a session turns to another file or ticket: as it starts typing one, and at each call. */
+  private watchDocs(ws: Workspace, cwd: string | undefined): void {
+    const at = { cwd, repo: cwd && gitIdentity(cwd).repo };
+    let typing = "";
+    ws.onEvent((ev) => {
+      if (ev.type === "argus" && ev.subtype === "drafting") {
+        if (ev.call === typing) return;
+        typing = String(ev.call);
+        const mark = docMarks(logDocs(freshDocs(at), { ...ev, _t: 0 }), Date.now()).at(-1);
+        if (!mark) return;
+        this.drafts.set(ws.id, mark);
+        this.fleetChanged();
+      } else if (ev.type === "assistant" || ev.type === "result") {
+        const calls = (ev as { message?: { content?: unknown } }).message?.content;
+        const blocks = (Array.isArray(calls) ? calls : []) as { type?: string; name?: string; input?: unknown }[];
+        const some = blocks.some(
+          (b) => b.type === "tool_use" && docsOfCall(b.name ?? "", (b.input ?? {}) as Record<string, unknown>).length,
+        );
+        if (this.drafts.delete(ws.id) || some) this.fleetChanged();
+      }
+    });
   }
 
   closeAll(): void {

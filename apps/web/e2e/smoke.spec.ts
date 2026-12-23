@@ -16,27 +16,26 @@ test("opens on the finished sample run", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Replay|Play/ })).toHaveCount(0);
 });
 
-test("opens on the Board, home, and each agent opens into its canvas", async ({ page }) => {
+test("opens on every repository, and the path leads back there from an agent", async ({ page }) => {
   await page.goto("/");
+  await expect(page.locator("#fleet")).toBeVisible();
+  // the agents of the session open here are beside it, on the Board
+  await page.getByRole("button", { name: "Board", exact: true }).click();
   await expect(page.locator("#board")).toBeVisible();
-  await expect(page.getByRole("group", { name: "View" })).toHaveCount(0);
   await page.locator("#runsel").selectOption("sample");
-
   await page.locator(".widget .widget-open").first().click();
   await expect(page.locator("#viewport")).toBeVisible();
   await expect(page).toHaveURL(/#canvas$/);
-  await expect(page.getByRole("button", { name: /^Board/ })).toBeVisible();
 
-  // Back in the browser and the Board button both go home
   await page.goBack();
   await expect(page.locator("#board")).toBeVisible();
   await page.goForward();
   await expect(page.locator("#viewport")).toBeVisible();
   await page.getByRole("button", { name: "Glance", exact: true }).click();
   await expect(page).toHaveURL(/#glance$/);
-  await page.getByRole("button", { name: /^Board/ }).click();
-  await expect(page.locator("#board")).toBeVisible();
-  await expect(page).not.toHaveURL(/#/);
+  await page.getByRole("button", { name: "All repositories" }).click();
+  await expect(page.locator("#fleet")).toBeVisible();
+  await expect(page).toHaveURL(/#fleet$/);
 });
 
 test("shows the visuals the agent presented, with a tooltip on hover", async ({ page }) => {
@@ -69,7 +68,6 @@ test("zoom controls take the camera off follow", async ({ page }) => {
 
 test("clicking a card opens the inspector with its raw input and result", async ({ page }) => {
   await openSample(page);
-  await page.getByRole("button", { name: "Key" }).click(); // the legend overlaps the lower-left cards
   await page.getByRole("button", { name: /Sources/ }).click();
   await page.locator(".node.query").first().click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
@@ -82,7 +80,6 @@ test("clicking a card opens the inspector with its raw input and result", async 
 
 test("a source opens in full, and leads to what used it and back", async ({ page }) => {
   await openSample(page);
-  await page.getByRole("button", { name: "Key" }).click();
   await page.getByRole("button", { name: /Sources/ }).click();
   const source = page.locator(".node.source").first();
   await source.click();

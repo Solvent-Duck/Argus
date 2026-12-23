@@ -1,28 +1,32 @@
 // Every repository on one canvas, each as its git tree in a thin outline, or one of them on its own with more of its
-// history. The layout is core's (`repoTree`). Everything drawn leads somewhere: a repository's name opens it, a commit
-// or a branch is looked into beside the canvas, a session too, and what is folded opens in place.
+// history, its files and its tickets. The layout is core's (`repoTree`). A click goes one level in: from all of them to
+// one, from its tree to the agents on it or on the branch you clicked. A session goes to its own canvas; a commit, a
+// file or a branch nobody is on, which have none, are looked into beside this one; and what is folded opens in place.
 
 import {
   type Addresses,
-  agentRows,
-  agentsShown,
+  docName,
+  FILE,
   type FleetSession,
+  type Place,
   type RepoGroup,
   type RepoHistory,
   repoScene,
   repoTree,
   statusLine,
   type TicketList,
+  type TreeFile,
   type TreeHead,
+  ticketFlow,
   timeAgo,
 } from "@argus/core";
 import { useEffect, useMemo, useState } from "react";
-import { lookInto, openRepo, set, useApp } from "../engine/store.ts";
-import { AgentRowView } from "./AgentRow.tsx";
-import { Stage } from "./Stage.tsx";
+import { Glyph } from "../canvas/glyphs.tsx";
+import { ALL_AGENTS, type Look, lookInto, openRepo, set, toggleOpen, useApp } from "../engine/store.ts";
+import { docStatus } from "./DocPanel.tsx";
+import { Stage, zoomInto } from "./Stage.tsx";
 import { TicketFlowView } from "./Tickets.tsx";
-import { BranchGlyph, startedBy } from "./Tile.tsx";
-import { useTrails } from "./useFleet.ts";
+import { BranchGlyph, enterSession, startedBy } from "./Tile.tsx";
 
 export function RepoCanvas({
   groups,
@@ -43,27 +47,18 @@ export function RepoCanvas({
   now: number;
 }) {
   const [aspect, setAspect] = useState(1.6);
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const open = useApp((s) => s.unfolded);
   const at = useApp((s) => s.look);
-  const toggle = (key: string) => {
-    // folded by hand, so it is not to be unfolded again
-    set({ going: [] });
-    setOpen((was) => {
-      const next = new Set(was);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
-  };
   const going = useApp((s) => s.going);
   const lit = useApp((s) => s.lit);
-  // a commit that is looked into or gone to is drawn however old it is
-  const show = useMemo(
-    () =>
-      [at && "sha" in at ? at.sha : "", ...[...going, ...lit].map((path) => paths.read(path)?.sha ?? "")].filter(
-        Boolean,
-      ),
-    [at, going, lit, paths],
-  );
+  // what is looked into or gone to is drawn, whatever is folded around it
+  const peek = useApp((s) => s.peek);
+  const show = useMemo(() => {
+    const places = [at ?? {}, ...[...going, ...lit].map((path) => paths.read(path) ?? {})] as Place[];
+    return [peek ?? "", ...places.flatMap((p) => [p.sha ?? "", p.branch ?? "", p.session ?? "", p.file ?? ""])].filter(
+      Boolean,
+    );
+  }, [at, peek, going, lit, paths]);
   const scene = useMemo(
     () =>
       repoScene(
@@ -72,69 +67,87 @@ export function RepoCanvas({
       ),
     [groups, histories, now, open, alone, show, aspect],
   );
-  // on its own, what each agent in it did, below the tree
+  // on its own, its tickets below the tree
   const [only] = alone ? groups : [];
   const [tree] = scene.repos;
-  const trails = useTrails(only ? agentsShown(only, open).map((f) => f.session) : [], now);
-  const agents = useMemo(
+  const flow = useMemo(
     () =>
-      only && tree
-        ? agentRows(only, trails, histories.get(only.key) ?? null, { open, tree, aspect, tickets })
+      only && tree && tickets?.tickets.length
+        ? { ...ticketFlow(tickets, only.sessions, { open, key: only.key, now }), x: 0, y: tree.h + 32 }
         : undefined,
-    [only, tree, trails, histories, open, aspect, tickets],
+    [only, tree, tickets, open, now],
   );
+  const bounds = flow ? { ...scene.bounds, x1: Math.max(scene.bounds.x1, flow.w), y1: flow.y + flow.h } : scene.bounds;
 
-  // unfold whatever holds a place to go to; once open it is drawn, and there is nothing more to do
+  // a ticket that is gone to may be among the folded ones
   useEffect(() => {
     const keys = going.flatMap((path) => {
       const p = paths.read(path);
-      if (!p) return [];
-      const f = groups.flatMap((g) => g.sessions).find((x) => x.session.id === p.session);
-      const here = scene.repos.filter((r) =>
-        f ? groups.find((g) => g.key === r.key)?.sessions.includes(f) : r.key === p.repo,
-      );
-      const folds = here.flatMap((r) => [
-        ...r.heads
-          .filter((h) => f && h.more && h.branch === (f.session.branch ?? "") && !h.sessions.includes(f))
-          .map((h) => h.toggle),
-        ...(p.branch && r.hidden && ![...r.heads, ...r.names].some((x) => x.branch === p.branch) ? [r.toggle] : []),
-      ]);
-      if (f && agents?.more && !agents.rows.some((r) => r.f === f)) folds.push(agents.toggle);
-      const flow = agents?.tickets;
-      if (p.ticket && flow?.more && !flow.cards.some((c) => c.ticket.id === p.ticket)) folds.push(flow.toggle);
-      return folds;
+      return p?.ticket && flow?.more && !flow.cards.some((c) => c.ticket.id === p.ticket) ? [flow.toggle] : [];
     });
-    setOpen((was) => (keys.every((k) => was.has(k)) ? was : new Set([...was, ...keys])));
-  }, [going, paths, groups, scene, agents]);
+    if (keys.some((k) => !open.has(k))) set({ unfolded: new Set([...open, ...keys]) });
+  }, [going, paths, flow, open]);
+
+  /** One level in, from what was clicked: a repository from among the others, or the agents of one. */
+  const into = async (el: Element | null, repo: string, agents: string | null = null) => {
+    if (el) await zoomInto(el);
+    openRepo(repo, agents);
+  };
+  /** Beside its own repository, not among all of them. */
+  const lookAt = async (el: Element, what: Look) => {
+    if (!alone) await into(el.closest(".repo"), what.repo);
+    lookInto(what);
+  };
 
   return (
     <Stage
-      of={alone ? (groups[0]?.key ?? "") : "repositories"}
-      bounds={agents?.bounds ?? scene.bounds}
+      of={alone ? `tree ${groups[0]?.key}` : "repositories"}
+      bounds={bounds}
       focus={scene.focus}
-      count={agents ? agents.rows.length + (agents.tickets ? 1 : 0) : scene.repos.length}
+      count={scene.repos.length + (flow ? 1 : 0)}
       minK={alone ? 0.7 : 0.01}
+      maxK={alone ? 1.3 : 1.05}
       onAspect={setAspect}
+      {...(alone ? { onLeave: () => openRepo(null) } : {})}
     >
       {scene.repos.map((r) => (
         <section
           key={r.key}
-          className="repo"
+          className={`repo${r.dense ? " dense" : ""} enter${alone ? " alone" : ""}${alone && r.step < TITLED ? " close" : ""}`}
           data-at={paths.write({ repo: r.key })}
+          data-repo={r.key}
+          data-into={alone ? "near" : "fills"}
           aria-label={r.name}
           style={{ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h }}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button, a")) return;
+            void into(e.currentTarget, r.key, alone ? ALL_AGENTS : null);
+          }}
         >
           <h2>
-            <button
-              type="button"
-              className="repo-name"
-              disabled={alone}
-              title={alone ? r.detail : `Open ${r.name}`}
-              onClick={() => openRepo(r.key)}
-            >
-              {r.name}
-            </button>
+            {alone ? (
+              r.name
+            ) : (
+              <button
+                type="button"
+                className="repo-name"
+                title={`Go into ${r.name}`}
+                onClick={(e) => void into(e.currentTarget.closest(".repo"), r.key)}
+              >
+                {r.name}
+              </button>
+            )}
             {r.detail !== r.name && <span className="fleet-path">{r.detail}</span>}
+            {only && (
+              <button
+                type="button"
+                className="repo-agents"
+                title="What each has read, committed and done since"
+                onClick={(e) => void into(e.currentTarget.closest(".repo"), r.key, ALL_AGENTS)}
+              >
+                {crew(only)}
+              </button>
+            )}
           </h2>
           <svg className="repo-lines" aria-hidden="true">
             {r.lines.map((l) => (
@@ -156,7 +169,10 @@ export function RepoCanvas({
                 title={d.label}
                 {...(key ? { "aria-expanded": open.has(key) } : {})}
                 aria-pressed={!!commit && !!at && "sha" in at && at.sha === commit.sha}
-                onClick={() => (commit ? lookInto({ repo: r.key, sha: commit.sha }) : key && toggle(key))}
+                onClick={(e) => {
+                  if (commit) void lookAt(e.currentTarget, { repo: r.key, sha: commit.sha });
+                  else if (key) toggleOpen(key);
+                }}
               >
                 <span style={{ maxWidth: r.step - 14 }}>{d.label}</span>
               </button>
@@ -170,47 +186,113 @@ export function RepoCanvas({
               className="repo-branch merged"
               style={{ left: n.x, top: n.y }}
               title={`${n.branch}, merged`}
-              onClick={() => lookInto({ repo: r.key, branch: n.branch })}
+              onClick={(e) => void lookAt(e.currentTarget, { repo: r.key, branch: n.branch })}
             >
               {n.branch}
             </button>
           ))}
           {r.heads.map((h) => (
-            <Head key={h.line} h={h} repo={r.key} at={paths} now={now} onMore={() => toggle(h.toggle)} />
+            <Head
+              key={h.line}
+              h={h}
+              repo={r.key}
+              at={paths}
+              now={now}
+              onMore={(el) => (alone ? void into(el, r.key, h.branch || ALL_AGENTS) : toggleOpen(h.toggle))}
+              onBranch={(el) =>
+                h.sessions.length
+                  ? void into(el, r.key, h.branch || ALL_AGENTS)
+                  : void lookAt(el, { repo: r.key, branch: h.branch })
+              }
+            />
           ))}
+          {r.files.map((d) => (
+            <FileNode
+              key={d.path}
+              d={d}
+              repo={r.key}
+              at={paths.write({ repo: r.key, file: d.path })}
+              now={now}
+              onLook={lookAt}
+            />
+          ))}
+          {r.moreFiles.n > 0 && (
+            <button
+              type="button"
+              className="repo-more files"
+              style={{ top: r.moreFiles.y }}
+              aria-expanded={false}
+              onClick={() => toggleOpen(r.moreFiles.toggle)}
+            >
+              {`${r.moreFiles.n} more ${r.moreFiles.n === 1 ? "file" : "files"}`}
+            </button>
+          )}
           {r.hidden > 0 && (
-            <button type="button" className="repo-more" aria-expanded={false} onClick={() => toggle(r.toggle)}>
-              {`${r.hidden} more ${r.hidden === 1 ? "branch" : "branches"} nobody is on`}
+            <button
+              type="button"
+              className="repo-more branches"
+              style={{ top: r.moreAt }}
+              aria-expanded={false}
+              onClick={() => toggleOpen(r.toggle)}
+            >
+              {r.rest}
             </button>
           )}
         </section>
       ))}
-      {agents?.rows.map((row) => (
-        <AgentRowView key={row.f.session.id} row={row} repo={only?.key ?? ""} now={now} onToggle={toggle} />
-      ))}
-      {tickets && agents?.tickets && (
-        <TicketFlowView
-          flow={agents.tickets}
-          list={tickets}
-          repo={only?.key ?? ""}
-          at={paths}
-          now={now}
-          onToggle={toggle}
-        />
-      )}
-      {!!agents?.more && (
-        <button
-          type="button"
-          className="row-more"
-          style={{ left: agents.moreAt.x, top: agents.moreAt.y }}
-          aria-expanded={false}
-          onClick={() => toggle(agents.toggle)}
-        >
-          {`${agents.more} more ${agents.more === 1 ? "agent" : "agents"}`}
-        </button>
+      {tickets && flow && (
+        <TicketFlowView flow={flow} list={tickets} repo={only?.key ?? ""} at={paths} now={now} onToggle={toggleOpen} />
       )}
     </Stage>
   );
+}
+
+/** Commits closer together than this have no room for a title you can read: they say it when pointed at. */
+const TITLED = 116;
+
+/** A file agents read or wrote, in the repository but on no branch. It opens beside the canvas, as it is being written. */
+function FileNode({
+  d,
+  repo,
+  at,
+  now,
+  onLook,
+}: {
+  d: TreeFile;
+  repo: string;
+  at: string;
+  now: number;
+  onLook: (el: Element, what: Look) => Promise<void>;
+}) {
+  const looked = useApp((s) => !!s.look && "file" in s.look && s.look.repo === repo && s.look.file === d.path);
+  return (
+    <button
+      type="button"
+      className={`repo-file${d.now ? " active" : ""}`}
+      data-at={at}
+      style={{ left: d.x, top: d.y, width: FILE.w, height: FILE.h }}
+      aria-pressed={looked}
+      title={d.path}
+      onClick={(e) => void onLook(e.currentTarget, { repo, file: d.path })}
+    >
+      <Glyph name="source" />
+      <b>{docName(d.mark)}</b>
+      <span>{docStatus(d, now)}</span>
+    </button>
+  );
+}
+
+/** Who is in a repository, in a few words. */
+function crew({ sessions }: RepoGroup): string {
+  const n = (what: FleetSession["attention"]) => sessions.filter((f) => f.attention === what).length;
+  const [waiting, working] = [n("input"), n("active")];
+  return [
+    sessions.length === 1 ? "1 agent" : `${sessions.length} agents`,
+    waiting && `${waiting} waiting`,
+    working && `${working} working`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** The end of a branch: its name, and what each session on it is doing. */
@@ -220,23 +302,25 @@ function Head({
   at,
   now,
   onMore,
+  onBranch,
 }: {
   h: TreeHead;
   repo: string;
   at: Addresses;
   now: number;
-  onMore: () => void;
+  onMore: (el: Element) => void;
+  onBranch: (el: Element) => void;
 }) {
   return (
-    <div className="repo-head" style={{ left: h.x, top: h.y }}>
+    <div className="repo-head" data-branch={h.branch} style={{ left: h.x, top: h.y }}>
       <i className={`repo-end ${h.tone}`} aria-hidden="true" />
       <button
         type="button"
         {...(h.branch ? { "data-at": at.write({ repo, branch: h.branch }) } : {})}
         className="repo-branch"
-        disabled={!h.branch}
-        title={h.branch}
-        onClick={() => lookInto({ repo, branch: h.branch })}
+        disabled={!h.branch && !h.sessions.length}
+        title={h.sessions.length ? `The agents on ${h.branch || "no branch"}` : h.branch}
+        onClick={(e) => onBranch(e.currentTarget.parentElement ?? e.currentTarget)}
       >
         <BranchGlyph />
         <span>{h.branch || "no branch"}</span>
@@ -246,7 +330,11 @@ function Head({
         <Row key={f.session.id} f={f} now={now} />
       ))}
       {h.more > 0 && (
-        <button type="button" className="repo-more" aria-expanded={false} onClick={onMore}>
+        <button
+          type="button"
+          className="repo-more"
+          onClick={(e) => onMore(e.currentTarget.parentElement ?? e.currentTarget)}
+        >
           {`${h.more} more ${h.more === 1 ? "session" : "sessions"}`}
         </button>
       )}
@@ -267,7 +355,7 @@ function Row({ f, now }: { f: FleetSession; now: number }) {
       data-at={`agent/${s.id}`}
       aria-pressed={peeked}
       title={s.title}
-      onClick={() => lookInto({ session: s.id })}
+      onClick={(e) => void enterSession(s, e.currentTarget)}
     >
       <span className="fleet-title">{s.title}</span>
       <span className="fleet-status">

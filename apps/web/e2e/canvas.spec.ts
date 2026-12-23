@@ -47,7 +47,6 @@ test("a turn reads from its trigger through its actions to its answer, and folds
   await page.goto("/#fleet");
   await page.getByRole("button", { name: "List" }).click();
   await page.locator(`.fleet-tile[data-at="agent/claude-flow-${stamp}"]`).click();
-  await page.locator(".fleet-peek").getByRole("button", { name: "Open canvas" }).click();
 
   // trigger, actions and output, left to right, none smaller than can be read
   const trigger = page.locator(".node.turnhead");

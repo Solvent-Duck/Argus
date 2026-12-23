@@ -6,6 +6,7 @@
 //   repo/storefront/branch/payments-v2    a branch, a commit or a ticket in it
 //   repo/storefront/commit/1a2b3c4
 //   repo/storefront/ticket/SHOP-418
+//   repo/storefront/file/docs/plan.md     a file in it that agents read or wrote
 //   agent/1a2b3c4d                        an agent, by the end of its session's id
 //   agent/1a2b3c4d/Xk29dPq1               a card on its canvas, by the end of its id
 
@@ -18,6 +19,7 @@ export interface Place {
   branch?: string;
   sha?: string;
   ticket?: string;
+  file?: string;
   session?: string;
   card?: string;
 }
@@ -77,6 +79,7 @@ export function addresses(groups: readonly RepoGroup[]): Addresses {
       const at = `repo/${names.get(p.repo) ?? safe(p.repo)}`;
       if (p.branch) return `${at}/branch/${pack(p.branch)}`;
       if (p.sha) return `${at}/commit/${short ? p.sha.slice(0, 7) : p.sha}`;
+      if (p.file) return `${at}/file/${pack(p.file)}`;
       return p.ticket ? `${at}/ticket/${p.ticket}` : at;
     },
     read(path) {
@@ -97,6 +100,7 @@ export function addresses(groups: readonly RepoGroup[]): Addresses {
       if (!what) return { repo };
       if (!v) return null;
       if (what === "branch") return { repo, branch: v };
+      if (what === "file") return { repo, file: v };
       if (what === "commit") return /^[0-9a-f]{4,64}$/.test(v) ? { repo, sha: v } : null;
       return what === "ticket" ? { repo, ticket: v.toUpperCase() } : null;
     },

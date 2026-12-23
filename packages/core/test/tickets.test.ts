@@ -9,6 +9,7 @@ import {
   ticketFlow,
   ticketIds,
   ticketsBySession,
+  withTouched,
 } from "../src/index.ts";
 
 const ticket = (n: number, over: Partial<Ticket> = {}): Ticket => ({
@@ -25,7 +26,7 @@ const list = (...tickets: Ticket[]): TicketList => ({ source: "Linear", about: "
 const agent = (id: string, over: Record<string, unknown> = {}): FleetSession =>
   ({ session: { id, title: id, ...over }, attention: "active", children: [] }) as unknown as FleetSession;
 const flow = (l: TicketList, sessions: FleetSession[] = [], open: string[] = []) =>
-  ticketFlow(l, sessions, { open: new Set(open), key: "shop" });
+  ticketFlow(l, sessions, { open: new Set(open), key: "shop", now: 0 });
 const card = (f: TicketFlow, n: number) => {
   const c = f.cards.find((x) => x.ticket.id === `SHOP-${n}`);
   if (!c) throw new Error(`no ${n}`);
@@ -98,24 +99,24 @@ describe("tickets", () => {
     );
   });
 
-  it("takes one cell beside three agents, two by two, and comes after them in one column", () => {
-    const sessions = ["shop-1", "shop-2", "main"].map((branch, i) => agent(`s${i}`, { branch }));
+  it("are named on the row of the agent on each", () => {
+    const sessions = ["shop-1", "main"].map((branch, i) => agent(`s${i}`, { branch }));
     const g = { key: "shop", name: "shop", detail: "", sessions };
-    const at = (aspect: number) =>
-      agentRows(g, new Map(), null, {
-        open: new Set(),
-        tree: { w: 1200, h: 300 },
-        aspect,
-        tickets: list(ticket(1), ticket(2)),
-      });
-    const wide = at(1.6);
-    const cells = [wide.tickets, ...wide.rows];
-    expect(new Set(cells.map((c) => c?.x)).size).toBe(2);
-    // two in each column, one under the other
-    for (const x of new Set(cells.map((c) => c?.x))) expect(cells.filter((c) => c?.x === x)).toHaveLength(2);
-    expect(wide.tickets?.y).toBe(wide.rows[0]?.y);
-    expect(wide.rows.map((r) => r.ticket)).toEqual(["SHOP-1", "SHOP-2", undefined]);
-    const tall = at(0.6);
-    expect(tall.tickets?.y).toBeGreaterThan(tall.rows[2]?.y ?? 0);
+    const { rows } = agentRows(g, new Map(), null, { open: new Set(), aspect: 1.6, tickets: list(ticket(1)) });
+    expect(rows.map((r) => r.ticket)).toEqual(["SHOP-1", undefined]);
+  });
+});
+
+describe("tickets agents read and wrote", () => {
+  const docs = [{ ticket: "SHOP-9", title: "Plan the sprint", act: "write" as const, call: "c", t: 0, open: true }];
+  it("are drawn though the tracker did not list them, and say who is on them", () => {
+    const on = [agent("a", { docs })];
+    const f = flow(withTouched(undefined, on, 0) as TicketList, on);
+    expect(card(f, 9)).toMatchObject({ ticket: { title: "Plan the sprint" }, doc: { now: true } });
+    expect(withTouched(undefined, [agent("b")], 0)).toBeUndefined();
+  });
+  it("go by the title an agent just gave them", () => {
+    const l = withTouched(list(ticket(9)), [agent("a", { docs })], 0);
+    expect(l?.tickets.map((t) => t.title)).toEqual(["Plan the sprint"]);
   });
 });

@@ -146,6 +146,11 @@ export const api = {
     const r = await fetch(`/api/tickets?repo=${encodeURIComponent(repo)}`);
     return r.ok ? r.json() : null;
   },
+  /** The text a file has now that a session read or wrote; null when it is not on this machine. */
+  file: async (session: string, path: string): Promise<string | null> => {
+    const r = await fetch(`/api/file?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`);
+    return r.ok ? ((await r.json()) as { text: string }).text : null;
+  },
   /** What a session read, did and committed. */
   trail: async (id: string): Promise<SessionTrail | null> => {
     const r = await fetch(`/api/trail?id=${encodeURIComponent(id)}`);
