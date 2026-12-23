@@ -1,8 +1,9 @@
 // One agent in a repository, as a row: who it is and what it is doing, then what it read, each commit, what it has done
-// since, and its pull request. A box opens where it is; what is inside opens on the agent's own canvas.
+// since, its pull request, and what it answered or why it failed. A box opens where it is; what is inside opens on the agent's own canvas.
 
 import { type AgentRow, ROW, type RowBox, type SessionSummary, statusLine, timeAgo } from "@argus/core";
 import { Glyph } from "../canvas/glyphs.tsx";
+import { Markdown } from "../chat/markdown.tsx";
 import { openAt } from "../engine/goto.ts";
 import { lookInto, set, useApp } from "../engine/store.ts";
 import { BranchGlyph, enterSession, startedBy } from "./Tile.tsx";
@@ -143,6 +144,15 @@ function Box({
         >
           {inside}
         </button>
+      )}
+      {b.text && (
+        // the canvas keeps the wheel but where there is more to scroll to
+        <div
+          className={`row-text${b.text.scrolls ? " noscroll" : ""}`}
+          style={{ left: b.text.x, top: b.text.y, width: b.text.w, ...(b.text.scrolls ? { height: b.text.h } : {}) }}
+        >
+          <Markdown text={b.text.body} />
+        </div>
       )}
       {b.items.map((i) => (
         <button

@@ -5,6 +5,7 @@
 
 import type { Bounds } from "./camera.ts";
 import { type DocOn, filesOn } from "./docs.ts";
+import type { SessionSummary } from "./events.ts";
 import {
   cover,
   type Fleet,
@@ -191,6 +192,34 @@ export function repoGroups(fleet: Fleet): RepoGroup[] {
     g.sessions.push(f);
   }
   return [...out.values()];
+}
+
+/** One kind of agent in a repository: who runs it (`claude`, `codex`, `cursor`, …) and the sessions it is in. */
+export interface CrewKind {
+  provider: string;
+  /** as its most urgent session */
+  attention: FleetAttention;
+  /** the ones that need someone first */
+  sessions: FleetSession[];
+}
+
+/** Who runs the agents of a session. Claude is what a session that names nobody runs on. */
+export const providersOf = (s: SessionSummary): string[] =>
+  s.providers?.length ? s.providers : [s.provider || "claude"];
+
+/** The kinds of agent among some sessions: those waiting or working first, then the most numerous. */
+export function crewOf(sessions: readonly FleetSession[]): CrewKind[] {
+  const kinds = new Map<string, FleetSession[]>();
+  for (const f of [...sessions].sort(urgent))
+    for (const p of providersOf(f.session)) kinds.set(p, [...(kinds.get(p) ?? []), f]);
+  return [...kinds]
+    .map(([provider, list]) => ({ provider, attention: list[0]?.attention ?? "idle", sessions: list }))
+    .sort(
+      (a, b) =>
+        RANK[a.attention] - RANK[b.attention] ||
+        b.sessions.length - a.sessions.length ||
+        a.provider.localeCompare(b.provider),
+    );
 }
 
 /** A branch as it is laid out: its own commits oldest first, and where it left another line. */

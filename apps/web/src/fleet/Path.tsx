@@ -26,8 +26,8 @@ export function useWhere(): { steps: Step[]; waiting: number } {
   const s = inFleet ? undefined : list?.find((x) => x.id === id);
   const key = inFleet ? repo : s ? repoKey(s) : null;
   const group = groups.find((g) => g.key === key);
-  // up from an agent is the list you came to it from, or else those on its branch
-  const branch = inFleet || (agents && repo === key) ? agents : s?.branch || ALL_AGENTS;
+  // up from an agent is the list you came to it from; come to from the tree or from further out, it is the tree
+  const branch = inFleet || repo === key ? agents : null;
 
   const steps: Step[] = [{ id: "all", name: "All repositories", go: () => openRepo(null) }];
   if (group) {

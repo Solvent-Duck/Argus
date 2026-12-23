@@ -839,8 +839,57 @@
     display: none;
   }
 }
-.repo h2 .repo-agents {
+/* whose agents they are: a mark each, as tall as the text beside it */
+.logo {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+.logo.claude {
+  color: #d97757;
+}
+.logos {
+  display: inline-flex;
+  gap: 0.25em;
+  margin-right: 0.45em;
+  vertical-align: -0.12em;
+}
+.repo-session.idle .logos {
+  opacity: 0.55;
+}
+.repo h2 .fleet-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repo-crew {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-self: center;
   margin-left: auto;
+}
+.repo .repo-crew button {
+  display: flex;
+  gap: 0.3em;
+  align-items: center;
+  color: var(--ink);
+}
+.repo-crew span {
+  font-size: 0.8em;
+  font-weight: 600;
+  color: var(--muted);
+}
+.repo-crew .idle {
+  opacity: 0.45;
+}
+.repo-crew .idle:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+.repo-crew .input span {
+  color: var(--gate);
+}
+.repo h2 .repo-agents {
   font-size: 13px;
   font-weight: 500;
   color: var(--agent);
@@ -1365,6 +1414,32 @@
   font-size: 11.5px;
   line-height: 16px;
   color: var(--muted);
+}
+/* how it came out: the end of the row, and what it says is what you came to read */
+.row .row-box.failed :is(b, span) {
+  color: var(--no);
+}
+.row-box.answered::before {
+  border-color: var(--yes);
+  background: var(--yes);
+}
+.row-box.failed::before {
+  border-color: var(--no);
+  background: var(--no);
+}
+.row-text {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 10px 14px 4px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card, var(--ground));
+  overflow-wrap: anywhere;
+}
+.row .row-text a {
+  position: static;
+  color: var(--agent);
 }
 .row .row-over,
 .row-note {

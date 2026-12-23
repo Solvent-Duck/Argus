@@ -2,12 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type AgentEvent, apply, freshState, parseJsonl, type SessionSummary } from "@argus/core";
+import { type AgentEvent, apply, DEFAULT_PROFILE, freshState, parseJsonl, type SessionSummary } from "@argus/core";
 import { describe, expect, it } from "vitest";
 import { Drafts, Typing } from "../src/runtime/agent.ts";
 import { fakeRuntime } from "../src/runtime/fake.ts";
 import { SessionManager } from "../src/runtime/manager.ts";
-import { readDoc } from "../src/runtime/sessions.ts";
+import { readDoc, summarize } from "../src/runtime/sessions.ts";
 import type { Runtime, RuntimeInit } from "../src/runtime/types.ts";
 import { testConfig, tmpRuns, waitFor } from "./helpers.ts";
 
@@ -45,6 +45,25 @@ async function firstTurn(mgr: SessionManager) {
   await waitFor(() => s.status === "idle" && results(s.events) === 1);
   return s;
 }
+
+describe("who runs a session", () => {
+  const providers = (...list: (string | undefined)[]) => {
+    const agents = list.map((provider, i) => ({ ...DEFAULT_PROFILE, id: `a${i}`, ...(provider ? { provider } : {}) }));
+    // a recording without a turn has no summary
+    const events = [
+      { type: "argus", subtype: "roster", agents },
+      { type: "argus", subtype: "turn", text: "Hello" },
+    ] as AgentEvent[];
+    const s = summarize("s", events, 0);
+    return [s?.provider, s?.providers];
+  };
+
+  it("names its lead's, and everyone's where the team is mixed", () => {
+    expect(providers(undefined)).toEqual([undefined, undefined]);
+    expect(providers("codex", "codex")).toEqual(["codex", undefined]);
+    expect(providers(undefined, "cursor", "cursor")).toEqual([undefined, ["claude", "cursor"]]);
+  });
+});
 
 describe("sessions across a bridge restart", () => {
   it("lists a recorded session and resumes it where it left off", async () => {

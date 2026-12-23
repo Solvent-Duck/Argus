@@ -4,14 +4,8 @@
 import { type FleetSession, type SessionSummary, statusLine } from "@argus/core";
 import { openFleetSession } from "../engine/runs.ts";
 import { set, useApp } from "../engine/store.ts";
+import { PROVIDER } from "./Logo.tsx";
 import { zoomInto } from "./Stage.tsx";
-
-const PROVIDER: Record<string, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  antigravity: "Antigravity",
-};
 
 /** Who runs the session: the provider's product for a watched one; for one started here Argus, and on whom. */
 export function startedBy(s: SessionSummary): string {

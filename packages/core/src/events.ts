@@ -403,7 +403,10 @@ export interface SessionSummary {
   open?: boolean;
   /** an open Argus session's status, or the last one a watched session reported */
   status?: SessionStatus;
+  /** who runs it, or its lead: absent for Claude */
   provider?: string;
+  /** everyone who runs an agent in it, the lead's first, where they are not all the same */
+  providers?: string[];
   origin?: SessionOrigin;
   cwd?: string;
   repo?: string;

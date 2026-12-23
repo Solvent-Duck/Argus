@@ -81,6 +81,9 @@ Every agent from any provider, wherever it was started, on one view: grouped by 
   - [x] A session that works in a folder you choose: `cwd` on session start, recorded with repository and branch, picked in the composer; checked with a real Cursor agent in this repository
   - [x] A coding setup for sessions in a chosen folder: a coding brief and Claude Code's coding tools in place of the research ones; checked with a real Claude agent in this repository
   - [x] For ACP agents: Argus's tools over MCP, profile instructions, model and mode pickers, images, resume. Checked with a real Cursor agent: it drew a chart, and after being closed and resumed remembered its earlier turn
+  - [x] Codex (through `codex-acp`) and Antigravity (`agy acp`) built in beside Cursor, each saying how to sign in when nobody is
+  - [x] Which agents are where, from the top: a logo for each kind on every repository and session
+  - [x] Agents started from a terminal or by another agent: `npm run agents`, and a skill so Claude Code does it when asked
 - [x] P4: tasks and parent links; the fleet canvas with swarm trees (checked with a real Claude Code session that launched another)
   - [x] Look into a session without leaving the fleet: a live panel with what was asked, its steps, plan, answer and swarm, and Open, Stop and End. "End N idle" ends sessions that finished in the background
   - [ ] Open a session's full canvas inside the fleet canvas
@@ -150,7 +153,7 @@ Argus answers two questions as fast as it can: what is every agent doing, and wh
 - [x] The run canvas follows the table
 - [x] **All repositories**: each one a thin outline around its git tree, left to right, with the sessions at the end of their branches; merged work in grey, what needs you in colour
 - [x] **One repository**: the same tree with room for its commits, a row for each agent, and what merged long ago folded
-- [x] **Agents in the repository view** as rows of sources, commits, what came since and pull request, under the tree; each opens in place
+- [x] **Agents in the repository view** as rows of sources, commits, what came since and pull request and answer (or why it failed), under the tree; each opens in place
 - [x] **Tickets** as a flow beside the agents, from Linear. Clicking one goes to the agent on it; its number opens the ticket
 - [x] **Files** agents write, and the documents they read, in their repository's outline and on no branch
 - [x] **Follow**: the canvas goes to each document and ticket as an agent turns to it, and shows it being rewritten beside the canvas. Moving about yourself stops it; "Follow" takes it up again
