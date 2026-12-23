@@ -77,6 +77,27 @@ describe("an agent run over ACP", () => {
     await waitFor(() => results(b.events).some((r) => r.is_error));
     expect(results(b.events).at(-1)?.result).toMatch(/not installed or not on the PATH/);
     missing.closeAll();
+
+    // nobody is signed in to it: what to run, not the protocol's own words
+    const out = tmpRuns();
+    const signedOut = new SessionManager(
+      testConfig(out),
+      acpRuntime("Fake", [process.execPath, AGENT, "signed-out"], { signIn: "fake login" }),
+    );
+    const c = signedOut.create("Hello");
+    await waitFor(() => results(c.events).some((r) => r.is_error));
+    expect(results(c.events).at(-1)?.result).toBe(
+      "Fake is not signed in. Run `fake login` in a terminal, then try again.",
+    );
+    signedOut.closeAll();
+
+    // the folder is not trusted: the person's to decide, without the flags that would skip the question
+    const untrusted = manager([process.execPath, AGENT, "untrusted"]);
+    const d = untrusted.create("Hello");
+    await waitFor(() => results(d.events).some((r) => r.is_error));
+    expect(results(d.events).at(-1)?.result).toMatch(/until you trust that folder/);
+    expect(results(d.events).at(-1)?.result).not.toMatch(/--/);
+    untrusted.closeAll();
   });
 });
 
@@ -116,6 +137,38 @@ describe("what an ACP agent gets from Argus", () => {
     const turns = s.events.filter((e) => e.type === "argus" && e.subtype === "turn") as { text?: string }[];
     expect(turns.map((e) => e.text)).toEqual(["echo one", "echo two"]);
     mgr.closeAll();
+  });
+
+  it("outlives an agent that stopped listening before it was answered", async () => {
+    // Node throws an unheard write error for the whole process, which would take every other session with it;
+    // Vitest fails the run on one
+    const mgr = manager();
+    const s = mgr.create("deaf");
+    await waitFor(() => s.status === "requires_action");
+    await new Promise((r) => setTimeout(r, 100));
+    s.close();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.closed).toBe(true);
+    mgr.closeAll();
+  });
+
+  it("puts an agent in its own mode for Argus's, and does not run it when that mode is gone", async () => {
+    const start = (modes: Record<string, string>) =>
+      new SessionManager(testConfig(tmpRuns()), acpRuntime("Fake", [process.execPath, AGENT], { modes }));
+    // here its "plan" stands for the mode that asks first
+    const mgr = start({ default: "plan", acceptEdits: "agent" });
+    const s = mgr.create("echo");
+    expect(await echo(s, 1)).toMatchObject({ mode: "plan" });
+    await s.setPermissionMode("acceptEdits");
+    s.send("echo");
+    expect(await echo(s, 2)).toMatchObject({ mode: "agent" });
+    mgr.closeAll();
+
+    const gone = start({ default: "read-only" });
+    const g = gone.create("echo");
+    await waitFor(() => results(g.events).some((r) => r.is_error));
+    expect(results(g.events).at(-1)?.result).toMatch(/no longer has the "read-only" mode/);
+    gone.closeAll();
   });
 
   it("takes the model and the permission mode, when it starts and while it runs", async () => {
@@ -194,9 +247,12 @@ describe("what an ACP agent gets from Argus", () => {
 });
 
 describe("providers", () => {
-  it("offers Claude and Cursor, and what the user's file adds or changes", () => {
+  it("offers Claude, Cursor, Codex and Antigravity, and what the user's file adds or changes", () => {
     const file = join(tmpRuns(), "acp.json");
-    expect(loadAcpProviders(file).map((p) => p.id)).toEqual(["cursor"]);
+    expect(loadAcpProviders(file).map((p) => p.id)).toEqual(["cursor", "codex", "antigravity"]);
+    // these two edit without asking when left in the mode they start in
+    const asks = Object.fromEntries(loadAcpProviders(file).map((p) => [p.id, p.modes?.default]));
+    expect(asks).toMatchObject({ codex: "read-only", antigravity: "default" });
     writeFileSync(
       file,
       JSON.stringify({
@@ -211,6 +267,8 @@ describe("providers", () => {
     expect(p.list()).toEqual([
       { id: "claude", name: "Claude" },
       { id: "cursor", name: "cursor" },
+      { id: "codex", name: "Codex" },
+      { id: "antigravity", name: "Antigravity" },
       { id: "gemini", name: "Gemini CLI" },
     ]);
     expect(p.runtime("gemini")?.name).toBe("acp");

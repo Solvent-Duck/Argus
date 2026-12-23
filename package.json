@@ -17,6 +17,7 @@
     "dev:bridge": "npm run dev --workspace @argus/bridge --",
     "build": "npm run build --workspaces --if-present",
     "start": "npm run start --workspace @argus/bridge --",
+    "agents": "node packages/bridge/src/agents.ts",
     "hooks": "node packages/bridge/src/hooks.ts",
     "test": "vitest run",
     "test:watch": "vitest",

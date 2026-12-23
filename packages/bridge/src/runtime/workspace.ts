@@ -46,6 +46,9 @@ export type BaseOptions = Omit<SessionOptions, "model" | "permissionMode" | "eff
   serversFor?: (hooks: ArgusHooks) => Record<string, McpServerConfig>;
   /** set when the session works in a folder the user chose (it is `cwd`), rather than in its own work folder */
   folder?: string;
+  /** the task it works on and the session that asked for it, when whoever started it said so */
+  task?: string;
+  parent?: string;
   /** the runtime for an agent that is not Claude (an ACP provider); undefined runs it on the workspace's own */
   runtimeFor?: (profile: AgentProfile) => Runtime | undefined;
   /** the toolkit every agent's calls are drawn with; streamed as `argus/toolkit` */
@@ -241,6 +244,8 @@ export class Workspace {
         runtime: runtime.name,
         // a session working in a folder of the user's says where, so the fleet groups it with that repository
         ...(base.folder ? { cwd: base.folder, ...this.at(base.folder) } : {}),
+        ...(base.task ? { task: base.task } : {}),
+        ...(base.parent ? { parent: base.parent } : {}),
       });
     }
     this.emitRoster();

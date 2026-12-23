@@ -3,7 +3,8 @@
 //   GET  /api/token                          per-process token required on every POST (same-origin pages only)
 //   GET  /api/events                         SSE: session lifecycle (which session is active, its status), fleet ticks
 //   GET  /api/sessions/:id/events            SSE: one session's events (open here, or watched); resumes after Last-Event-ID
-//   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?, cwd?}   start a session
+//   POST /api/sessions                       {prompt, attachments?, model?, permissionMode?, effort?, cwd?,
+//                                             roster?, task?, parent?, background?}   start a session
 //   POST /api/sessions/:id/messages          {text, priority?, attachments?}   send a turn
 //   POST /api/sessions/:id/interrupt                             stop the current turn
 //   POST /api/sessions/:id/tasks/:taskId/stop {agent?}           stop a sub-agent or background task
@@ -260,6 +261,17 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
     return path.length > 1 ? path.replace(/[/\\]+$/, "") : path;
   }
 
+  /** The task a session is for, as `ARGUS_TASK` says it for one started elsewhere. */
+  function labelFrom(v: unknown): string {
+    const label = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+    if (!label || label.length > 200) throw new HttpError(400, "A task needs a name of up to 200 characters.");
+    return label;
+  }
+  function parentFrom(v: unknown): string {
+    if (typeof v !== "string" || !/^[\w.-]{1,120}$/.test(v)) throw new HttpError(400, "Unknown parent session.");
+    return v;
+  }
+
   /** An agent id from a request, or undefined when absent. */
   function agentParam(v: unknown): string | undefined {
     if (v === undefined || v === null || v === "") return undefined;
@@ -404,6 +416,8 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
         const body = await readJson(req);
         const agents = body.agents === undefined ? undefined : agentIds(body.agents);
         const roster = body.roster === undefined ? undefined : rosterFrom(body.roster);
+        const nobody = roster?.find((a) => a.provider && !sessions.providers.has(a.provider));
+        if (nobody) throw new HttpError(400, `Argus does not know an agent called "${nobody.provider}".`);
         const s = sessions.create(
           promptFrom(body, "prompt"),
           settingsFrom(body),
@@ -413,6 +427,9 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
             ...(roster ? { roster } : {}),
             ...(agentParam(body.agent) ? { to: agentParam(body.agent) } : {}),
             ...(body.cwd === undefined ? {} : { cwd: folderFrom(body.cwd) }),
+            ...(body.task === undefined ? {} : { task: labelFrom(body.task) }),
+            ...(body.parent === undefined ? {} : { parent: parentFrom(body.parent) }),
+            background: body.background === true,
           },
         );
         return json(res, 200, { id: s.id });

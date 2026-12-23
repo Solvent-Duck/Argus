@@ -87,6 +87,11 @@ export interface StartOptions {
   to?: string;
   /** a folder for the agents to work in (an existing one, by full path); omitted: the session's own work folder */
   cwd?: string;
+  /** the task it is for, and the session that asked for it: how the fleet groups it, and what it hangs under */
+  task?: string;
+  parent?: string;
+  /** leave the session that is open on the page alone: this one is only in the fleet until someone goes to it */
+  background?: boolean;
 }
 
 export class SessionManager {
@@ -152,7 +157,7 @@ export class SessionManager {
     attachments: StoredAttachment[] = [],
     start: StartOptions = {},
   ): Workspace {
-    this.takeOver();
+    if (!start.background) this.takeOver();
     const roster = start.roster?.length ? this.inline(start.roster) : this.roster(start.agents);
     // the composer's settings apply to the agent being addressed
     const lead = (roster.find((a) => a.id === start.to) ?? roster[0]) as AgentProfile;
@@ -163,7 +168,7 @@ export class SessionManager {
     });
 
     const id = this.uniqueId();
-    const ws = this.open(id, roster, undefined, id, start.cwd);
+    const ws = this.open(id, roster, undefined, id, start.cwd, start);
     const to = start.to && ws.agent(start.to) ? start.to : ws.lead;
     ws.send(prompt, "next", attachments, to);
     console.log(`session ${id} (${roster.map((a) => a.name).join(", ")}): ${prompt}`);
@@ -322,7 +327,14 @@ export class SessionManager {
     return header.cwd;
   }
 
-  private open(id: string, roster: AgentProfile[], history?: History, workOf = id, folder?: string): Workspace {
+  private open(
+    id: string,
+    roster: AgentProfile[],
+    history?: History,
+    workOf = id,
+    folder?: string,
+    start: Pick<StartOptions, "task" | "parent" | "background"> = {},
+  ): Workspace {
     const allowed = [...READ_ONLY_TOOLS, ...VISUAL_KINDS.map(visualToolName), ...ARGUS_READ_ONLY];
     if (this.cfg.allowCode) allowed.push("Bash(python3:*)");
     if (this.cfg.allowWrite) allowed.push("Write", "Edit");
@@ -336,6 +348,8 @@ export class SessionManager {
         // ...unless the user chose a folder of their own; attachments then stay in the session's folder
         cwd: folder ?? join(this.cfg.runsDir, "work", workOf),
         ...(folder ? { folder, attachmentsDir: join(this.cfg.runsDir, "work", workOf) } : {}),
+        ...(start.task ? { task: start.task } : {}),
+        ...(start.parent ? { parent: start.parent } : {}),
         model: this.cfg.model,
         permissionMode: this.cfg.permissionMode,
         allowedTools: allowed,
@@ -369,7 +383,7 @@ export class SessionManager {
       history,
     );
     this.sessions.set(id, ws);
-    this.active = ws;
+    if (!start.background) this.active = ws;
     if (this.cfg.stanceOn)
       ws.onAgentStart((agent, runner) => {
         const scorer = new StanceScorer({
