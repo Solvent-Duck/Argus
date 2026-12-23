@@ -159,3 +159,7 @@ npm run test:e2e
 This repository carries its own Argus hook (`.claude/settings.json`, `.argus/hook.mjs`). It does nothing on your machine unless `ARGUS_URL` and `ARGUS_TOKEN` are set in your environment.
 
 The canvas grew out of the *Narrative Canvas* mockup, kept in [docs/reference/narrative-canvas](docs/reference/narrative-canvas).
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): use it, change it and share it for any noncommercial purpose. Commercial use needs permission from the owner.
