@@ -91,6 +91,66 @@ test("a session started outside Argus appears on the fleet, updates live and ope
   await expect(tile.locator(".fleet-status")).toContainText("Finished its turn");
 });
 
+test("a repository shows a logo for each kind of agent in it, and each leads to its agents", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `crew-${stamp}`;
+  const extra = { repo: `/srv/${name}`, branch: "main", host: "build-box" };
+  const start = (id: string, provider: string) => {
+    const hook = hooks(`${id}-${stamp}`, provider, extra);
+    hook("UserPromptSubmit", { prompt: `${id} ${stamp}` });
+    return hook;
+  };
+  start("one", "claude");
+  start("two", "claude")("PermissionRequest", { tool_name: "Bash", tool_input: { command: "npm test" } });
+  start("three", "codex")("Stop");
+
+  await page.goto("/#fleet");
+  const repo = page.locator(".repo", { has: page.getByRole("button", { name, exact: true }) });
+  const logos = repo.locator(".repo-crew button");
+  await expect(logos).toHaveCount(2, { timeout: 10_000 });
+  await expect(logos.first()).toHaveAccessibleName("Claude Code: 2 agents, 1 waiting, 1 working");
+  await expect(logos.last()).toHaveAccessibleName("Codex: 1 agent, idle");
+  await expect(repo.locator(`[data-at="agent/codex-three-${stamp}"] .logo.codex`)).toBeVisible();
+
+  // the only one of its kind is gone to; of several, all the repository's agents are
+  await logos.last().click();
+  await expect(page.locator(".msg-user").first()).toContainText(`three ${stamp}`);
+  await page.getByRole("button", { name: "All repositories" }).click();
+  await logos.first().click();
+  await expect(page).toHaveURL(/\/agents$/);
+});
+
+test("an agent's row ends with its answer, and the way back is the way you came", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `back-${stamp}`;
+  const hook = hooks(`back-${stamp}`, "claude", { repo: `/srv/${name}`, branch: "main", host: "build-box" });
+  hook("UserPromptSubmit", { prompt: `Which cart ${stamp}?` });
+  hook("Stop", { last_assistant_message: `**The second cart.**\n\nIt has the right total ${stamp}.` });
+
+  // from its tree into the agent, and back out to the tree
+  await page.goto(`/#fleet/${encodeURIComponent(`/srv/${name}`)}`);
+  await page.locator(`.repo.alone [data-at="agent/claude-back-${stamp}"]`).click();
+  await expect(page.locator(".msg-user").first()).toContainText(`Which cart ${stamp}?`);
+  const path = page.getByRole("navigation", { name: "Where you are" });
+  await expect(path.getByRole("button")).toHaveText(["All repositories", name]);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".repo.alone")).toHaveCount(1);
+
+  // its row says how it came out, and opens into all of it
+  await page.locator(".repo.alone .repo-agents").click();
+  const row = page.getByRole("region", { name: `Which cart ${stamp}?` });
+  const answer = row.locator(".row-box.answered");
+  await expect(answer).toContainText("The second cart.", { timeout: 10_000 });
+  await answer.click();
+  await expect(row.locator(".row-text")).toContainText(`It has the right total ${stamp}.`);
+
+  // through the agents on the way in is through them on the way out
+  await row.locator(".row-head").click();
+  await expect(path.getByRole("button")).toHaveText(["All repositories", name, "Agents"]);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/agents$/);
+});
+
 test("sessions from different providers share one fleet, and their calls read the same", async ({ page }) => {
   const stamp = Date.now().toString(36);
   const claude = hooks(`mix-a-${stamp}`);

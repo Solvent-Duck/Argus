@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFleet,
+  crewOf,
   FILE,
   type GitCommit,
   type RepoHistory,
@@ -210,6 +211,36 @@ describe("repository trees", () => {
     expect(scene.focus.x1).toBeLessThanOrEqual(scene.bounds.x1);
     expect(scene.focus.y1 - scene.focus.y0).toBeLessThan(scene.bounds.y1 - scene.bounds.y0);
     expect(repoScene([]).bounds).toEqual({ x0: 0, y0: 0, x1: 0, y1: 0 });
+  });
+});
+
+describe("the kinds of agent in a repository", () => {
+  const kinds = (...list: SessionSummary[]) =>
+    crewOf(group(...list).sessions).map((k) => [k.provider, k.attention, k.sessions.map((f) => f.session.id)]);
+
+  it("puts whoever needs someone or is working first, then the most numerous, and takes no name for Claude", () => {
+    expect(
+      kinds(
+        session("a", "main", { status: "idle" }),
+        session("b", "main", { status: "idle" }),
+        session("c", "main", { status: "idle", provider: "cursor" }),
+        session("d", "main", { provider: "codex", status: "idle" }),
+        session("e", "fix", { provider: "codex", status: "requires_action" }),
+        session("f", "fix", { provider: "gemini" }),
+      ),
+    ).toEqual([
+      ["codex", "input", ["e", "d"]],
+      ["gemini", "active", ["f"]],
+      ["claude", "idle", ["a", "b"]],
+      ["cursor", "idle", ["c"]],
+    ]);
+  });
+
+  it("counts a session with a mixed team under each of its kinds", () => {
+    expect(kinds(session("team", "main", { providers: ["claude", "cursor"] }), session("solo", "main"))).toEqual([
+      ["claude", "active", ["team", "solo"]],
+      ["cursor", "active", ["team"]],
+    ]);
   });
 });
 

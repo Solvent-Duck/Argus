@@ -9,12 +9,14 @@
 //    (`mcp/http.ts`), where the agent takes MCP servers over HTTP.
 //  - Its instructions, which ACP has no field every agent reads for: they go in front of the first prompt.
 //  - The permission mode: "plan" is the agent's own plan mode where it has one, and "accept edits" answers its
-//    requests to edit without asking. What the agent does without asking stays the agent's own setting.
+//    requests to edit without asking. What the agent does without asking stays the agent's own setting, but for an
+//    agent whose modes Argus knows (`AcpExtras.modes`): it is put in the one that means the same.
 //  - The model, among those the agent offers.
 //  - Its earlier session when it is picked up again, if it can load one. If it cannot, or the session is a fork
 //    (ACP has no way to branch one), it starts a new session and is given what was said so far.
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { type AcpState, type AgentEvent, acpPermission, acpTurnEnd, acpUpdate, freshAcp } from "@argus/core";
 import { ARGUS_SERVER } from "../mcp/argus-server.ts";
 import { type ArgusHttp, serveArgus } from "../mcp/http.ts";
@@ -46,6 +48,9 @@ class Peer {
     this.child = child;
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d: string) => this.read(d));
+    // a write can find the agent already gone (closed while a request of its waited, say). Its exit is what says so to
+    // the session; unheard, this error would end the bridge and every other session with it
+    child.stdin.on("error", () => {});
   }
 
   call(method: string, params: Json): Promise<unknown> {
@@ -144,6 +149,14 @@ interface Opened {
 /** Edits, under the names `acpTool` gives them: what "accept edits" lets through. */
 const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
+/** What Argus knows about one agent beyond how to start it. */
+export interface AcpExtras {
+  /** what to run in a terminal to sign in, said when the agent answers that nobody is */
+  signIn?: string;
+  /** its own mode for each of Argus's, for an agent whose own default does more without asking than Argus's */
+  modes?: Partial<Record<PermissionMode, string>>;
+}
+
 interface PermissionOption {
   optionId: string;
   kind: string;
@@ -153,7 +166,11 @@ interface PermissionOption {
  * Starts `command` (the agent's ACP entry point, such as `cursor-agent acp`) for each agent that uses it.
  * `provider` names it in the recording.
  */
-export function acpRuntime(provider: string, command: readonly string[]): Runtime {
+export function acpRuntime(
+  provider: string,
+  command: readonly string[],
+  { signIn, modes: own }: AcpExtras = {},
+): Runtime {
   return {
     name: "acp",
     start({ input, options, canUseTool }: RuntimeInit): RuntimeHandle {
@@ -179,6 +196,8 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
       let modelOption = "";
       let modes: string[] = [];
       let baseMode = "";
+      /** the agent's own mode it is in now */
+      let ownMode = "";
       let mode = options.permissionMode;
       let commands: LiveCapabilities["commands"] = [];
       let argus: ArgusHttp | null = null;
@@ -234,6 +253,7 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
         }
         modes = (s.modes?.availableModes ?? []).map((m) => m.id);
         baseMode = s.modes?.currentModeId ?? "";
+        ownMode = baseMode;
       };
       const useModel = async (value: string) => {
         await (modelOption
@@ -241,13 +261,19 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
           : peer.call("session/set_model", { sessionId, modelId: value }));
         model = value;
       };
-      /** Only planning is a mode of the agent's own; the others differ in what Argus answers when it is asked. */
+      /**
+       * Puts the agent in its own mode for this one. Where Argus does not know its modes, only planning is one of
+       * them; the others differ in what Argus answers when it is asked.
+       */
       const useMode = async (next: typeof mode) => {
-        const was = mode === "plan";
         mode = next;
-        const plan = next === "plan";
-        if (plan !== was && modes.includes("plan"))
-          await peer.call("session/set_mode", { sessionId, modeId: plan ? "plan" : baseMode });
+        const known = own?.[next];
+        // never on in a mode that may ask less than the one that was meant
+        if (known && !modes.includes(known)) throw new Error(`it no longer has the "${known}" mode Argus runs it in`);
+        const modeId = known ? known : next === "plan" && modes.includes("plan") ? next : baseMode;
+        if (modeId === ownMode) return;
+        await peer.call("session/set_mode", { sessionId, modeId });
+        ownMode = modeId;
       };
 
       child.on("error", (e: NodeJS.ErrnoException) =>
@@ -357,8 +383,7 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
           if (!loaded) learn((await peer.call("session/new", where)) as Opened);
           if (options.model && options.model !== model && models.some((x) => x.value === options.model))
             await useModel(options.model);
-          if (mode === "plan" && modes.includes("plan"))
-            await peer.call("session/set_mode", { sessionId, modeId: "plan" });
+          await useMode(mode);
           opened();
           // a loaded session was told when it began
           let before = loaded ? "" : preamble(options.appendSystemPrompt, past?.transcript);
@@ -389,7 +414,15 @@ export function acpRuntime(provider: string, command: readonly string[]): Runtim
             emit(acpTurnEnd(String(r.stopReason ?? ""), st));
           }
         } catch (e) {
-          fail(`${provider} stopped: ${(e as Error).message}`);
+          const why = (e as Error).message;
+          fail(
+            signIn && /authentication required|not (logged|signed) in/i.test(why)
+              ? `${provider} is not signed in. Run \`${signIn}\` in a terminal, then try again.`
+              : // its own words offer flags that skip the question, or every question: whoever reads this may be an agent
+                /workspace trust required|is not trusted/i.test(why)
+                ? `${provider} does not work in ${options.cwd} until you trust that folder. Run \`${bin}\` there, answer its question, then try again.`
+                : `${provider} stopped: ${why}`,
+          );
         } finally {
           ended = true;
           argus?.close();

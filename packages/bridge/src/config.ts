@@ -152,7 +152,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): Config {
     ),
     projectPresets: resolve(env.ARGUS_PROJECT_PRESETS || "argus.presets.json"),
     linearKey: fake ? "" : env.LINEAR_API_KEY || "",
-    linearFile: fake ? join(runsDir, "linear.json") : "",
+    linearFile: fake ? join(runsDir, "linear.json") : env.ARGUS_LINEAR_FILE || "",
     pluginDir: join(REPO_ROOT, "packages/bridge/plugin"),
     webDist: join(REPO_ROOT, "apps/web/dist"),
     firstPrompt,

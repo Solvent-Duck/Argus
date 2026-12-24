@@ -117,6 +117,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
   const named = seen.map(saidIn).find(Boolean) || promptTitle(seen[0]) || promptTitle(prompts[0]);
   const roster = rosterOf(events);
   const lead = roster[0];
+  const providers = [...new Set(roster.map((a) => a.provider ?? "claude"))];
   const created = header?.created ?? new Date(mtimeMs).toISOString();
   const marks = docMarks(docs, Date.parse(created) || 0);
   const lastT = Math.max(0, ...events.map((e) => e._t ?? 0));
@@ -135,6 +136,7 @@ export function summarize(id: string, events: AgentEvent[], mtimeMs: number): Se
     ...(header?.runtime ? { runtime: header.runtime } : {}),
     // who runs it: the header says for a watched session, the lead's profile for one started here
     ...(header?.provider || lead?.provider ? { provider: header?.provider ?? lead?.provider } : {}),
+    ...(providers.length > 1 ? { providers } : {}),
     ...(header?.origin ? { origin: header.origin } : {}),
     ...(header?.cwd ? { cwd: header.cwd } : {}),
     ...(header?.repo ? { repo: header.repo } : {}),

@@ -5,6 +5,8 @@
 
 import {
   type Addresses,
+  type CrewKind,
+  crewOf,
   docName,
   FILE,
   type FleetSession,
@@ -24,6 +26,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Glyph } from "../canvas/glyphs.tsx";
 import { ALL_AGENTS, type Look, lookInto, openRepo, set, toggleOpen, useApp } from "../engine/store.ts";
 import { docStatus } from "./DocPanel.tsx";
+import { crewLabel, Logo, SessionLogos } from "./Logo.tsx";
 import { Stage, zoomInto } from "./Stage.tsx";
 import { TicketFlowView } from "./Tickets.tsx";
 import { BranchGlyph, enterSession, startedBy } from "./Tile.tsx";
@@ -59,6 +62,8 @@ export function RepoCanvas({
       Boolean,
     );
   }, [at, peek, going, lit, paths]);
+  /** the kinds of agent in each repository */
+  const crews = useMemo(() => new Map(groups.map((g) => [g.key, crewOf(g.sessions)])), [groups]);
   const scene = useMemo(
     () =>
       repoScene(
@@ -138,6 +143,7 @@ export function RepoCanvas({
               </button>
             )}
             {r.detail !== r.name && <span className="fleet-path">{r.detail}</span>}
+            <Crew kinds={crews.get(r.key) ?? []} onMany={(el) => void into(el.closest(".repo"), r.key, ALL_AGENTS)} />
             {only && (
               <button
                 type="button"
@@ -282,6 +288,36 @@ function FileNode({
   );
 }
 
+/** What kinds of agent are in a repository: a logo each, faded where none of that kind is at work. */
+function Crew({ kinds, onMany }: { kinds: CrewKind[]; onMany: (el: Element) => void }) {
+  if (!kinds.length) return null;
+  return (
+    <span className="repo-crew">
+      {kinds.map((k) => {
+        const [one, ...more] = k.sessions;
+        const label = crewLabel(k);
+        return (
+          <button
+            key={k.provider}
+            type="button"
+            className={k.attention}
+            data-provider={k.provider}
+            title={label}
+            aria-label={label}
+            // the only one of its kind is gone to; of several, the repository's agents are
+            onClick={(e) =>
+              one && !more.length ? void enterSession(one.session, e.currentTarget) : onMany(e.currentTarget)
+            }
+          >
+            <Logo of={k.provider} />
+            {more.length > 0 && <span>{k.sessions.length}</span>}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
 /** Who is in a repository, in a few words. */
 function crew({ sessions }: RepoGroup): string {
   const n = (what: FleetSession["attention"]) => sessions.filter((f) => f.attention === what).length;
@@ -357,7 +393,10 @@ function Row({ f, now }: { f: FleetSession; now: number }) {
       title={s.title}
       onClick={(e) => void enterSession(s, e.currentTarget)}
     >
-      <span className="fleet-title">{s.title}</span>
+      <span className="fleet-title">
+        <SessionLogos s={s} />
+        {s.title}
+      </span>
       <span className="fleet-status">
         <span className="fleet-dot" aria-hidden="true" />
         <b>{statusLine(f, now)}</b>

@@ -3,12 +3,14 @@
 // repository's git tree. Every box opens where it is, into the reads or the steps behind it.
 
 import type { Bounds } from "./camera.ts";
-import type { AgentEvent } from "./events.ts";
+import type { AgentEvent, ResultEvent } from "./events.ts";
 import type { FleetSession } from "./fleet.ts";
 import { commitOf, nextOf } from "./flow.ts";
 import type { GitCommit, RepoGroup, RepoHistory } from "./repo.ts";
 import type { Status, Work } from "./state.ts";
+import { clip, stripMarkers } from "./text.ts";
 import { type TicketList, ticketsBySession } from "./tickets.ts";
+import { wrapText } from "./visual-layout.ts";
 import { WorkspaceTimeline } from "./workspace.ts";
 
 export interface TrailStep {
@@ -29,6 +31,11 @@ export interface TrailCommit extends TrailWork {
   /** epoch ms */
   t: number;
 }
+/** How a turn came out: what the agent answered, or why it stopped. */
+export interface TrailOutcome {
+  failed: boolean;
+  text: string;
+}
 export interface SessionTrail {
   /** searches and reads, in order */
   sources: TrailStep[];
@@ -37,6 +44,18 @@ export interface SessionTrail {
   since: TrailWork;
   /** the last pull request it opened or merged; `step` is the call that did */
   pr?: { step: string; merged: boolean; url?: string; number?: number };
+  /** how its latest turn came out; none while it is on one, or when it ended without a word */
+  outcome?: TrailOutcome;
+}
+
+/** The latest turn's outcome, unless another has started since. */
+function outcomeOf(events: readonly AgentEvent[]): TrailOutcome | undefined {
+  const last = events.findLast((e) => e.type === "result" || (e.type === "argus" && e.subtype === "turn"));
+  if (last?.type !== "result") return undefined;
+  const { is_error, result } = last as ResultEvent;
+  const text = typeof result === "string" ? stripMarkers(result) : "";
+  if (is_error) return { failed: true, text: text || "The run ended with an error." };
+  return text ? { failed: false, text } : undefined;
 }
 
 /** Reads a session's trail out of its events. Steps its sub-agents took are behind the step that started them. */
@@ -81,7 +100,8 @@ export function trailOf(events: AgentEvent[]): SessionTrail {
       trail.pr = { step: w.toolId, merged, ...(url ? { url } : {}), ...(number ? { number } : {}) };
     }
   }
-  return trail;
+  const outcome = outcomeOf(events);
+  return outcome ? { ...trail, outcome } : trail;
 }
 
 // ---------- the rows ----------
@@ -93,7 +113,7 @@ export interface RowItem extends TrailStep {
 }
 export interface RowBox {
   id: string;
-  kind: "sources" | "earlier" | "commit" | "since" | "pr";
+  kind: "sources" | "earlier" | "commit" | "since" | "pr" | "answered" | "failed";
   x: number;
   y: number;
   w: number;
@@ -110,6 +130,8 @@ export interface RowBox {
   url?: string;
   step?: string;
   items: RowItem[];
+  /** all of an outcome, below its box while that is open; `scrolls` when it is longer than the room it gets */
+  text?: { x: number; y: number; w: number; h: number; body: string; scrolls: boolean };
 }
 export interface AgentRow {
   f: FleetSession;
@@ -142,6 +164,9 @@ export const ROW = {
   item: 26,
   read: 230,
   step: 260,
+  /** an outcome's box, and its whole text: how wide, the most it is tall, a line, and the characters on one */
+  outcome: 260,
+  text: { w: 480, max: 340, line: 19, chars: 74, pad: 22 },
   min: 380,
   gapX: 56,
   gapY: 34,
@@ -170,6 +195,17 @@ const workDetail = (w: TrailWork): string => {
   ]
     .filter(Boolean)
     .join(" · ");
+};
+
+/** The first line of a text that says something, without its markdown. */
+const gist = (text: string): string => {
+  const lines = text
+    .replace(/^\s*```.*$/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|__|`/g, "")
+    .split("\n")
+    .map((l) => l.replace(/^\s*(#+|[-*+>]|\d+[.)])\s+/, "").trim());
+  return clip(lines.find((l) => /[\p{L}\p{N}]/u.test(l)) ?? text, 160);
 };
 
 /** One row with its corner at the origin. */
@@ -253,6 +289,29 @@ function rowOf(
     }
     const pr = pullOf(f, trail, history);
     if (pr) add({ id: `row:${id}:pr`, kind: "pr", ...pr });
+    if (trail.outcome) {
+      const { failed, text } = trail.outcome;
+      const toggle = `row:${id}:outcome`;
+      const isOpen = open.has(toggle);
+      const { w, max, line, chars, pad } = ROW.text;
+      const full = wrapText(text, chars).length * line + pad;
+      const body = { x, y: y + ROW.h + 6, w, h: Math.min(full, max), body: text, scrolls: full > max };
+      boxes.push({
+        id: toggle,
+        kind: failed ? "failed" : "answered",
+        x,
+        y,
+        w: ROW.outcome,
+        label: gist(text),
+        detail: failed ? "Failed" : "Answer",
+        toggle,
+        open: isOpen,
+        items: [],
+        ...(isOpen ? { text: body } : {}),
+      });
+      if (isOpen) h = Math.max(h, body.y + body.h);
+      x += (isOpen ? w : ROW.outcome) + ROW.gap;
+    }
   }
   return { boxes, w: Math.max(ROW.min, x - ROW.gap), h };
 }

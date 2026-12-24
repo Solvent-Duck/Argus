@@ -57,6 +57,28 @@ describe("a session's trail", () => {
   });
 });
 
+describe("how a turn came out", () => {
+  const ends = (over: Record<string, unknown>) => [{ type: "result", _t: 9e6, ...over }] as unknown as AgentEvent[];
+  const asks = [{ type: "argus", subtype: "turn", text: "And?", _t: 9.1e6 }] as unknown as AgentEvent[];
+
+  it("is what the agent answered, or why it failed", () => {
+    expect(trailOf(session(ends({ subtype: "success", result: "**Done.** All green." }))).outcome).toEqual({
+      failed: false,
+      text: "**Done.** All green.",
+    });
+    const failed = ends({ subtype: "error_during_execution", is_error: true, result: "Cursor is not signed in." });
+    expect(trailOf(session(failed)).outcome).toEqual({ failed: true, text: "Cursor is not signed in." });
+    expect(trailOf(session(ends({ is_error: true }))).outcome?.text).toBe("The run ended with an error.");
+  });
+
+  it("is nothing while a turn runs, nor when one ended without a word", () => {
+    expect(trailOf(session()).outcome).toBeUndefined();
+    expect(trailOf(session(ends({ subtype: "success", result: "" }))).outcome).toBeUndefined();
+    expect(trailOf(session(ends({ result: "Yes" }), asks)).outcome).toBeUndefined();
+    expect(trailOf(session(ends({ result: "Yes" }), asks, ends({ result: "No" }))).outcome?.text).toBe("No");
+  });
+});
+
 const steps = (count: number, kind: TrailStep["kind"] = "step"): TrailStep[] =>
   Array.from({ length: count }, (_, i) => ({ id: `${kind}${i}`, kind, label: `${kind} ${i}`, status: "done" }));
 const work = (count: number) => ({ steps: steps(count), added: 0, removed: 0 });
@@ -99,6 +121,24 @@ describe("agent rows", () => {
     ]);
     const xs = row?.boxes.map((b) => b.x) ?? [];
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
+  });
+
+  it("ends with the outcome, which opens into all of its text and makes room for it", () => {
+    const g = group(3);
+    const text = `## Findings\n\n${"A line of the answer that says something. ".repeat(60)}`;
+    const t = trail({ outcome: { failed: false, text }, pr: { step: "x", merged: false, number: 4 } });
+    const closed = rows(g, t, [], null, 0.6);
+    const box = closed.rows[0]?.boxes.at(-1);
+    expect(box).toMatchObject({ kind: "answered", label: "Findings", detail: "Answer", open: false });
+    expect(box?.text).toBeUndefined();
+    const open = rows(g, t, [box?.toggle ?? ""], null, 0.6);
+    const shown = open.rows[0]?.boxes.at(-1)?.text;
+    expect(shown).toMatchObject({ body: text, scrolls: true });
+    expect(open.rows[1]?.y).toBeGreaterThan((shown?.y ?? 0) + (shown?.h ?? 0));
+    expect(open.rows[1]?.x).toBe(closed.rows[1]?.x);
+
+    const [row] = rows(group(1), trail({ sources: [], outcome: { failed: true, text: "1. `cursor` stopped" } })).rows;
+    expect(row?.boxes.map((b) => [b.kind, b.label, b.detail])).toEqual([["failed", "cursor stopped", "Failed"]]);
   });
 
   it("puts four agents two by two, and never overlaps them", () => {

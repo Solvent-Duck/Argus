@@ -30,6 +30,16 @@ Want to look around first? `npm run dev:fake`, open http://localhost:5173 and se
 
 **The hooks.** `install` adds Argus's entries to `~/.claude/settings.json` and leaves the rest of the file alone. Use `codex`, `cursor` or `antigravity` for those, `show` to print the change without making it, and `uninstall` to take it out. Sessions already open have to be restarted to appear. The hooks point at this folder, so run `install` again if you move it.
 
+**Starting Cursor, Codex and Antigravity.** Argus can run them as well as watch them. Install the ones you use, sign in once, and pick one under "Runs on" on an agent's card:
+
+| Agent | Install (macOS) | Sign in |
+| --- | --- | --- |
+| Cursor | `brew install --cask cursor-cli` | `cursor-agent login` |
+| Codex | `brew install --cask codex && brew install codex-acp` | `codex login` |
+| Google Antigravity | `brew install --cask antigravity-cli` | `agy login` |
+
+`npm run agents -- start cursor --count 2 "the task"` starts them from a terminal, and `npm run agents -- wait <id>` prints what they said. In a Claude Code session opened in this folder, ask for it: "spin up 2 Cursor agents to do this" (the skill is `.claude/skills/agents`). What they ask permission for is answered in Argus.
+
 **What is kept where.** Hook reports go to `~/.argus`, and sessions started in Argus are recorded in `runs/`, which Git ignores. Both can hold anything an agent read or typed, so look before you share a recording. The bridge listens on this machine only. Text leaves it when a model is asked something (your agents, the navigator, summaries of answers, source scoring if you turn it on), when Linear tickets are read if you add a key, and through a relay if you set one up.
 
 **If something is off**
@@ -68,6 +78,7 @@ Each step on the canvas shows the tokens it consumed: what a search, read or too
 | `npm run build && npm start` | Production: the bridge serves the built app and API on http://localhost:8787 |
 | `npm start -- "your question"` | Serve and start a session immediately |
 | `npm start -- --runs-dir ~/argus-runs --port 9000` | Bridge flags go after `--` (see below) |
+| `npm run agents -- start codex "a task"` | Start agents in the Argus that is running, and `wait` for, message or `stop` them |
 | `npm test` | Unit tests (Vitest) for every package |
 | `npm run test:e2e` | Browser tests (Playwright) against the production build. Add `PW_CHANNEL=chrome` to use your installed Chrome. |
 | `npm run lint` / `npm run format` | Biome |

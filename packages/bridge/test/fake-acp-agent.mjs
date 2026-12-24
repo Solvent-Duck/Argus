@@ -4,6 +4,7 @@
 // set up; "edit" asks to edit a file; "draw" calls Argus's own `present_callout` over MCP, asking first, the way
 // Cursor words it. `FAKE_ACP_LOAD=no` is an agent that has forgotten the session it is asked to load.
 
+import { closeSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -114,6 +115,18 @@ async function turn(sessionId, prompt) {
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I'll list " } });
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "the files." } });
   if (text.includes("crash")) process.exit(3);
+  // asks, and is gone from the other end of the pipe before it is answered
+  if (text.includes("deaf")) {
+    void ask("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "deaf", title: "ls", kind: "execute", rawInput: { command: "ls" } },
+      options: OPTIONS,
+    });
+    setInterval(() => {}, 1000);
+    process.stdin.destroy();
+    closeSync(0);
+    return new Promise(() => {});
+  }
   if (text.includes("slow")) {
     await new Promise((r) => {
       cancelled = r;
@@ -178,6 +191,16 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       },
     });
   if (m.method === "session/new") {
+    if (process.argv.includes("untrusted"))
+      return send({
+        id: m.id,
+        error: {
+          code: -32600,
+          message: "Workspace Trust Required: /x is not trusted. Start it with --trust or --yolo",
+        },
+      });
+    if (process.argv.includes("signed-out"))
+      return send({ id: m.id, error: { code: -32000, message: "Authentication required" } });
     setup.opened = "new";
     setup.mcp = m.params.mcpServers[0] ?? null;
     return send({ id: m.id, result: { sessionId: "fake-session", ...opened() } });
