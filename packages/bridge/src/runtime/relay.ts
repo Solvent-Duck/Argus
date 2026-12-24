@@ -1,10 +1,13 @@
 // Collecting from the relay (`packages/relay`): agents the bridge cannot be reached from leave their hook lines
 // there, and this asks for the new ones every few seconds and puts them in the inbox, where they are handled like
-// any other line from another machine. The bridge only ever calls out; nothing reaches in.
+// any other line from another machine. What a person answers to one of those agents goes back the same way
+// (`answer`). The bridge only ever calls out; nothing reaches in.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ControlResponse } from "@argus/core";
 import { appendHookLines } from "../ingest.ts";
+import type { AskState, FarAsks } from "./inbox.ts";
 
 export interface RelayTarget {
   url: string;
@@ -25,7 +28,7 @@ export function relayTarget(env: NodeJS.ProcessEnv, argusHome: string): RelayTar
   }
 }
 
-export class RelayPuller {
+export class RelayPuller implements FarAsks {
   private target: RelayTarget;
   private dir: string;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -34,9 +37,14 @@ export class RelayPuller {
   private cursor: { epoch: string; after: number } = { epoch: "", after: 0 };
   /** the last failure, so the log says it once rather than every few seconds */
   private failing = "";
+  /** the requests agents wait on there, as of the last time it was reached */
+  private asks: { open: string[]; over: string[] } = { open: [], over: [] };
+  /** whether someone has Argus in front of them, which the agents' hooks are told */
+  private watching: () => boolean;
 
-  constructor(target: RelayTarget, inboxDir: string) {
+  constructor(target: RelayTarget, inboxDir: string, watching: () => boolean = () => false) {
     this.target = target;
+    this.watching = watching;
     this.dir = inboxDir;
     try {
       const saved = JSON.parse(readFileSync(this.cursorFile, "utf8")) as { epoch?: unknown; after?: unknown };
@@ -62,6 +70,37 @@ export class RelayPuller {
     this.timer = null;
   }
 
+  private at(path: string): string {
+    return `${this.target.url.replace(/\/+$/, "")}${path}`;
+  }
+
+  state(ask: string): AskState {
+    return this.asks.open.includes(ask) ? "open" : this.asks.over.includes(ask) ? "over" : "unknown";
+  }
+
+  /** Sends an answer to the hook that waits for it. False when it no longer does. */
+  async answer(ask: string, response: ControlResponse): Promise<boolean> {
+    let status = 0;
+    try {
+      const res = await fetch(this.at(`/asks/${ask}/answer`), {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.target.token}`, "content-type": "application/json" },
+        body: JSON.stringify(response),
+        signal: AbortSignal.timeout(15_000),
+      });
+      status = res.status;
+    } catch {
+      // said below
+    }
+    if (status === 409) return false;
+    if (status !== 204)
+      throw Object.assign(new Error("The relay could not pass that on. Try again, or answer it where it runs."), {
+        status: 502,
+      });
+    this.asks = { open: this.asks.open.filter((a) => a !== ask), over: [...this.asks.over, ask] };
+    return true;
+  }
+
   /** Asks for the lines after the last one collected and appends them to the inbox. Returns how many it took. */
   async pull(): Promise<number> {
     if (this.busy) return 0;
@@ -71,15 +110,18 @@ export class RelayPuller {
       // a full page means there may be more waiting
       for (let pages = 0; pages < 20; pages++) {
         // the count is sent with the run of the relay it belongs to: after a restart the relay ignores it
-        const query = `after=${this.cursor.after}&epoch=${encodeURIComponent(this.cursor.epoch)}`;
-        const res = await fetch(`${this.target.url.replace(/\/+$/, "")}/pull?${query}`, {
+        const query = `after=${this.cursor.after}&epoch=${encodeURIComponent(this.cursor.epoch)}${this.watching() ? "&watching=1" : ""}`;
+        const res = await fetch(this.at(`/pull?${query}`), {
           headers: { authorization: `Bearer ${this.target.token}` },
           signal: AbortSignal.timeout(10_000),
         });
         if (!res.ok) throw new Error(`the relay answered ${res.status}`);
-        const page = (await res.json()) as { epoch?: string; next?: number; lines?: string[] };
+        const page = (await res.json()) as { epoch?: string; next?: number; lines?: string[]; asks?: unknown };
         const epoch = String(page.epoch ?? "");
         const lines = Array.isArray(page.lines) ? page.lines : [];
+        const asks = page.asks as { open?: unknown; over?: unknown } | undefined;
+        const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+        this.asks = { open: ids(asks?.open), over: ids(asks?.over) };
         taken += appendHookLines(this.dir, lines, "relay");
         this.cursor = { epoch, after: typeof page.next === "number" ? page.next : 0 };
         if (lines.length) writeFileSync(this.cursorFile, JSON.stringify(this.cursor));

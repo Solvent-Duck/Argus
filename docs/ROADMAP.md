@@ -163,7 +163,9 @@ Argus answers two questions as fast as it can: what is every agent doing, and wh
 - [x] **500 agents in 3 repositories** read at a glance: whoever waits is always drawn, then the busiest branches; the rest fold into a line that counts who is working. What an agent waits for is said where it is drawn
 - [x] Step through everyone who waits, the longest first ("N waiting", or N and P), see all each asks for, and answer those Argus runs, without leaving the fleet
 - [x] Answer a Claude Code session in a terminal from the fleet: whichever comes first, there or here
-- [ ] The same for Codex, whose permission hook may hold its own prompt back, and for sessions on other machines
+- [x] The same for Codex, whose prompt waits for its hook: so the hook waits only while Argus is on screen, and lets go when you type in its terminal. Checked with a real Codex terminal (0.180.0) on a stand-in model
+- [x] The same for Claude Code and Codex sessions on other machines, through the listener or the relay. Tested on one machine; the deployed relay has to be updated before it can carry answers
+- [ ] The same for cloud sandboxes, whose copy of the hook still only reports: check first what a cloud session does while a hook waits
 - [ ] Reach every card by keyboard, in reading order
 
 ## M1 · Canvas engine
@@ -195,7 +197,7 @@ Argus answers two questions as fast as it can: what is every agent doing, and wh
 
 - [ ] Run store on SQLite (`node:sqlite`): index, search, tag, delete runs
 - [ ] Compare two runs of the same question side by side
-- [ ] Move the bridge from spawning the CLI to the Claude Agent SDK (typed messages, permission callbacks, interrupts)
+- [x] Move the bridge from spawning the CLI to the Claude Agent SDK (typed messages, permission callbacks, interrupts)
 - [ ] Stance scoring: cache by URL + claim, batch, and an eval set to measure label accuracy
 - [ ] Multi-session and hosted mode (auth, per-user run storage)
 

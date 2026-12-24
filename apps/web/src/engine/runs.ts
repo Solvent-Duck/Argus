@@ -12,7 +12,7 @@ import {
   waitingAfter,
 } from "@argus/core";
 import sampleJsonl from "../../../../fixtures/runs/sample-oil-gas.jsonl?raw";
-import { api } from "./api.ts";
+import { api, sayWatching } from "./api.ts";
 import { appendLive, goLive, leaveLive, load } from "./player.ts";
 import { type AgentView, addRun, type BridgeInfo, get, preferredAgentView, set, setView } from "./store.ts";
 
@@ -103,6 +103,8 @@ async function connectBridge(): Promise<void> {
   addRun({ value: "new", label: "New chat" }, get().runId === "sample" && !get().session);
   if (get().runId === "new") load([]);
   void refreshRecordings();
+
+  sayWatching();
 
   // Session lifecycle: follow whichever open session becomes active.
   const life = new EventSource("/api/events");

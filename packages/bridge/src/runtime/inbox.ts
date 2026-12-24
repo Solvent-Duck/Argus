@@ -1,8 +1,9 @@
 // Sessions started outside Argus. Their hooks append lines to the inbox folder (`hook.ts`); this reads the new
 // lines, turns them into events (core `ingest.ts`) and keeps one recording per session in the runs folder, like a
 // session Argus ran. A watched session can only be watched, but for one
-// thing: a request its hook holds open (`<asks>/<id>.json`, see `hook.ts`) can be answered, by leaving the answer
-// beside it.
+// thing: a request its hook holds open can be answered. For a session on this machine that is a file
+// (`<asks>/<id>.json`, see `hook.ts`), and the answer is left beside it; one on another machine waits at the ingest
+// listener or the relay (`FarAsks`), and its answer goes there.
 //
 // The inbox is read by polling from a saved offset per file, so lines written while the bridge was down are picked
 // up when it starts, and a restart never records a line twice.
@@ -103,12 +104,27 @@ export interface InboxOptions {
   git?: (cwd: string) => GitIdentity;
 }
 
+/** Whether a request on another machine is still waited on; "unknown" when nothing has been heard of it. */
+export type AskState = "open" | "over" | "unknown";
+
+/** Somewhere the hooks of other machines wait for their answers. */
+export interface FarAsks {
+  state(ask: string): AskState;
+  /** False when the hook no longer waits for it. */
+  answer(ask: string, response: ControlResponse): Promise<boolean>;
+}
+
 /** The most read from one inbox file in one poll. */
 const READ_MAX = 8 * 1024 * 1024;
 /** A session with no line for this long leaves memory; its recording stays, and a new line brings it back. */
 const EVICT_MS = 60 * 60_000;
 /** How long a hook gets to take its answer; it looks four times a second. */
 const TAKE_MS = 2000;
+/** How long a request on another machine may go unheard of before it is taken for over: a relay that has just been
+ * restarted hears of it again only when its hook next asks. */
+const UNHEARD_MS = 45_000;
+/** Someone has Argus in front of them if the page said so this lately (`hook.ts` goes by the same). */
+export const WATCHING_MS = 25_000;
 
 export class Inbox {
   private sessions = new Map<string, Live>();
@@ -117,6 +133,10 @@ export class Inbox {
   private timer: ReturnType<typeof setInterval> | null = null;
   private opts: InboxOptions;
   private git: (cwd: string) => GitIdentity;
+  private far: FarAsks[] = [];
+  /** the requests on other machines, and when each was last heard of */
+  private heard = new Map<string, number>();
+  private watchedAt = 0;
 
   constructor(opts: InboxOptions) {
     this.opts = opts;
@@ -130,6 +150,25 @@ export class Inbox {
 
   private get offsetFile(): string {
     return join(this.opts.dir, "offsets.json");
+  }
+
+  /** Adds a place the hooks of other machines wait at. */
+  reach(far: FarAsks): void {
+    this.far.push(far);
+  }
+
+  /**
+   * A page is in front of someone. A hook that would hold up its own terminal (Codex's) waits for an answer from
+   * here only while that is so, and looks at this file for it.
+   */
+  watched(): void {
+    this.watchedAt = Date.now();
+    mkdirSync(this.asks, { recursive: true, mode: 0o700 });
+    writeFileSync(join(this.asks, "watching"), "", { mode: 0o600 });
+  }
+
+  watching(): boolean {
+    return Date.now() - this.watchedAt < WATCHING_MS;
   }
 
   start(everyMs = 500): void {
@@ -231,7 +270,8 @@ export class Inbox {
     if (moved) this.saveOffsets();
     for (const [id, s] of this.sessions) {
       for (const ask of s.ingest.asks)
-        if (!this.holds(ask)) {
+        if (!this.holds(ask, s)) {
+          this.heard.delete(ask);
           this.add(s, askOver(ask, s.ingest), now, now);
           changed = true;
         }
@@ -241,7 +281,14 @@ export class Inbox {
   }
 
   /** Whether a request still has its hook waiting behind it. */
-  private holds(ask: string): boolean {
+  private holds(ask: string, s: Live): boolean {
+    // the process in its name is on that machine, not on this one
+    if (s.remote || this.heard.has(ask)) {
+      const states = this.far.map((f) => f.state(ask));
+      if (!this.heard.has(ask) || states.includes("open")) this.heard.set(ask, Date.now());
+      if (states.includes("open")) return true;
+      return !states.includes("over") && Date.now() - (this.heard.get(ask) ?? 0) < UNHEARD_MS;
+    }
     const file = join(this.asks, `${ask}.json`);
     if (!existsSync(file)) return false;
     try {
@@ -259,7 +306,14 @@ export class Inbox {
 
   /** Answers a request of a watched session. False when its hook no longer waits for one. */
   async answer(id: string, ask: string, response: ControlResponse): Promise<boolean> {
-    if (!this.get(id) || !this.sessions.get(id)?.ingest.asks.includes(ask) || !this.holds(ask)) return false;
+    const s = this.get(id) && this.sessions.get(id);
+    if (!s?.ingest.asks.includes(ask) || !this.holds(ask, s)) return false;
+    if (this.heard.has(ask)) {
+      const at = this.far.find((f) => f.state(ask) === "open");
+      const took = !!at && (await at.answer(ask, response));
+      this.poll();
+      return took;
+    }
     const file = join(this.asks, `${ask}.answer`);
     // whole or not at all, and never over one that is already there
     const tmp = `${file}.${randomUUID()}`;
@@ -298,6 +352,7 @@ export class Inbox {
     const id = line && hookSession(line);
     if (!line || !id) return false;
     const s = this.session(id, line.t);
+    if (line.ask && line.host) this.heard.set(line.ask, now);
     const events = ingestHook(line, s.ingest);
     if (!events.length) return false;
     const out: AgentEvent[] = [];
