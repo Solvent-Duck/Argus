@@ -32,6 +32,9 @@ const getToken = () => {
 /** The editable part of an agent profile. */
 export type AgentFields = Omit<AgentProfile, "id" | "libraryId">;
 
+/** How often a page in front of someone says so; the bridge believes it for 25 seconds. */
+const WATCHING_EVERY_MS = 10_000;
+
 const post = <T>(path: string, body: unknown = {}) => send<T>("POST", path, body);
 
 async function send<T>(method: string, path: string, body: unknown = {}): Promise<T> {
@@ -194,3 +197,16 @@ export const api = {
   respond: (id: string, controlId: string, response: ControlResponse) =>
     post(`/api/sessions/${id}/controls/${controlId}`, { response }),
 };
+
+/**
+ * Tells the bridge while this page is in front of someone. Codex shows its own prompt only once its hook has let go,
+ * so the hook waits for an answer from here only while there is someone here to give it.
+ */
+export function sayWatching(): void {
+  const say = () => {
+    if (document.visibilityState === "visible") void post("/api/watching").catch(() => {});
+  };
+  say();
+  setInterval(say, WATCHING_EVERY_MS);
+  document.addEventListener("visibilitychange", say);
+}

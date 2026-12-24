@@ -42,6 +42,34 @@ describe("hook lines", () => {
   });
 });
 
+describe("a request a hook holds open", () => {
+  const ask = "ask-7-ab";
+  const line = (more: object) =>
+    parseHookLine(
+      JSON.stringify({
+        provider: "codex",
+        t: 1,
+        payload: { session_id: "c", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: {} },
+        ...more,
+      }),
+    ) as HookLine;
+
+  it("is asked in the terminal once the hook lets it go", () => {
+    const st = freshIngest("codex-c");
+    // a hook on another machine can hold one too
+    ingest([line({ ask, host: "build-box" })], st);
+    expect(st.asks).toEqual([ask]);
+    const after = ingest([line({ released: ask })], st);
+    expect(after).toMatchObject([{ over: ask }, { state: "requires_action", asks: { tool: "Bash" } }]);
+    expect((after[1] as { asks: object }).asks).not.toHaveProperty("id");
+    expect(st).toMatchObject({ asks: [], status: "requires_action" });
+  });
+
+  it("is not asked again when it was over before the hook said so", () => {
+    expect(ingest([line({ released: ask })])).toEqual([]);
+  });
+});
+
 describe("Claude Code hooks", () => {
   const events = ingest(lines);
 

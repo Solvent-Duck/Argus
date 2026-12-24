@@ -30,8 +30,10 @@ export interface HookLine {
   branch?: string;
   /** `owner/name` from that folder's `origin` remote */
   repository?: string;
-  /** the hook waits for the answer to this request, under this id; only ever a hook on this machine */
+  /** the hook waits for the answer to this request, under this id */
   ask?: string;
+  /** the hook held this request open under this id and has let it go: it is asked where the agent runs now */
+  released?: string;
   payload: Record<string, unknown>;
 }
 
@@ -100,7 +102,8 @@ export function parseHookLine(text: string): HookLine | null {
       ...(typeof v.repo === "string" && v.repo ? { repo: v.repo.slice(0, 500) } : {}),
       ...(typeof v.branch === "string" && v.branch ? { branch: v.branch.slice(0, 250) } : {}),
       ...(typeof v.repository === "string" && REPOSITORY.test(v.repository) ? { repository: v.repository } : {}),
-      ...(typeof v.ask === "string" && isAsk(v.ask) && !v.host ? { ask: v.ask } : {}),
+      ...(typeof v.ask === "string" && isAsk(v.ask) ? { ask: v.ask } : {}),
+      ...(typeof v.released === "string" && isAsk(v.released) ? { released: v.released } : {}),
       payload: v.payload as Record<string, unknown>,
     };
   } catch {
@@ -117,7 +120,10 @@ export function hookSession(line: HookLine): string | null {
 
 /** The events one hook call adds to its session. Unknown providers and hook events add none. */
 export function ingestHook(line: HookLine, st: IngestState): AgentEvent[] {
-  return PROVIDERS[line.provider]?.map(line, st) ?? [];
+  const before = line.released ? askOver(line.released, st) : [];
+  // it was answered or refused in the meantime: it does not wait anywhere
+  if (line.released && !before.length) return [];
+  return [...before, ...(PROVIDERS[line.provider]?.map(line, st) ?? [])];
 }
 
 /** A request a hook held open is over: the session waits for the others, or goes on with what it was doing. */

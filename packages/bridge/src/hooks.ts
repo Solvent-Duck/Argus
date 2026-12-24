@@ -10,8 +10,8 @@
 //
 // Providers: claude (~/.claude/settings.json), codex (~/.codex/hooks.json), cursor (~/.cursor/hooks.json) and
 // antigravity (~/.gemini/config/hooks.json). Only Argus's own entries are touched: they are recognised by the path
-// of the hook command they run. Every hook only reports, except Claude Code's permission hook, which also
-// passes on what you answer in Argus.
+// of the hook command they run. Every hook only reports, except the permission hook of Claude Code and of Codex,
+// which also passes on what you answer in Argus.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -27,6 +27,7 @@ interface Handler {
   command?: string;
   async?: boolean;
   timeout?: number;
+  statusMessage?: string;
 }
 interface Group {
   matcher?: string;
@@ -120,6 +121,16 @@ const ANTIGRAVITY_EVENTS = ["SessionStart", "PreInvocation", "PreToolUse", "Post
 const ANTIGRAVITY_NAME = "argus";
 
 const claudeHooks = grouped("claude", CLAUDE_EVENTS, { async: true, timeout: 10 });
+const codexHooks = grouped("codex", CODEX_EVENTS, { timeout: 10 });
+
+/** How long a permission hook may wait for an answer from Argus, in seconds: a day. */
+const ANSWER_S = 86_400;
+/** The same settings with Argus's permission hook, the last in its list, replaced by one that waits for an answer. */
+function answering(settings: Json, handler: Handler): Json {
+  const hooks = settings.hooks as Record<string, Group[]>;
+  hooks.PermissionRequest = [...(hooks.PermissionRequest ?? []).slice(0, -1), { hooks: [handler] }];
+  return settings;
+}
 
 export const HOOK_PROVIDERS: Record<string, HookProvider> = {
   claude: {
@@ -131,19 +142,24 @@ export const HOOK_PROVIDERS: Record<string, HookProvider> = {
       const next = claudeHooks.with(settings, hookFile);
       // a project's copy runs where nobody can answer it from here
       if (hookFile.endsWith(PROJECT_HOOK)) return next;
-      // a hook in the background cannot answer. This one waits beside the terminal's own prompt, for up to a day
-      const answer: Handler = { type: "command", command: command(hookFile, "claude", "answer"), timeout: 86_400 };
-      const hooks = next.hooks as Record<string, Group[]>;
-      hooks.PermissionRequest = [...(hooks.PermissionRequest ?? []).slice(0, -1), { hooks: [answer] }];
-      return next;
+      // a hook in the background cannot answer. This one waits beside the terminal's own prompt
+      return answering(next, { type: "command", command: command(hookFile, "claude", "answer"), timeout: ANSWER_S });
     },
     note: "What Claude Code asks permission for can be answered in its terminal or in Argus, whichever comes first. Sessions already open keep the hooks they started with.",
   },
   codex: {
     file: (env) => join(env.CODEX_HOME || join(homedir(), ".codex"), "hooks.json"),
     events: CODEX_EVENTS,
-    ...grouped("codex", CODEX_EVENTS, { timeout: 10 }),
-    note: "Codex skips new hooks until you trust them: open Codex and run /hooks once.",
+    ...codexHooks,
+    // Codex holds its own prompt back while this one waits, and shows the message meanwhile
+    with: (settings, hookFile) =>
+      answering(codexHooks.with(settings, hookFile), {
+        type: "command",
+        command: command(hookFile, "codex", "answer"),
+        timeout: ANSWER_S,
+        statusMessage: "Answer in Argus, or press any key to answer here",
+      }),
+    note: "Codex skips new hooks until you trust them: open Codex and run /hooks once. While Argus is on your screen, what Codex asks permission for waits there first; press any key in Codex's terminal to be asked there instead.",
   },
   cursor: {
     file: () => join(homedir(), ".cursor", "hooks.json"),

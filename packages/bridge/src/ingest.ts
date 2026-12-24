@@ -1,7 +1,9 @@
 // Where agents on other machines report. A second, separate listener from the bridge's own: the bridge serves the
 // page and can approve tool calls, so it stays on this machine only, while this one can be opened to a network and
-// does exactly one thing. `POST /ingest` with the token takes hook lines (what `hook.ts` sends when it is given a
-// URL) and appends them to the same inbox the local hooks write to, so the rest of the pipeline is unchanged.
+// does two things. `POST /ingest` with the token takes hook lines (what `hook.ts` sends when it is given a URL) and
+// appends them to the same inbox the local hooks write to, so the rest of the pipeline is unchanged. `/asks/<id>` is
+// where a hook waits for the answer to its request (`@argus/relay/asks`); the answers come from the bridge itself,
+// never over this listener.
 //
 // It speaks plain HTTP. Prompts and tool output pass through it, so across a network it belongs behind something
 // that encrypts: an SSH tunnel, a VPN, or a reverse proxy with TLS.
@@ -11,6 +13,8 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFi
 import { createServer, type Server } from "node:http";
 import { dirname, join } from "node:path";
 import { HOOK_PROVIDERS, parseHookLine } from "@argus/core";
+import type { Asks } from "@argus/relay/asks";
+import type { FarAsks } from "./runtime/inbox.ts";
 
 /** The most one request may carry. A hook line is a few kilobytes; long strings are cut before they are sent. */
 export const INGEST_LIMIT = 1024 * 1024;
@@ -56,13 +60,24 @@ export function appendHookLines(dir: string, texts: readonly string[], from: str
   return taken;
 }
 
+/** The requests that wait at the listener, as the inbox reaches them. */
+export const askedHere = (asks: Asks): FarAsks => ({
+  state(ask) {
+    const { open, over } = asks.list();
+    return open.includes(ask) ? "open" : over.includes(ask) ? "over" : "unknown";
+  },
+  answer: (ask, response) => asks.give(ask, JSON.stringify(response)),
+});
+
 export interface IngestOptions {
   /** the inbox the bridge reads */
   dir: string;
   token: string;
+  /** the requests its hooks wait on; without it none can */
+  asks?: Asks;
 }
 
-/** The listener. It answers nothing but `POST /ingest`, and that only with the token. */
+/** The listener. It answers nothing but `POST /ingest` and `/asks/<id>`, and those only with the token. */
 export function createIngest(o: IngestOptions): Server {
   const want = Buffer.from(o.token);
   return createServer(async (req, res) => {
@@ -71,9 +86,12 @@ export function createIngest(o: IngestOptions): Server {
       res.end(body);
     };
     try {
-      if (req.method !== "POST" || (req.url ?? "").split("?")[0] !== "/ingest") return end(404, "Not found.");
+      const path = (req.url ?? "").split("?")[0] ?? "";
+      const asking = !!o.asks && path.startsWith("/asks/");
+      if (!asking && (req.method !== "POST" || path !== "/ingest")) return end(404, "Not found.");
       const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
       if (given.length !== want.length || !timingSafeEqual(given, want)) return end(401, "Missing or invalid token.");
+      if (asking) return (await o.asks?.serve(req, res, path)) ? undefined : end(404, "Not found.");
       let body = "";
       for await (const chunk of req) {
         body += chunk;
