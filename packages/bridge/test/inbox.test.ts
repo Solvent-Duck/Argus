@@ -1,8 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type AgentEvent, apply, freshState, parseHookLine, parseJsonl } from "@argus/core";
+import { type AgentEvent, apply, freshState, parseJsonl } from "@argus/core";
 import { describe, expect, it } from "vitest";
 import { HOOK_PROVIDERS, type HookProvider } from "../src/hooks.ts";
 import { fakeRuntime } from "../src/runtime/fake.ts";
@@ -291,14 +291,11 @@ describe("answering a session started elsewhere", () => {
     }
   });
 
-  it("does not hold up a run without a terminal, nor take a request from another machine", async () => {
+  it("does not hold up a run without a terminal", async () => {
     const s = asking("Bash", { command: "a" }, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
     expect(await s.done).toBe("");
     expect(s.summary()).toMatchObject({ status: "requires_action", asks: "Asks before: a" });
     expect(s.summary()?.answerable).toBeUndefined();
-    const line = { provider: "claude", t: NOW, ask: `ask-${process.pid}-ab`, payload: { session_id: "x" } };
-    expect(parseHookLine(JSON.stringify(line))?.ask).toBe(line.ask);
-    expect(parseHookLine(JSON.stringify({ ...line, host: "elsewhere" }))?.ask).toBeUndefined();
   });
 
   it("knows after a restart what still waits", async () => {
@@ -307,6 +304,89 @@ describe("answering a session started elsewhere", () => {
     const again = new Inbox({ dir: s.dir, runsDir: s.runs, git });
     expect(await again.answer("claude-s1", ask, { kind: "permission", behavior: "allow" })).toBe(true);
     expect(decided(await s.done)).toEqual({ behavior: "allow" });
+  });
+});
+
+describe("answering a Codex session in a terminal", () => {
+  /** Codex's permission hook, run in a terminal of its own where someone can type. */
+  function codex(watched = true) {
+    const t = setup();
+    const inbox = new Inbox({ dir: t.dir, runsDir: t.runs, git });
+    if (watched) inbox.watched();
+    const payload = { session_id: "c1", cwd: "/x", hook_event_name: "PermissionRequest", tool_name: "Bash" };
+    writeFileSync(join(t.runs, "in.json"), JSON.stringify({ ...payload, tool_input: { command: "npm test" } }));
+    // something reads what is typed, as Codex does; what comes on the driver's own input is typed there
+    const pty = `import os, pty, select, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("sh", ["sh", "-c", 'cat </dev/tty >/dev/null & "$NODE" "$HOOK" codex answer <in.json >out.txt; kill $!; exit 0'])
+while True:
+    ready = select.select([fd, 0], [], [])[0]
+    if 0 in ready:
+        typed = os.read(0, 100)
+        if not typed: break
+        os.write(fd, typed)
+    if fd in ready:
+        try:
+            if not os.read(fd, 1000): break
+        except OSError: break
+os.waitpid(pid, 0)`;
+    const env = { ...process.env, ARGUS_INBOX: t.dir, ARGUS_HOSTED: "", HOOK, NODE: process.execPath };
+    const child = spawn("python3", ["-c", pty], { env, cwd: t.runs });
+    const done = new Promise<string>((r) => child.on("close", () => r(readFileSync(join(t.runs, "out.txt"), "utf8"))));
+    const summary = () => {
+      inbox.poll();
+      return inbox.summaries().get("codex-c1");
+    };
+    return { ...t, inbox, child, done, summary };
+  }
+
+  it("passes on what you answer, with nothing in it that Codex refuses", async () => {
+    const s = codex();
+    await expect.poll(() => s.summary()?.answerable, { timeout: 8000 }).toBe(true);
+    const ask = readdirSync(join(s.runs, "asks")).find((f) => f.endsWith(".json")) ?? "";
+    const no = { kind: "permission", behavior: "deny", message: "Not now", interrupt: true } as const;
+    expect(await s.inbox.answer("codex-c1", ask.replace(".json", ""), no)).toBe(true);
+    expect(JSON.parse(await s.done).hookSpecificOutput).toEqual({
+      hookEventName: "PermissionRequest",
+      decision: { behavior: "deny", message: "Not now" },
+    });
+    expect(s.summary()).toMatchObject({ status: "running" });
+  });
+
+  it("lets go when someone types in the terminal, and says that it is asked there", async () => {
+    const s = codex();
+    await expect.poll(() => s.summary()?.answerable, { timeout: 8000 }).toBe(true);
+    // Linux notes when a terminal was read only to eight seconds
+    const typing = setInterval(() => s.child.stdin.writable && s.child.stdin.write("x\n"), 300);
+    expect(await s.done).toBe("");
+    clearInterval(typing);
+    expect(s.summary()).toMatchObject({ status: "requires_action", asks: "Asks before: npm test" });
+    expect(s.summary()?.answerable).toBeUndefined();
+  }, 15_000);
+
+  it("holds nothing up while nobody has Argus in front of them, and lets go when they leave", async () => {
+    const [nobody, left] = [codex(false), codex()];
+    expect(await nobody.done).toBe("");
+    expect(nobody.summary()).toMatchObject({ status: "requires_action" });
+    expect(nobody.summary()?.answerable).toBeUndefined();
+    await expect.poll(() => left.summary()?.answerable, { timeout: 8000 }).toBe(true);
+    utimesSync(join(left.runs, "asks", "watching"), new Date(0), new Date(0));
+    expect(await left.done).toBe("");
+    expect(left.summary()).toMatchObject({ status: "requires_action" });
+    expect(left.summary()?.answerable).toBeUndefined();
+  });
+
+  it("holds nothing up for a Codex without a terminal", () => {
+    const t = setup();
+    new Inbox({ dir: t.dir, runsDir: t.runs, git }).watched();
+    const ps = join(t.runs, "ps");
+    writeFileSync(ps, "#!/bin/sh\necho '??'\n", { mode: 0o755 });
+    const input = JSON.stringify({ session_id: "c2", hook_event_name: "PermissionRequest", tool_name: "Bash" });
+    const env = { ...process.env, PATH: `${t.runs}:${process.env.PATH}`, ARGUS_INBOX: t.dir, ARGUS_HOSTED: "" };
+    expect(execFileSync(process.execPath, [HOOK, "codex", "answer"], { input, env, timeout: 8000 }).toString()).toBe(
+      "",
+    );
   });
 });
 

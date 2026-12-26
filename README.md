@@ -55,7 +55,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together and [d
 
 ## Using it
 
-**Waiting agents** are counted at the top. Click the count, or press N and P, to step through them. What Claude Code asks permission for can be answered in Argus or in the terminal, whichever comes first.
+**Waiting agents** are counted at the top. Click the count, or press N and P, to step through them. What Claude Code asks permission for can be answered in Argus or in the terminal, whichever comes first. Codex asks in one place at a time: in Argus while it is on your screen, and in its terminal as soon as you press a key there. Sessions on other machines that report here can be answered the same way.
 
 **Follow** goes along with agents as they work, to each document or ticket they open. Moving the canvas yourself stops it.
 

@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 // The Argus relay: a place on the public internet where agents the bridge cannot be reached from (cloud sandboxes,
 // machines on other networks) leave their hook lines, and from which the bridge, which stays on the user's own
-// machine, collects them. It is deployed on its own (nothing here imports the rest of Argus) and holds no state
-// beyond the lines not yet collected.
+// machine, collects them. It also carries the way back: what a person answered in Argus to a request one of those
+// agents waits on (`asks.ts`). It is deployed on its own (nothing here imports the rest of Argus) and holds no state
+// beyond the lines not yet collected and the requests open now.
 //
 //   POST /ingest        Bearer <write token>   hook lines, one a line: what `hook.ts` sends when given a URL
 //   GET  /pull?after=N&epoch=E  Bearer <read token>    the lines after N, for the bridge (E: the run N counts in)
+//        ...&watching=1             the person has Argus in front of them; the reply lists the requests open now
+//   POST|GET|DELETE /asks/<id>    Bearer <write token>   an agent's hook, waiting for the answer to its request
+//   POST /asks/<id>/answer        Bearer <read token>    that answer, from the bridge: 204 once the hook has it
 //   GET  /health                               "ok"
 //
 // Two tokens, so what the agents carry cannot read anything back: an agent's environment holds the write token,
-// which can only add lines; only the bridge holds the read token. Lines wait until the bridge collects them, the
+// which can only add lines and wait for answers; only the bridge holds the read token, and only that can answer, so
+// no agent can approve its own request. Lines wait until the bridge collects them, the
 // oldest dropped past a cap. Given a folder (`ARGUS_RELAY_DATA`, a volume where it is deployed), they wait on disk
 // as well, so a restart or a new deployment loses none; without one they wait in memory only.
 
@@ -18,6 +23,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } fr
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ASK_ID, type ASK_MS, Asks } from "./asks.ts";
 
 /** The most one request may carry, how many lines one pull returns, and how much waits before the oldest goes. */
 export const LIMITS = { request: 1024 * 1024, pull: 500, lines: 20_000, bytes: 32 * 1024 * 1024 } as const;
@@ -27,7 +33,12 @@ export interface RelayOptions {
   readToken: string;
   /** a folder to keep uncollected lines in, so they outlive a restart */
   dataDir?: string;
+  /** other waiting times for requests, for tests */
+  askMs?: Partial<typeof ASK_MS>;
 }
+
+/** A bridge that said someone is watching is believed this long; it collects every few seconds. */
+const WATCHING_MS = 15_000;
 
 const PROVIDER = /^[a-z][a-z0-9-]{0,30}$/;
 
@@ -37,6 +48,8 @@ export function createRelay(o: RelayOptions): Server {
   let held: { seq: number; text: string }[] = [];
   let seq = 0;
   let bytes = 0;
+  let watchedAt = 0;
+  const asks = new Asks(() => Date.now() - watchedAt < WATCHING_MS, o.askMs);
 
   // On disk: a first line naming the count and how far it had got, then a line per line held. Collected lines stay
   // in the file until enough of it is dead, then it is written again without them.
@@ -137,15 +150,43 @@ export function createRelay(o: RelayOptions): Server {
         if (!allowed(req, o.readToken)) return end(401, "Missing or invalid token.");
         // a count from before this relay started means nothing to it: such a bridge is given everything held
         const after = url.searchParams.get("epoch") === epoch ? Number(url.searchParams.get("after")) || 0 : 0;
+        watchedAt = url.searchParams.get("watching") === "1" ? Date.now() : 0;
         const lines = held.filter((l) => l.seq > after).slice(0, LIMITS.pull);
         // what the bridge has collected is done with
         const kept = held.findIndex((l) => l.seq > after);
         drop(kept < 0 ? held.length : kept);
         return end(
           200,
-          JSON.stringify({ epoch, next: lines.at(-1)?.seq ?? after, lines: lines.map((l) => l.text) }),
+          JSON.stringify({
+            epoch,
+            next: lines.at(-1)?.seq ?? after,
+            lines: lines.map((l) => l.text),
+            asks: asks.list(),
+          }),
           "application/json",
         );
+      }
+
+      const [, asked, answering] = /^\/asks\/([^/]+)(\/answer)?$/.exec(url.pathname) ?? [];
+      if (asked && ASK_ID.test(asked)) {
+        // two sides, two tokens: an agent's can only wait for an answer, the bridge's can only give one
+        if (!allowed(req, answering ? o.readToken : o.writeToken)) return end(401, "Missing or invalid token.");
+        if (!answering && (await asks.serve(req, res, url.pathname))) return;
+        if (answering && req.method === "POST") {
+          let body = "";
+          for await (const chunk of req) {
+            body += chunk;
+            if (body.length > LIMITS.request) return end(413, "Too much in one request.");
+          }
+          let answer: unknown;
+          try {
+            answer = JSON.parse(body);
+          } catch {
+            // said below
+          }
+          if (!answer || typeof answer !== "object") return end(400, "That is not an answer.");
+          return (await asks.give(asked, JSON.stringify(answer))) ? end(204) : end(409, "It no longer waits for that.");
+        }
       }
       return end(404, "Not found.");
     } catch {

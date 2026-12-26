@@ -7,12 +7,17 @@
 // `continue` (Cursor's prompt hook, which holds the prompt back without it) and `object` (Antigravity, whose hooks
 // must answer in JSON; an empty object decides nothing). Neither approves or denies anything.
 //
-// The one hook that decides is Claude Code's permission hook (`answer`), and only with what a person said in Argus.
-// Claude Code asks in the terminal at the same moment and takes whichever answer comes first, so nothing waits on
-// this. The hook leaves a file for the request (`~/.argus/asks/<id>.json`) and watches for `<id>.answer` beside it,
+// The one hook that decides is the permission hook of Claude Code and of Codex (`answer`), and only with what a
+// person said in Argus. Claude Code asks in the terminal at the same moment and takes whichever answer comes first,
+// so nothing waits on this. The hook leaves a file for the request (`~/.argus/asks/<id>.json`) and watches for `<id>.answer` beside it,
 // which the bridge writes. It gives up when its file is gone: Claude Code does not say that the terminal answered
 // first, so the session's later hooks see that it did and take the file away. No answer is ever made up: a hook
 // that stops for any other reason prints nothing, and the terminal's prompt stands.
+//
+// Codex shows its prompt only once the hook is done, so there the hook must not keep a person at the terminal
+// waiting. It waits only while a page of Argus is in front of someone (`asks/watching`, which the bridge touches) and
+// only for a Codex that runs in a terminal, and it lets go as soon as anything is typed there, which it sees by when
+// the terminal was last read from. Then Codex asks as it always does, and Argus is told where to answer.
 //
 // It also tells the agents this session goes on to start who started them. When a session starts, the hook puts
 // `ARGUS_PARENT=<this session>` into the environment the provider gives the session's commands: Claude Code reads it
@@ -29,7 +34,9 @@
 // (`ARGUS_URL` and `ARGUS_TOKEN`, or `{"url", "token"}` in `~/.argus/remote.json`), it posts the same line to the
 // bridge's ingest listener, with this machine's name and the repository and branch of the folder the agent is in,
 // which the bridge cannot look up for itself. A report that does not get through waits in a file and goes with the
-// next one that does, whichever session sends it; the agent goes on meanwhile. What waited a day is dropped.
+// next one that does, whichever session sends it; the agent goes on meanwhile. What waited a day is dropped. A
+// permission hook waits for its answer there too, asking the listener or the relay for it (`/asks/<id>`) instead of
+// looking for a file; one that does not know of requests (an older relay) leaves it as a report.
 //
 // A copy of this file can also live in a project (`npm run hooks -- install <provider> --project <dir>`), for
 // sandboxes that have the project and nothing else, such as a cloud session. The copy is the same code with
@@ -325,6 +332,13 @@ function decision(a                         , p                         )       
     message: typeof message === "string" && message ? message : fallback,
     ...(a.interrupt === true ? { interrupt: true } : {}),
   });
+  // Codex refuses an answer with anything more in it, and asks nothing but permission
+  if (provider === "codex")
+    return a.kind !== "permission"
+      ? null
+      : a.behavior === "allow"
+        ? { behavior: "allow" }
+        : { behavior: "deny", message: deny(a.message, "The user denied this.").message };
   if (a.kind === "permission")
     return a.behavior === "allow" ? { behavior: "allow" } : deny(a.message, "The user denied this.");
   if (a.kind === "question")
@@ -348,25 +362,113 @@ function decision(a                         , p                         )       
   return null;
 }
 
-/** Waits for the answer to a request; "" when it was given elsewhere. */
-async function answered(dir        , id        , p                         )                  {
-  const file = join(dir, `${id}.json`);
-  const answer = join(dir, `${id}.answer`);
+/** The bridge touches `asks/watching` this often at least while a page of Argus is in front of someone. */
+const WATCHING_MS = 25_000;
+function watchedHere(dir        )          {
+  try {
+    return Date.now() - statSync(join(dir, "watching")).mtimeMs < WATCHING_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether anything was typed in the agent's terminal since this was called; null when it runs in none. */
+function terminal()                         {
+  if (process.platform === "win32") return null;
+  try {
+    // the agent, or a shell it ran this with; both are in its terminal
+    const tty = execFileSync("ps", ["-o", "tty=", "-p", String(process.ppid)], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (!/^(tty|pts\/)\w+$/.test(tty)) return null;
+    const read = () => statSync(join("/dev", tty)).atimeMs;
+    const before = read();
+    return () => read() !== before;
+  } catch {
+    return null;
+  }
+}
+
+/** A request at the listener or the relay. What it says back, or null when it was not reached or knows of none. */
+async function desk(
+  to                                ,
+  method        ,
+  id        ,
+  signal             ,
+)                                                           {
+  try {
+    const res = await fetch(`${to.url.replace(/\/+$/, "")}/asks/${id}`, {
+      method,
+      headers: { authorization: `Bearer ${to.token}` },
+      signal,
+    });
+    if (!res.ok) return null;
+    return res.status === 204 ? {} : ((await res.json())                                            );
+  } catch {
+    return null;
+  }
+}
+
+                   
+              
+             
+                                                                  
+                                            
+                                                                                            
+                                 
+                                                              
+                                      
+ 
+
+/** Waits for the answer to a request; "" when it was given elsewhere, or is to be. */
+async function answered(w         , p                         )                  {
+  const file = join(w.dir, `${w.id}.json`);
+  const answer = join(w.dir, `${w.id}.answer`);
   const parent = process.ppid;
+  const stop = new AbortController();
+  let watching = true;
+  let said                                 = null;
+  const { to } = w;
+  if (to)
+    void (async () => {
+      while (!stop.signal.aborted && !said) {
+        const got = await desk(to, "GET", w.id, AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)]));
+        if (got?.answer && typeof got.answer === "object") said = got.answer                           ;
+        else if (got) watching = got.watching === true;
+        // out of reach for now: the answer may still come
+        else if (!stop.signal.aborted) await new Promise((r) => setTimeout(r, 2000));
+      }
+    })();
+  let took = false;
   try {
     while (existsSync(file) && process.ppid === parent) {
-      if (existsSync(answer)) {
-        const said = readJson(answer);
+      if (!to && existsSync(answer)) {
+        said = readJson(answer);
         // taking it away tells the bridge that it arrived
         rmSync(answer, { force: true });
-        const d = said && decision(said, p);
+        if (!said) return "";
+      }
+      if (said) {
+        took = true;
+        const d = decision(said, p);
         return d ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: d } }) : "";
+      }
+      if (w.yields && (w.yields() || !(to ? watching : watchedHere(w.dir)))) {
+        await w.release();
+        return "";
       }
       await new Promise((r) => setTimeout(r, 250));
     }
     return "";
   } finally {
+    stop.abort();
     rmSync(file, { force: true });
+    // the same, for an answer that came from afar; said twice if need be, since the page waits to hear it
+    if (to)
+      for (let tries = 0; tries < 2; tries++)
+        if (await desk(to, "DELETE", took ? w.id : `${w.id}?left=1`, AbortSignal.timeout(1500))) break;
   }
 }
 
@@ -407,42 +509,63 @@ try {
       };
       if (PROJECT_COPY && (!to || existsSync(inbox))) {
         // a project's copy with nowhere to report, or on a machine whose own hook reports already: nothing to do
-      } else if (to) {
-        // the bridge is elsewhere: send the line, with what only this machine knows about where the agent is
-        const roots = [payload.cwd, payload.workspace_roots, payload.workspacePaths].flat();
-        const cwd = roots.find((v)              => typeof v === "string" && !!v) ?? "";
-        await post(
-          to,
-          `${JSON.stringify({ ...line, host: hostname(), ...(cwd ? where(cwd) : {}) })}\n`,
-          // a project's copy leaves nothing in anyone's home folder: what waits, waits with the temporary files
-          PROJECT_COPY ? join(tmpdir(), `argus-outbox-${userInfo().uid}`) : join(dirname(inbox), "outbox"),
-        );
       } else {
-        // prompts and tool output pass through here: the folder and its files are the user's alone
-        mkdirSync(inbox, { recursive: true, mode: 0o700 });
         const asks = join(dirname(inbox), "asks");
-        if (provider === "claude") settle(asks, payload);
+        if (provider === "claude" && !PROJECT_COPY) settle(asks, payload);
+
+        let report                                                          ;
+        if (to) {
+          // the bridge is elsewhere: send the line, with what only this machine knows about where the agent is
+          const roots = [payload.cwd, payload.workspace_roots, payload.workspacePaths].flat();
+          const cwd = roots.find((v)              => typeof v === "string" && !!v) ?? "";
+          const here = { host: hostname(), ...(cwd ? where(cwd) : {}) };
+          // a project's copy leaves nothing in anyone's home folder: what waits, waits with the temporary files
+          const outbox = PROJECT_COPY
+            ? join(tmpdir(), `argus-outbox-${userInfo().uid}`)
+            : join(dirname(inbox), "outbox");
+          report = (more) => post(to, `${JSON.stringify({ ...line, ...more, ...here })}\n`, outbox);
+        } else {
+          // prompts and tool output pass through here: the folder and its files are the user's alone
+          mkdirSync(inbox, { recursive: true, mode: 0o700 });
+          // one append per event, so lines from agents writing at once never interleave
+          report = (more) =>
+            appendFileSync(
+              join(inbox, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`),
+              `${JSON.stringify({ ...line, ...more })}\n`,
+              { mode: 0o600 },
+            );
+        }
+
         // a run without a terminal (`-p`, the Agent SDK) has its own way to answer, or means to go on without one;
         // Cursor runs Claude Code's hooks too, and decides for itself
-        const ask =
+        let ask =
           mode === "answer" &&
           payload.hook_event_name === "PermissionRequest" &&
           !(env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk") &&
           !("cursor_version" in payload)
             ? `ask-${process.pid}-${randomBytes(8).toString("hex")}`
             : "";
+        // Codex: only where a person can take the prompt back, and only while there is someone to answer it in Argus
+        const yields = provider === "codex" && ask ? terminal() : null;
+        if (provider === "codex" && (!yields || (!to && !watchedHere(asks)))) ask = "";
+        if (ask && to) {
+          const known = await desk(to, "POST", ask, AbortSignal.timeout(2000));
+          if (!known) ask = "";
+          else if (yields && known.watching !== true) {
+            await desk(to, "DELETE", ask, AbortSignal.timeout(1500));
+            ask = "";
+          }
+        }
         if (ask) {
           mkdirSync(asks, { recursive: true, mode: 0o700 });
           const open = { session: payload.session_id, agent: payload.agent_id ?? "", call: callOf(payload), t: line.t };
           writeFileSync(join(asks, `${ask}.json`), JSON.stringify(open), { mode: 0o600 });
         }
-        // one append per event, so lines from agents writing at once never interleave
-        appendFileSync(
-          join(inbox, `${provider}-${new Date().toISOString().slice(0, 10)}.jsonl`),
-          `${JSON.stringify(ask ? { ...line, ask } : line)}\n`,
-          { mode: 0o600 },
-        );
-        if (ask) given = await answered(asks, ask, payload);
+        await report(ask ? { ask } : {});
+        if (ask) {
+          const release = () => report({ t: Date.now(), released: ask });
+          given = await answered({ dir: asks, id: ask, to, yields, release }, payload);
+        }
       }
     }
   }

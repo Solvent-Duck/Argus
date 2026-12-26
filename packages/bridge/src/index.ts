@@ -17,8 +17,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseJsonl } from "@argus/core";
+import { Asks } from "@argus/relay/asks";
 import { keysFrom, parseConfig, REPO_ROOT } from "./config.ts";
-import { createIngest, ingestToken } from "./ingest.ts";
+import { askedHere, createIngest, ingestToken } from "./ingest.ts";
 import { fakeRuntime } from "./runtime/fake.ts";
 import { SessionManager } from "./runtime/manager.ts";
 import { RelayPuller, relayTarget } from "./runtime/relay.ts";
@@ -47,13 +48,20 @@ function loadScenarios(path: string) {
 }
 const bridge = createBridge(cfg, sessions);
 // where agents on other machines report, when asked for: its own listener, apart from the bridge's
+const inbox = sessions.inbox;
+const asks = new Asks(() => inbox.watching());
 const ingest = cfg.ingestPort
-  ? createIngest({ dir: cfg.inboxDir, token: ingestToken(cfg.ingestTokenFile) }).listen(cfg.ingestPort, cfg.ingestHost)
+  ? createIngest({ dir: cfg.inboxDir, token: ingestToken(cfg.ingestTokenFile), asks }).listen(
+      cfg.ingestPort,
+      cfg.ingestHost,
+    )
   : null;
+if (ingest) inbox.reach(askedHere(asks));
 
 // ...and the relay, for agents that cannot reach this machine at all: the bridge collects from it
 const relayAt = cfg.runtime === "fake" && !process.env.ARGUS_RELAY_URL ? null : relayTarget(process.env, cfg.argusHome);
-const relay = relayAt ? new RelayPuller(relayAt, cfg.inboxDir) : null;
+const relay = relayAt ? new RelayPuller(relayAt, cfg.inboxDir, () => inbox.watching()) : null;
+if (relay) inbox.reach(relay);
 relay?.start();
 
 bridge.server.on("error", (err: NodeJS.ErrnoException) => {

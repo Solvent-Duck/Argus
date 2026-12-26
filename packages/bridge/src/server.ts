@@ -27,6 +27,7 @@
 //   GET  /api/file?session=&path=                               the text of a file a session read or wrote
 //   GET  /api/canvas?at=&find=&page=                            the canvas as text
 //   POST /api/navigator                      {text, view, fresh?}         ask the navigator; its answer as JSON lines
+//   POST /api/watching                       a page is in front of someone; it says so every few seconds
 //   GET  /*                                                      the built web app
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -351,6 +352,11 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
         if (a) sse(res, { type: "argus", subtype: "session", id: a.id, state: a.status, active: true });
         lifecycleClients.add(res);
         return;
+      }
+      if (req.method === "POST" && path === "/api/watching") {
+        checkWrite(req);
+        sessions.inbox.watched();
+        return json(res, 200, { ok: true });
       }
       if (req.method === "GET" && path === "/api/providers") return json(res, 200, sessions.providers.list());
       if (req.method === "GET" && path === "/api/sessions") return json(res, 200, sessions.list());

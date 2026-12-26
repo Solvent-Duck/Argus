@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { repositoryOf } from "@argus/core";
 import { expect, type Locator, test } from "@playwright/test";
@@ -325,6 +325,14 @@ test("a session in a terminal takes its answer on its own canvas too", async ({ 
   await expect(card).toHaveCount(0);
   await expect(page.locator(".waiting-banner")).toHaveCount(0);
   await expect.poll(answered).toContain('"allow"');
+});
+
+test("the hooks can tell that someone has Argus in front of them", async ({ page }) => {
+  const opened = Date.now();
+  await page.goto("/#fleet");
+  // Codex's hook holds its terminal's prompt back only while this is fresh
+  const said = () => statSync(join(INBOX, "../asks/watching"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  await expect.poll(said).toBeGreaterThanOrEqual(opened - 1000);
 });
 
 test("a swarm draws as a tree on the canvas, under its task, and nests on the list", async ({ page }) => {
