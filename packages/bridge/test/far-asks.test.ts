@@ -10,7 +10,7 @@ import { createRelay } from "../../relay/src/index.ts";
 import { askedHere, createIngest } from "../src/ingest.ts";
 import { Inbox } from "../src/runtime/inbox.ts";
 import { RelayPuller } from "../src/runtime/relay.ts";
-import { tmpRuns } from "./helpers.ts";
+import { checkout, sharing, tmpRuns } from "./helpers.ts";
 
 const HOOK = fileURLToPath(new URL("../src/hook.ts", import.meta.url));
 const WRITE = "w".repeat(40);
@@ -60,14 +60,19 @@ function far(how: "relay" | "listener") {
     const home = join(tmpRuns(), "far-home");
     const env = {
       ...process.env,
-      ARGUS_HOME: home,
+      ...sharing(home, "Acme/shop"),
       ARGUS_INBOX: "",
       ARGUS_HOSTED: "",
       ARGUS_URL: at.url,
       ARGUS_TOKEN: at.token,
       CLAUDE_CODE_ENTRYPOINT: "cli",
     };
-    const base = { session_id: "far", cwd: "/srv/shop", tool_name: "Bash", tool_input: { command: "npm test" } };
+    const base = {
+      session_id: "far",
+      cwd: checkout("Acme/shop"),
+      tool_name: "Bash",
+      tool_input: { command: "npm test" },
+    };
     const hook = (event: string, ...more: string[]) => {
       const child = spawn(process.execPath, [HOOK, "claude", ...more], { env });
       let out = "";

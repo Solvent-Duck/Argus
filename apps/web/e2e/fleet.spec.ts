@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { repositoryOf } from "@argus/core";
 import { expect, type Locator, test } from "@playwright/test";
@@ -697,4 +697,38 @@ test("the fleet follows an agent from the plan to the ticket, and shows it being
   // the file leads to the step that read it
   await panel.locator(".doc-by .linkbtn").click();
   await expect(page.locator("#viewport")).toBeVisible();
+});
+
+test("says what may leave this machine, and the page itself asks nothing of anyone else", async ({ page }) => {
+  const elsewhere: string[] = [];
+  page.on("request", (r) => {
+    const { protocol, hostname } = new URL(r.url());
+    if (/^(http|ws)s?:$/.test(protocol) && hostname !== "localhost") elsewhere.push(r.url());
+  });
+  await page.goto("/");
+  const chip = page.getByRole("button", { name: "Local only" });
+  await chip.click();
+  const panel = page.getByRole("dialog", { name: "What may leave this machine" });
+  await expect(panel).toContainText("Sessions stay on this machine");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+
+  // named from a terminal: the page says so when it is next looked into
+  const file = resolve(process.env.PW_DIR || "test-results", "home/share.json");
+  mkdirSync(resolve(file, ".."), { recursive: true });
+  writeFileSync(file, JSON.stringify({ repositories: ["Acme/shop", "Mine/*"] }));
+  try {
+    await chip.click();
+    await expect(page.getByRole("button", { name: "May report out: Acme/shop +1" })).toBeVisible();
+    await expect(panel).toContainText("Mine/*");
+  } finally {
+    rmSync(file);
+  }
+  // the fonts are the page's own
+  const loaded = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/"/g, ""));
+  });
+  expect(loaded).toContain("Geist Variable");
+  expect(elsewhere).toEqual([]);
 });

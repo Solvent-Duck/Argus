@@ -19,6 +19,7 @@
     "start": "npm run start --workspace @argus/bridge --",
     "agents": "node packages/bridge/src/agents.ts",
     "hooks": "node packages/bridge/src/hooks.ts",
+    "share": "node packages/bridge/src/share.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run test:e2e --workspace @argus/web",

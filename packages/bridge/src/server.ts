@@ -47,6 +47,7 @@ import { Navigator, readCanvas, sdkBrain, ticketsOf, type WorldSource, wordBrain
 import { AGENT_ID, fieldsOf, ProfileFields } from "./runtime/library.ts";
 import type { SessionManager, SessionSettings } from "./runtime/manager.ts";
 import { readDoc, readTrail } from "./runtime/sessions.ts";
+import { sharedRepositories } from "./share.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -338,6 +339,8 @@ export function createBridge(cfg: Config, sessions: SessionManager): Bridge {
           stance: cfg.stanceOn,
           stanceModel: cfg.stanceModel,
           permissionMode: cfg.permissionMode,
+          shares: sharedRepositories(cfg.argusHome),
+          linear: !!cfg.linearKey,
           active: a ? { id: a.id, state: a.status } : null,
           open: sessions.openIds(),
         });

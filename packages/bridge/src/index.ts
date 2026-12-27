@@ -9,6 +9,7 @@
 //         --allow-code (python3)  --allow-write  --no-stance  --stance-model claude-haiku-5-5  --runs-dir ./runs  --max-busy 4
 //         --fake  --scenario <recording.jsonl>  --speed 2
 //         --ingest-port 8790  --ingest-host 127.0.0.1   (take reports from agents on other machines; see ingest.ts)
+//         which repositories may report off this machine: none, until `npm run share -- allow <owner/name>` (share.ts)
 //         relay: ARGUS_RELAY_URL and ARGUS_RELAY_TOKEN, or {"url", "token"} in ~/.argus/relay.json (see packages/relay)
 // Env:    ANTHROPIC_API_KEY (stance scoring only), ARGUS_CLAUDE_PATH (use your own claude binary), ARGUS_RUNTIME=fake,
 //         ARGUS_MODEL, ARGUS_PERMISSION_MODE, ARGUS_RUNS_DIR, ARGUS_SCENARIO, ARGUS_STANCE_MODEL,
@@ -25,6 +26,7 @@ import { SessionManager } from "./runtime/manager.ts";
 import { RelayPuller, relayTarget } from "./runtime/relay.ts";
 import type { Runtime } from "./runtime/types.ts";
 import { createBridge } from "./server.ts";
+import { sharedRepositories } from "./share.ts";
 
 const cfg = parseConfig(process.argv.slice(2), { ...keysFrom(join(REPO_ROOT, ".env")), ...process.env });
 const runtime: Runtime =
@@ -60,7 +62,14 @@ if (ingest) inbox.reach(askedHere(asks));
 
 // ...and the relay, for agents that cannot reach this machine at all: the bridge collects from it
 const relayAt = cfg.runtime === "fake" && !process.env.ARGUS_RELAY_URL ? null : relayTarget(process.env, cfg.argusHome);
-const relay = relayAt ? new RelayPuller(relayAt, cfg.inboxDir, () => inbox.watching()) : null;
+const relay = relayAt
+  ? new RelayPuller(
+      relayAt,
+      cfg.inboxDir,
+      () => inbox.watching(),
+      () => sharedRepositories(cfg.argusHome).length > 0,
+    )
+  : null;
 if (relay) inbox.reach(relay);
 relay?.start();
 
@@ -87,7 +96,14 @@ bridge.server.listen(cfg.port, cfg.host, () => {
     console.log(
       `  ingest: http://${cfg.ingestHost}:${cfg.ingestPort}/ingest (other machines; token in ${cfg.ingestTokenFile})`,
     );
-  if (relayAt) console.log(`  relay: collecting from ${relayAt.url}`);
+  const shares = sharedRepositories(cfg.argusHome);
+  console.log(
+    shares.length
+      ? `  may report off this machine: ${shares.join(", ")}`
+      : "  local only: no repository may report off this machine (`npm run share -- list`)",
+  );
+  if (relayAt)
+    console.log(`  relay: ${shares.length ? `collecting from ${relayAt.url}` : "not contacted while local only"}`);
   const tk = sessions.toolkit;
   console.log(`  toolkit: ${tk.entries.length} entries${tk.files.length ? ` from ${tk.files.join(", ")}` : ""}`);
   const ps = sessions.presets;

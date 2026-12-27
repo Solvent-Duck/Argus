@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { createRelay, LIMITS } from "../../relay/src/index.ts";
 import { Inbox } from "../src/runtime/inbox.ts";
 import { RelayPuller, relayTarget } from "../src/runtime/relay.ts";
-import { tmpRuns } from "./helpers.ts";
+import { checkout, sharing, tmpRuns } from "./helpers.ts";
 
 const HOOK = fileURLToPath(new URL("../src/hook.ts", import.meta.url));
 const WRITE = "w".repeat(40);
@@ -162,14 +162,21 @@ describe("collecting from the relay", () => {
     const runs = tmpRuns();
     const dir = join(runs, "inbox");
     mkdirSync(dir);
-    // the hook as it would run in a cloud sandbox: only a URL and the write token
+    const cwd = checkout("Acme/shop");
     const child = run(process.execPath, [HOOK, "claude"], {
-      env: { ...process.env, ARGUS_HOSTED: "", ARGUS_URL: url, ARGUS_TOKEN: WRITE, ARGUS_TASK: "cloud-task" },
+      env: {
+        ...process.env,
+        ...sharing(join(tmpRuns(), "home"), "Acme/shop"),
+        ARGUS_HOSTED: "",
+        ARGUS_URL: url,
+        ARGUS_TOKEN: WRITE,
+        ARGUS_TASK: "cloud-task",
+      },
     });
     child.child.stdin?.end(
       JSON.stringify({
         session_id: "cloud-9",
-        cwd: "/workspace/shop",
+        cwd,
         hook_event_name: "UserPromptSubmit",
         prompt: "From the cloud",
       }),
@@ -179,10 +186,35 @@ describe("collecting from the relay", () => {
     const inbox = new Inbox({ dir, runsDir: runs, git: () => ({ repo: "/wrong" }) });
     inbox.poll();
     const evs = parseJsonl(readFileSync(join(runs, "claude-cloud-9.jsonl"), "utf8"));
-    expect(evs[0]).toMatchObject({ subtype: "header", origin: "external", task: "cloud-task", cwd: "/workspace/shop" });
+    expect(evs[0]).toMatchObject({ subtype: "header", origin: "external", task: "cloud-task", cwd });
     expect((evs[0] as { host?: string }).host).toBeTruthy();
     expect((evs[0] as { repo?: string }).repo).not.toBe("/wrong");
     expect(inbox.summaries().get("claude-cloud-9")).toMatchObject({ title: "From the cloud", status: "running" });
+    server.close();
+  });
+
+  it("is not contacted at all while Argus is local only", async () => {
+    const { url, server } = await relay();
+    await post(url, line(1));
+    const dir = join(tmpRuns(), "inbox");
+    mkdirSync(dir);
+    let calls = 0;
+    server.on("request", () => calls++);
+    let local = true;
+    const puller = new RelayPuller(
+      { url, token: READ },
+      dir,
+      () => true,
+      () => !local,
+    );
+    expect(await puller.pull()).toBe(0);
+    await expect(puller.answer(`ask-7-${"ab".repeat(8)}`, { kind: "permission", behavior: "allow" })).rejects.toThrow(
+      /local only/,
+    );
+    expect(calls).toBe(0);
+    // naming a repository takes effect without a restart
+    local = false;
+    expect(await puller.pull()).toBe(1);
     server.close();
   });
 

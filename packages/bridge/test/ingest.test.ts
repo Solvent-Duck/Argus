@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { createIngest, INGEST_LIMIT, ingestToken } from "../src/ingest.ts";
 import { Inbox } from "../src/runtime/inbox.ts";
 import { repositoryAt } from "../src/runtime/sessions.ts";
-import { tmpRuns } from "./helpers.ts";
+import { checkout, sharing, tmpRuns } from "./helpers.ts";
 
 const HOOK = fileURLToPath(new URL("../src/hook.ts", import.meta.url));
 const TOKEN = "t".repeat(43);
@@ -208,6 +208,7 @@ describe("the hook command, reporting to another machine", () => {
     const out = await hook(
       JSON.stringify({ session_id: "s1", cwd: project, hook_event_name: "UserPromptSubmit", prompt: "Hi" }),
       {
+        ...sharing(join(tmpRuns(), "home"), "acme/*"),
         ARGUS_URL: `${url}/`,
         ARGUS_TOKEN: TOKEN,
         ARGUS_INBOX: local,
@@ -230,17 +231,16 @@ describe("the hook command, reporting to another machine", () => {
     const dir = join(tmpRuns(), "inbox");
     const { url, server } = await listen(dir);
     const home = join(tmpRuns(), "home");
-    mkdirSync(home);
+    const env = sharing(home, "Acme/shop");
     writeFileSync(join(home, "remote.json"), JSON.stringify({ url, token: TOKEN }));
-    const input = JSON.stringify({ session_id: "s2", cwd: "/nowhere", hook_event_name: "Stop" });
-    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: "", ARGUS_TOKEN: "" })).toBe("");
+    const input = JSON.stringify({ session_id: "s2", cwd: checkout("Acme/shop"), hook_event_name: "Stop" });
+    expect(await hook(input, { ...env, ARGUS_URL: "", ARGUS_TOKEN: "" })).toBe("");
     expect(inboxLines(dir)).toHaveLength(1);
-    expect(inboxLines(dir)[0]).not.toHaveProperty("repo");
 
     // a wrong token, then a bridge that is not there: the agent's hook still exits cleanly
-    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: url, ARGUS_TOKEN: "nope" })).toBe("");
+    expect(await hook(input, { ...env, ARGUS_URL: url, ARGUS_TOKEN: "nope" })).toBe("");
     server.close();
-    expect(await hook(input, { ARGUS_HOME: home, ARGUS_URL: url, ARGUS_TOKEN: TOKEN })).toBe("");
+    expect(await hook(input, { ...env, ARGUS_URL: url, ARGUS_TOKEN: TOKEN })).toBe("");
     expect(inboxLines(dir)).toHaveLength(1);
   });
 
@@ -250,9 +250,11 @@ describe("the hook command, reporting to another machine", () => {
     const gone = await listen(dir);
     const { port } = new URL(gone.url);
     await new Promise((r) => gone.server.close(r));
+    const env = sharing(home, "Acme/shop");
+    const cwd = checkout("Acme/shop");
     const say = (prompt: string) =>
-      hook(JSON.stringify({ session_id: "s3", cwd: "/nowhere", hook_event_name: "UserPromptSubmit", prompt }), {
-        ARGUS_HOME: home,
+      hook(JSON.stringify({ session_id: "s3", cwd, hook_event_name: "UserPromptSubmit", prompt }), {
+        ...env,
         ARGUS_INBOX: "",
         ARGUS_URL: gone.url,
         ARGUS_TOKEN: TOKEN,
