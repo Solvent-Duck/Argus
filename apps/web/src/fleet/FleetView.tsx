@@ -21,6 +21,7 @@ import { ALL_AGENTS, lookInto, set, setView, useApp } from "../engine/store.ts";
 import { AgentsCanvas } from "./AgentsCanvas.tsx";
 import { FleetCanvas } from "./FleetCanvas.tsx";
 import { LookPanel } from "./LookPanel.tsx";
+import { Outside } from "./Outside.tsx";
 import { Path } from "./Path.tsx";
 import { Peek } from "./Peek.tsx";
 import { RepoCanvas } from "./RepoCanvas.tsx";
@@ -164,6 +165,7 @@ export function FleetView() {
             </p>
           </div>
           <div className="glance-actions">
+            <Outside />
             {idle.length > 0 && (
               <button
                 className="chipbtn"

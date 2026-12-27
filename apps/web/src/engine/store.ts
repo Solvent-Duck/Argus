@@ -33,6 +33,10 @@ export interface BridgeInfo {
   stance: boolean;
   stanceModel: string;
   permissionMode: string;
+  /** the repositories that may report off this machine; none is local only. Missing from an older bridge */
+  shares?: string[];
+  /** whether tickets are read from Linear */
+  linear?: boolean;
 }
 /** The live session the UI is attached to, and its status from the bridge. */
 export interface LiveSession {

@@ -1,10 +1,26 @@
-import { mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent } from "@argus/core";
 import { parseConfig } from "../src/config.ts";
 
 export const tmpRuns = () => mkdtempSync(join(tmpdir(), "argus-test-"));
+
+/** A git repository with nothing in it, whose `origin` is this one on GitHub. */
+export function checkout(repository: string): string {
+  const dir = join(tmpRuns(), "project");
+  execFileSync("git", ["init", "-q", "-b", "main", dir]);
+  execFileSync("git", ["-C", dir, "remote", "add", "origin", `git@github.com:${repository}.git`]);
+  return dir;
+}
+/** The environment of a machine whose Argus folder is `home`, where these repositories may report elsewhere. */
+export function sharing(home: string, ...repositories: string[]): { ARGUS_HOME: string; CLAUDE_PROJECT_DIR: string } {
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "share.json"), JSON.stringify({ repositories }));
+  // set where the tests themselves are run by Claude Code
+  return { ARGUS_HOME: home, CLAUDE_PROJECT_DIR: "" };
+}
 
 export const testConfig = (runsDir: string) => ({
   ...parseConfig(["--fake", "--runs-dir", runsDir, "--no-stance"], { ARGUS_HOME: `${runsDir}/home` }),

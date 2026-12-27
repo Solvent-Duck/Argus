@@ -1,7 +1,8 @@
 // Collecting from the relay (`packages/relay`): agents the bridge cannot be reached from leave their hook lines
 // there, and this asks for the new ones every few seconds and puts them in the inbox, where they are handled like
 // any other line from another machine. What a person answers to one of those agents goes back the same way
-// (`answer`). The bridge only ever calls out; nothing reaches in.
+// (`answer`). The bridge only ever calls out; nothing reaches in. While Argus is local only (`share.ts`) it does not
+// call out either.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,9 +43,18 @@ export class RelayPuller implements FarAsks {
   /** whether someone has Argus in front of them, which the agents' hooks are told */
   private watching: () => boolean;
 
-  constructor(target: RelayTarget, inboxDir: string, watching: () => boolean = () => false) {
+  /** whether anything may be exchanged with another machine at all; asked each time, so a change takes effect at once */
+  private allowed: () => boolean;
+
+  constructor(
+    target: RelayTarget,
+    inboxDir: string,
+    watching: () => boolean = () => false,
+    allowed: () => boolean = () => true,
+  ) {
     this.target = target;
     this.watching = watching;
+    this.allowed = allowed;
     this.dir = inboxDir;
     try {
       const saved = JSON.parse(readFileSync(this.cursorFile, "utf8")) as { epoch?: unknown; after?: unknown };
@@ -80,6 +90,10 @@ export class RelayPuller implements FarAsks {
 
   /** Sends an answer to the hook that waits for it. False when it no longer does. */
   async answer(ask: string, response: ControlResponse): Promise<boolean> {
+    if (!this.allowed())
+      throw Object.assign(new Error("Argus is local only now, so this has to be answered where it runs."), {
+        status: 409,
+      });
     let status = 0;
     try {
       const res = await fetch(this.at(`/asks/${ask}/answer`), {
@@ -103,6 +117,10 @@ export class RelayPuller implements FarAsks {
 
   /** Asks for the lines after the last one collected and appends them to the inbox. Returns how many it took. */
   async pull(): Promise<number> {
+    if (!this.allowed()) {
+      this.asks = { open: [], over: [] };
+      return 0;
+    }
     if (this.busy) return 0;
     this.busy = true;
     try {

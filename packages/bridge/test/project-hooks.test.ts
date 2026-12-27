@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { PROJECT_HOOK, projectHookSource } from "../src/hooks.ts";
 import { createIngest } from "../src/ingest.ts";
-import { tmpRuns } from "./helpers.ts";
+import { checkout, tmpRuns } from "./helpers.ts";
 
 const CLI = fileURLToPath(new URL("../src/hooks.ts", import.meta.url));
 const TOKEN = "t".repeat(43);
@@ -93,7 +93,7 @@ describe("this repository's own copy", () => {
 describe("the project's copy of the hook", () => {
   /** Writes the copy into a fresh project and runs it as a provider's hook would. */
   async function fire(env: Record<string, string>, home: string) {
-    const dir = projectDir();
+    const dir = checkout("Acme/shop");
     cli("install", "claude", "--project", dir);
     const child = run(process.execPath, [join(dir, PROJECT_HOOK), "claude"], {
       env: { PATH: process.env.PATH ?? "", HOME: home, ARGUS_HOME: join(home, ".argus"), ...env },
@@ -132,7 +132,12 @@ describe("the project's copy of the hook", () => {
     const home = join(tmpRuns(), "home");
     mkdirSync(home);
     const { url, got, server } = await listen();
-    expect(await fire({ ARGUS_URL: url, ARGUS_TOKEN: TOKEN, ARGUS_TASK: "cloud-task" }, home)).toBe("");
+    const env = { ARGUS_URL: url, ARGUS_TOKEN: TOKEN, ARGUS_TASK: "cloud-task" };
+    // an address is not enough: the repository has to be named, and be this one
+    expect(await fire(env, home)).toBe("");
+    expect(await fire({ ...env, ARGUS_SHARE: "Acme/other" }, home)).toBe("");
+    expect(got()).toEqual([]);
+    expect(await fire({ ...env, ARGUS_SHARE: "Acme/other, acme/shop" }, home)).toBe("");
     const [line = "{}"] = got();
     expect(JSON.parse(line)).toMatchObject({ provider: "claude", task: "cloud-task", payload: { prompt: "Hi" } });
     expect(JSON.parse(line).host).toBeTruthy();
@@ -143,7 +148,7 @@ describe("the project's copy of the hook", () => {
     const home = join(tmpRuns(), "home");
     mkdirSync(join(home, ".argus/inbox"), { recursive: true });
     const { url, got, server } = await listen();
-    expect(await fire({ ARGUS_URL: url, ARGUS_TOKEN: TOKEN }, home)).toBe("");
+    expect(await fire({ ARGUS_URL: url, ARGUS_TOKEN: TOKEN, ARGUS_SHARE: "Acme/shop" }, home)).toBe("");
     expect(got()).toEqual([]);
     expect(readdirSync(join(home, ".argus/inbox"))).toEqual([]);
     server.close();

@@ -40,7 +40,7 @@ Want to look around first? `npm run dev:fake`, open http://localhost:5173 and se
 
 `npm run agents -- start cursor --count 2 "the task"` starts them from a terminal, and `npm run agents -- wait <id>` prints what they said. In a Claude Code session opened in this folder, ask for it: "spin up 2 Cursor agents to do this" (the skill is `.claude/skills/agents`). What they ask permission for is answered in Argus.
 
-**What is kept where.** Hook reports go to `~/.argus`, and sessions started in Argus are recorded in `runs/`, which Git ignores. Both can hold anything an agent read or typed, so look before you share a recording. The bridge listens on this machine only. Text leaves it when a model is asked something (your agents, the navigator, summaries of answers, source scoring if you turn it on), when Linear tickets are read if you add a key, and through a relay if you set one up.
+**What is kept where.** Hook reports go to `~/.argus`, and sessions started in Argus are recorded in `runs/`, which Git ignores. Both can hold anything an agent read or typed, so look before you share a recording. The bridge listens on this machine only. Text leaves it when a model is asked something (your agents, the navigator, summaries of answers, source scoring if you turn it on), when Linear tickets are read if you add a key, and to a relay or another machine only from repositories you name ([What leaves your machine](#what-leaves-your-machine)).
 
 **If something is off**
 
@@ -125,6 +125,20 @@ Each turn is one flow, read left to right: what set it off and what it read, its
 
 Point at a sentence in the answer to light up the sources behind it; point at a card to find the sentences it fed.
 
+## What leaves your machine
+
+Argus is local only. It can also follow sessions on other machines through a listener or a relay, and those reports hold prompts, commands and file contents, so nothing is sent to either until you name the repository it may come from:
+
+```bash
+npm run share -- allow owner/name    # or "owner/*"
+npm run share -- list
+npm run share -- local               # back to local only
+```
+
+The hook checks this before it sends anything, on the machine the session runs on, whatever address it has been given. A repository you have not named, or one Argus cannot identify, stays on that machine. The Fleet's header says which it is. In a cloud sandbox, set `ARGUS_SHARE` beside `ARGUS_URL` and `ARGUS_TOKEN`.
+
+This is about Argus, not the agents: Claude Code, Codex, Cursor and Antigravity send what they read to their own providers, and Argus uses Claude to sum up the answers of agents you start in it. With a `LINEAR_API_KEY`, it looks tickets up in Linear by team and number. In a repository you have named, a report can still carry what a shell command printed from somewhere else.
+
 ## Canvas controls
 
 Shift shortcuts and + / − work on an agent's canvas; the rest work everywhere.
@@ -167,7 +181,7 @@ npm run test:e2e
 
 `npx playwright install chromium` gets the browser the last one needs, or put `PW_CHANNEL=chrome` in front to use your own Chrome. Use `npm run dev:fake` for interface work, and never let a test call a real model. [CLAUDE.md](CLAUDE.md) has the conventions, for people and for agents. Turn recordings into fixtures only through `scripts/scrub-recording.ts`, and read the result before committing it.
 
-This repository carries its own Argus hook (`.claude/settings.json`, `.argus/hook.mjs`). It does nothing on your machine unless `ARGUS_URL` and `ARGUS_TOKEN` are set in your environment.
+This repository carries its own Argus hook (`.claude/settings.json`, `.argus/hook.mjs`). It does nothing on your machine unless `ARGUS_URL`, `ARGUS_TOKEN` and `ARGUS_SHARE` are set in your environment.
 
 The canvas grew out of the *Narrative Canvas* mockup, kept in [docs/reference/narrative-canvas](docs/reference/narrative-canvas).
 

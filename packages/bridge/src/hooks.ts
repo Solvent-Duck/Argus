@@ -310,9 +310,9 @@ function project(action: string, name: string, dir: string): number {
   console.log(
     [
       `Added Argus's hooks for ${provider.events.length} events to ${file}, and the hook itself as ${copy}.`,
-      "Commit both. They do nothing until a session's environment has ARGUS_URL (the relay's address) and",
-      "ARGUS_TOKEN (its write token): set those in the cloud environment's settings, not in the project, and",
-      "allow the relay's address there if the environment limits network access.",
+      "Commit both. They do nothing until a session's environment has ARGUS_URL (the relay's address), ARGUS_TOKEN",
+      "(its write token) and ARGUS_SHARE (this repository, as owner/name): set those in the cloud environment's",
+      "settings, not in the project, and allow the relay's address there if the environment limits network access.",
     ].join("\n"),
   );
   return 0;

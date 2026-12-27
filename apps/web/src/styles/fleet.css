@@ -1638,3 +1638,56 @@
   font-size: 21px;
   line-height: 27px;
 }
+
+/* what may leave this machine, opened from the header */
+.outside > .chipbtn {
+  white-space: nowrap;
+  gap: 0;
+}
+.outside-which {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.outside-panel {
+  position: absolute;
+  /* from the header, so it fits however little room is left beside the chat */
+  top: 52px;
+  right: 16px;
+  z-index: 40;
+  width: min(380px, calc(100% - 32px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.outside-panel h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.outside-panel p {
+  margin: 6px 0 0;
+}
+.outside-panel ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.outside-panel .muted {
+  color: var(--muted);
+}
+.outside-panel code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1180px) {
+  .outside-which {
+    display: none;
+  }
+}

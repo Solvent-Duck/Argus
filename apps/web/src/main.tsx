@@ -1,6 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+// the page's fonts come with it: opening Argus asks nothing of anyone else
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
+import "@fontsource-variable/newsreader/opsz.css";
 import "./styles/app.css";
 import "./styles/canvas.css";
 import "./styles/visuals.css";

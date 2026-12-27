@@ -38,11 +38,18 @@
 // permission hook waits for its answer there too, asking the listener or the relay for it (`/asks/<id>`) instead of
 // looking for a file; one that does not know of requests (an older relay) leaves it as a report.
 //
+// Nothing leaves this machine unless its repository was named: Argus is local only until someone lists the repositories
+// that may report elsewhere (`~/.argus/share.json`, kept with `npm run share`; see `share.ts`). An address and a token
+// say where, the list says what, and it takes both. A session anywhere else, or in a folder whose repository cannot be
+// told, is written to this machine's own inbox as if there were no address. What waits to be sent is held to the list as
+// it is then, so taking a repository off it also stops what had not gone yet.
+//
 // A copy of this file can also live in a project (`npm run hooks -- install <provider> --project <dir>`), for
 // sandboxes that have the project and nothing else, such as a cloud session. The copy is the same code with
 // `PROJECT_COPY` set. It is committed, so it runs for everyone who opens the project, and it reports only where it
-// is certainly meant to: when `ARGUS_URL` and `ARGUS_TOKEN` are in the environment, and not on a machine that has
-// Argus's own inbox, whose own hook already reports. Everywhere else it does nothing.
+// is certainly meant to: when `ARGUS_URL`, `ARGUS_TOKEN` and `ARGUS_SHARE` (the repositories, `owner/name` or `owner/*`)
+// are in the environment, and not on a machine that has Argus's own inbox, whose own hook already reports. Everywhere
+// else it does nothing.
 
 import { type ExecFileSyncOptionsWithStringEncoding, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -59,7 +66,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** Long strings (a file a tool read, a command's output) are cut: the inbox is for watching, not for keeping. */
 const MAX_STRING = 16_000;
@@ -106,16 +113,20 @@ function remote(): { url: string; token: string } | null {
   }
 }
 
-/** The repository a folder belongs to (a worktree's is its main checkout's) and its branch, as the bridge would find. */
-function where(cwd: string): { repo?: string; branch?: string; repository?: string } {
-  const git: ExecFileSyncOptionsWithStringEncoding = {
-    encoding: "utf8",
-    timeout: 1500,
-    stdio: ["ignore", "pipe", "ignore"],
-  };
-  // `owner/name` from the origin remote, as core's `repositoryOf` reads it: the same on every machine, which the
-  // folder is not. Only those two parts leave this machine, never the address, which can hold a credential.
-  let repository = "";
+const git: ExecFileSyncOptionsWithStringEncoding = {
+  encoding: "utf8",
+  timeout: 1500,
+  stdio: ["ignore", "pipe", "ignore"],
+  // an agent started from a git hook inherits these, and they would name that repository whatever the folder
+  env: { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined },
+};
+
+/**
+ * `owner/name` from the origin remote of the repository a folder is in, as core's `repositoryOf` reads it: the same on
+ * every machine, which the folder is not. Only those two parts leave this machine, never the address, which can hold a
+ * credential. "" where there is none.
+ */
+function repositoryAt(cwd: string): string {
   try {
     const url = execFileSync("git", ["-C", cwd, "config", "--get", "remote.origin.url"], git).trim();
     const parts = /^(\/|\.|~|file:|[A-Za-z]:\\)/.test(url)
@@ -127,10 +138,54 @@ function where(cwd: string): { repo?: string; branch?: string; repository?: stri
           .split(/[/:]/)
           .filter(Boolean);
     const name = parts.slice(-2).join("/");
-    if (parts.length >= 3 && /^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(name)) repository = name;
+    return parts.length >= 3 && /^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(name) ? name : "";
   } catch {
-    // no remote called origin
+    return ""; // no remote called origin
   }
+}
+
+/** The repositories that may report off this machine, in lower case; none until someone names them. */
+function shared(): string[] {
+  let list: unknown;
+  // a project's copy runs where there is no such file; what a project carries itself never decides for a machine
+  if (PROJECT_COPY) list = (env.ARGUS_SHARE ?? "").split(/[\s,]+/);
+  else {
+    const file = join(env.ARGUS_HOME || join(homedir(), ".argus"), "share.json");
+    list = readJson(file)?.repositories;
+  }
+  // a list that cannot be read, or an entry that names no owner, lets nothing out
+  return (Array.isArray(list) ? list : [])
+    .filter((v): v is string => typeof v === "string" && /^[\w.-]{1,100}\/([\w.-]{1,100}|\*)$/.test(v))
+    .map((v) => v.toLowerCase());
+}
+function mayLeave(repository: unknown, list: string[]): boolean {
+  if (typeof repository !== "string" || !repository) return false;
+  const name = repository.toLowerCase();
+  return list.includes(name) || list.includes(`${name.split("/")[0]}/*`);
+}
+
+/**
+ * The folders a report is about: every one the session is in, and that of a file or folder the tool names, so that a
+ * session in a repository on the list keeps to itself what it reads in one that is not. (What a shell command prints
+ * from somewhere else cannot be told from here.)
+ */
+function foldersOf(p: Record<string, unknown>): string[] {
+  const text = (v: unknown): v is string => typeof v === "string" && !!v;
+  const folders = [p.cwd, p.workspace_roots, p.workspacePaths, env.CLAUDE_PROJECT_DIR].flat().filter(text);
+  const input = (p.tool_input && typeof p.tool_input === "object" ? p.tool_input : {}) as Record<string, unknown>;
+  for (const v of [p.file_path, input.file_path, input.notebook_path, input.path, input.workdir].filter(text)) {
+    let at = resolve(folders[0] ?? "/", v);
+    // a file, or one about to be made: the nearest folder there is
+    while (!statSync(at, { throwIfNoEntry: false })?.isDirectory() && at !== dirname(at)) at = dirname(at);
+    folders.push(at);
+  }
+  return [...new Set(folders)];
+}
+
+/** The repository a folder belongs to (a worktree's is its main checkout's) and its branch, as the bridge would find. */
+function where(cwd: string): { repo?: string; branch?: string; repository?: string } {
+  const name = repositoryAt(cwd);
+  const named = name ? { repository: name } : {};
   try {
     const [common = "", branch = ""] = execFileSync(
       "git",
@@ -139,14 +194,14 @@ function where(cwd: string): { repo?: string; branch?: string; repository?: stri
     )
       .trim()
       .split("\n");
-    if (!common) return {};
+    if (!common) return named;
     return {
       repo: basename(common) === ".git" ? dirname(common) : common,
       ...(branch && branch !== "HEAD" ? { branch } : {}),
-      ...(repository ? { repository } : {}),
+      ...named,
     };
   } catch {
-    return {};
+    return named; // no commit yet, or no repository
   }
 }
 
@@ -248,7 +303,7 @@ const POST_MAX = 900_000;
  * Posts a line, with any that did not get through before in front of it. Each waits in a file of its own, named by
  * when it was written so they go in order, and is taken by renaming it so that two hooks never send the same one.
  */
-async function post(to: { url: string; token: string }, line: string, outbox: string): Promise<void> {
+async function post(to: { url: string; token: string }, line: string, outbox: string, list: string[]): Promise<void> {
   const taken: string[] = [];
   const texts: string[] = [];
   let size = line.length;
@@ -258,6 +313,11 @@ async function post(to: { url: string; token: string }, line: string, outbox: st
       if (Date.now() - statSync(file).mtimeMs > 86_400_000) unlinkSync(file);
       if (!name.endsWith(".json") || !existsSync(file)) continue;
       const text = readFileSync(file, "utf8");
+      // kept from before its repository was taken off the list, or before there was one
+      if (!mayLeave(readJson(file)?.repository, list)) {
+        unlinkSync(file);
+        continue;
+      }
       if (size + text.length > POST_MAX) break;
       renameSync(file, `${file}.${process.pid}`);
       taken.push(file);
@@ -495,7 +555,10 @@ try {
       );
     // a session Argus started is already on its canvas: reporting it again would show it twice
     if (!env.ARGUS_HOSTED) {
-      const to = remote();
+      const at = remote();
+      const list = at ? shared() : [];
+      const folders = list.length ? foldersOf(payload) : [];
+      const to = folders.length && folders.every((f) => mayLeave(repositoryAt(f), list)) ? at : null;
       const inbox = env.ARGUS_INBOX || join(env.ARGUS_HOME || join(homedir(), ".argus"), "inbox");
       // a project's copy writes nothing on the machine it runs on, so it has no notes to leave or find
       const told = env.ARGUS_PARENT ?? "";
@@ -516,14 +579,12 @@ try {
         let report: (more?: Record<string, unknown>) => void | Promise<void>;
         if (to) {
           // the bridge is elsewhere: send the line, with what only this machine knows about where the agent is
-          const roots = [payload.cwd, payload.workspace_roots, payload.workspacePaths].flat();
-          const cwd = roots.find((v): v is string => typeof v === "string" && !!v) ?? "";
-          const here = { host: hostname(), ...(cwd ? where(cwd) : {}) };
+          const here = { host: hostname(), ...where(folders[0] as string) };
           // a project's copy leaves nothing in anyone's home folder: what waits, waits with the temporary files
           const outbox = PROJECT_COPY
             ? join(tmpdir(), `argus-outbox-${userInfo().uid}`)
             : join(dirname(inbox), "outbox");
-          report = (more) => post(to, `${JSON.stringify({ ...line, ...more, ...here })}\n`, outbox);
+          report = (more) => post(to, `${JSON.stringify({ ...line, ...more, ...here })}\n`, outbox, list);
         } else {
           // prompts and tool output pass through here: the folder and its files are the user's alone
           mkdirSync(inbox, { recursive: true, mode: 0o700 });
